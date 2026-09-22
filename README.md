@@ -20,8 +20,10 @@ npm ci
 npm run dev
 ```
 
-The app is served at `http://localhost:5173`, and its health check is available at
-`GET http://localhost:5173/health`.
+The app is served at `http://localhost:5173`. The development and preview servers
+expose `GET` and `HEAD http://localhost:5173/health`. Production builds include
+`dist/health.json`; static-only deployments should monitor `/health.json` so the
+response retains the `application/json` content type.
 
 Before opening a pull request, run the same checks as CI:
 
