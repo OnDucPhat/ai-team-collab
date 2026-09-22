@@ -1,0 +1,20 @@
+# ERD for M1-M3
+
+Entity diagram for authentication, workspaces, and channels.
+
+![ERD](erd-m1-m3.svg)
+
+## Why this shape
+
+`channel_members` stores `workspace_id` as well as `channel_id` and `user_id`. Two foreign keys make an illegal membership impossible:
+
+- `(workspace_id, user_id)` must exist in `workspace_members`.
+- `(channel_id, workspace_id)` must exist in `channels`, so `channels` has a unique key on `(id, workspace_id)`.
+
+There is no `workspaces.owner_id`. The owner is the `owner` role on `workspace_members`, which is what the last-owner rule checks. A second owner column would drift from that role.
+
+`created_by` and `invited_by` point at `users`. They record who created a workspace or channel, and who sent an invite, after a role change. They are columns on the diagram, not extra lines, so the membership lines stay straight.
+
+An invitation address is not a foreign key. The person may not have an account yet. One pending invite is allowed per workspace and email.
+
+`role`, `visibility`, and invitation `status` are check constraints. The sets are closed, so a lookup table adds a join and no new fact. `archived_at` null means the channel is active. Primary keys are `uuid`.
