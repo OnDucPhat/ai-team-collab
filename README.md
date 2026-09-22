@@ -24,12 +24,10 @@ The app is served at `http://localhost:5173`. The development and preview server
 answer `GET` and `HEAD http://localhost:5173/health` with the build identity:
 
 ```json
-{"service":"frontend","status":"ok","version":"0.1.0","commit":"8fe81f3","builtAt":"2026-09-22T14:58:35.448Z"}
+{"service":"frontend","status":"ok","version":"0.1.0","builtAt":"2026-09-22T14:58:35.448Z"}
 ```
 
-The build writes this payload to `dist/health.json`. The commit comes from `GIT_COMMIT`
-when it is set, and from `git rev-parse` otherwise. Set `GIT_COMMIT` in builds that run
-without `.git`, such as a Docker build.
+The build writes this payload to `dist/health.json`.
 
 Vite does not run in production, so the host must serve `/health`. The deployment
 configuration must do three things:
