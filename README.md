@@ -33,6 +33,7 @@ Before opening a pull request, run the same checks as CI:
 npm run lint
 npm test
 npm run build
+test -f dist/health.json
 ```
 
 ## Branches
