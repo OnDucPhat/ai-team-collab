@@ -15,9 +15,33 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  detect:
+    name: Detect app folders
+    runs-on: ubuntu-latest
+    outputs:
+      frontend: ${{ steps.frontend.outputs.exists }}
+      backend: ${{ steps.backend.outputs.exists }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: frontend
+        run: |
+          if [ -f frontend/package.json ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+      - id: backend
+        run: |
+          if [ -f backend/pyproject.toml ]; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
   frontend:
     name: Frontend lint, test, build
-    if: ${{ hashFiles('frontend/package.json') != '' }}
+    needs: detect
+    if: ${{ needs.detect.outputs.frontend == 'true' }}
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -36,7 +60,8 @@ jobs:
 
   backend:
     name: Backend lint, test, build
-    if: ${{ hashFiles('backend/pyproject.toml') != '' }}
+    needs: detect
+    if: ${{ needs.detect.outputs.backend == 'true' }}
     runs-on: ubuntu-latest
     defaults:
       run:
