@@ -29,24 +29,6 @@ answer `GET` and `HEAD http://localhost:5173/health` with the build identity:
 
 The build writes this payload to `dist/health.json`.
 
-Vite does not run in production, so the host must serve `/health`. The deployment
-configuration must do three things:
-
-- Map `/health` to `/health.json`, before the SPA fallback to `index.html`.
-- Send `Cache-Control: no-store` on that route, so a CDN never answers for the origin.
-- Point the monitor at `/health` and assert that the body contains `"status":"ok"`.
-
-For nginx:
-
-```nginx
-location = /health {
-    access_log off;
-    add_header Cache-Control "no-store";
-    default_type application/json;
-    alias /usr/share/nginx/html/health.json;
-}
-```
-
 Before opening a pull request, run the same checks as CI:
 
 ```bash
