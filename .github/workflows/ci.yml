@@ -57,6 +57,8 @@ jobs:
       - run: npm run lint
       - run: npm test
       - run: npm run build
+      - name: Verify frontend health-check artifact
+        run: test -f dist/health.json
 
   backend:
     name: Backend lint, test, build

@@ -23,7 +23,9 @@ npm run dev
 The app is served at `http://localhost:5173`. The development and preview servers
 expose `GET` and `HEAD http://localhost:5173/health`. Production builds include
 `dist/health.json`; static-only deployments should monitor `/health.json` so the
-response retains the `application/json` content type.
+response retains the `application/json` content type. Production monitors should
+also assert that the JSON body contains `"status":"ok"`, rather than relying on
+the HTTP status alone.
 
 Before opening a pull request, run the same checks as CI:
 
