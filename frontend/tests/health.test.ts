@@ -1,61 +1,54 @@
 import type { IncomingMessage, ServerResponse } from 'node:http'
-import { describe, expect, it, vi } from 'vitest'
-import { healthCheck, healthResponse } from '../vite.config'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { version } from '../package.json'
+import { healthPayload, rewriteHealth } from '../vite.config'
 
-function createResponse() {
-  return {
-    setHeader: vi.fn(),
-    end: vi.fn(),
-  } as unknown as ServerResponse
+function rewrite(url: string) {
+  const req = { url } as IncomingMessage
+  const next = vi.fn()
+
+  rewriteHealth(req, {} as ServerResponse, next)
+
+  expect(next).toHaveBeenCalledOnce()
+  return req.url
 }
 
-function createRequest(url: string, method = 'GET') {
-  return { method, url } as IncomingMessage
-}
-
-describe('health check', () => {
-  it.each(['/health', '/health?probe=1', '/health/', '/health.json'])(
-    'returns JSON for GET %s',
+describe('rewriteHealth', () => {
+  it.each(['/health', '/health?probe=1', '/health/'])(
+    'maps %s to the health file',
     (url) => {
-      const res = createResponse()
-      const next = vi.fn()
-
-      healthCheck(createRequest(url), res, next)
-
-      expect(res.statusCode).toBe(200)
-      expect(res.setHeader).toHaveBeenCalledWith(
-        'Content-Type',
-        'application/json; charset=utf-8',
-      )
-      expect(res.end).toHaveBeenCalledWith(JSON.stringify(healthResponse))
-      expect(next).not.toHaveBeenCalled()
+      expect(rewrite(url)).toBe('/health.json')
     },
   )
 
-  it('supports HEAD without returning a body', () => {
-    const res = createResponse()
+  it.each(['/', '/healthz', '/health.json', '/api/health'])(
+    'leaves %s unchanged',
+    (url) => {
+      expect(rewrite(url)).toBe(url)
+    },
+  )
+})
 
-    healthCheck(createRequest('/health', 'HEAD'), res, vi.fn())
-
-    expect(res.statusCode).toBe(200)
-    expect(res.end).toHaveBeenCalledWith(undefined)
+describe('healthPayload', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
   })
 
-  it('rejects unsupported methods', () => {
-    const res = createResponse()
+  it('reports the build identity', () => {
+    const builtAt = new Date('2026-09-22T12:00:00Z')
 
-    healthCheck(createRequest('/health', 'POST'), res, vi.fn())
-
-    expect(res.statusCode).toBe(405)
-    expect(res.setHeader).toHaveBeenCalledWith('Allow', 'GET, HEAD')
-    expect(res.end).toHaveBeenCalledOnce()
+    expect(healthPayload(builtAt)).toEqual({
+      service: 'frontend',
+      status: 'ok',
+      version,
+      commit: expect.any(String),
+      builtAt: '2026-09-22T12:00:00.000Z',
+    })
   })
 
-  it('passes non-health requests to Vite', () => {
-    const next = vi.fn()
+  it('prefers the commit passed in by the build environment', () => {
+    vi.stubEnv('GIT_COMMIT', 'abc1234')
 
-    healthCheck(createRequest('/'), createResponse(), next)
-
-    expect(next).toHaveBeenCalledOnce()
+    expect(healthPayload().commit).toBe('abc1234')
   })
 })

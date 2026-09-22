@@ -21,11 +21,33 @@ npm run dev
 ```
 
 The app is served at `http://localhost:5173`. The development and preview servers
-expose `GET` and `HEAD http://localhost:5173/health`. Production builds include
-`dist/health.json`; static-only deployments should monitor `/health.json` so the
-response retains the `application/json` content type. Production monitors should
-also assert that the JSON body contains `"status":"ok"`, rather than relying on
-the HTTP status alone.
+answer `GET` and `HEAD http://localhost:5173/health` with the build identity:
+
+```json
+{"service":"frontend","status":"ok","version":"0.1.0","commit":"8fe81f3","builtAt":"2026-09-22T14:58:35.448Z"}
+```
+
+The build writes this payload to `dist/health.json`. The commit comes from `GIT_COMMIT`
+when it is set, and from `git rev-parse` otherwise. Set `GIT_COMMIT` in builds that run
+without `.git`, such as a Docker build.
+
+Vite does not run in production, so the host must serve `/health`. The deployment
+configuration must do three things:
+
+- Map `/health` to `/health.json`, before the SPA fallback to `index.html`.
+- Send `Cache-Control: no-store` on that route, so a CDN never answers for the origin.
+- Point the monitor at `/health` and assert that the body contains `"status":"ok"`.
+
+For nginx:
+
+```nginx
+location = /health {
+    access_log off;
+    add_header Cache-Control "no-store";
+    default_type application/json;
+    alias /usr/share/nginx/html/health.json;
+}
+```
 
 Before opening a pull request, run the same checks as CI:
 
@@ -33,7 +55,7 @@ Before opening a pull request, run the same checks as CI:
 npm run lint
 npm test
 npm run build
-test -f dist/health.json
+grep -q '"status":"ok"' dist/health.json
 ```
 
 ## Branches
