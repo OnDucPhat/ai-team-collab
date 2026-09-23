@@ -11,6 +11,7 @@ describe('App', () => {
     expect(markup).toContain('Turn messages into reviewed tasks.')
     expect(markup).toContain('See the work move forward.')
     expect(markup).toContain('Bring your team into one workspace.')
+    expect(markup).toContain('<footer class="site-footer">© 2026 6Agent</footer>')
   })
 
   it('provides descriptive alternative text for product screenshots', () => {
@@ -22,7 +23,7 @@ describe('App', () => {
   it('renders each Create workspace control as a button that does not navigate', () => {
     const markup = renderToStaticMarkup(<App />)
     const openingTags = markup.match(/<[^>]+>Create workspace</g) ?? []
-    expect(openingTags).toHaveLength(4)
+    expect(openingTags).toHaveLength(3)
     for (const tag of openingTags) {
       expect(tag).toMatch(/^<button[^>]* type="button"/)
     }
