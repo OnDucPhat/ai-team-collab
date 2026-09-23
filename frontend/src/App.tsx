@@ -45,7 +45,7 @@ function App() {
           <a href="#product">Product</a>
           <a href="#teams">For teams</a>
           <a href="#sign-in">Sign in</a>
-          <a className="button button--dark button--small" href="#get-started">Create workspace</a>
+          <button className="button button--dark button--small" type="button">Create workspace</button>
         </nav>
       </header>
 
@@ -55,21 +55,23 @@ function App() {
             <span className="brand-mark brand-mark--solo" aria-hidden="true"><span /></span>
             <h1 id="page-title">Your team, moving as one.</h1>
             <p>Chat, decide, and turn the next step into action with AI.</p>
-            <a className="button button--primary" href="#get-started">Create workspace</a>
+            <button className="button button--primary" type="button">Create workspace</button>
           </div>
-          <div className="hero-art" aria-hidden="true">
-            <span className="ribbon ribbon--left" />
-            <span className="ribbon ribbon--right" />
+          <div className="hero-stage">
+            <div className="hero-art" aria-hidden="true">
+              <span className="ribbon ribbon--left" />
+              <span className="ribbon ribbon--right" />
+            </div>
+            <figure className="product-shot product-shot--hero">
+              <img
+                src={workspaceOverview}
+                alt="6Agents workspace in a browser with team chat and AI suggested tasks"
+                width="1586"
+                height="992"
+                fetchPriority="high"
+              />
+            </figure>
           </div>
-          <figure className="product-shot product-shot--hero">
-            <img
-              src={workspaceOverview}
-              alt="6Agents workspace in a browser with team chat and AI suggested tasks"
-              width="1586"
-              height="992"
-              fetchPriority="high"
-            />
-          </figure>
         </section>
 
         <section className="product" id="product" aria-labelledby="product-title">
@@ -100,10 +102,10 @@ function App() {
 
         <section className="team-cta" id="teams" aria-labelledby="team-title">
           <div className="team-cta__ribbons" aria-hidden="true"><span /><span /></div>
-          <div className="team-cta__content" id="get-started">
+          <div className="team-cta__content">
             <p className="eyebrow">Make the next step clear</p>
             <h2 id="team-title">Bring your team into one workspace.</h2>
-            <a className="button button--primary" href="mailto:hello@6agents.team">Create workspace</a>
+            <button className="button button--primary" type="button">Create workspace</button>
           </div>
         </section>
       </main>
@@ -115,7 +117,7 @@ function App() {
           <a href="#teams">For teams</a>
           <a id="sign-in" href="#top">Sign in</a>
         </nav>
-        <a className="button button--dark button--small" href="#get-started">Create workspace</a>
+        <button className="button button--dark button--small" type="button">Create workspace</button>
       </footer>
     </div>
   )

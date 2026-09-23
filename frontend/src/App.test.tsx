@@ -18,4 +18,13 @@ describe('App', () => {
     expect(markup.match(/<img/g)).toHaveLength(4)
     expect(markup).not.toContain('alt=""')
   })
+
+  it('renders each Create workspace control as a button that does not navigate', () => {
+    const markup = renderToStaticMarkup(<App />)
+    const openingTags = markup.match(/<[^>]+>Create workspace</g) ?? []
+    expect(openingTags).toHaveLength(4)
+    for (const tag of openingTags) {
+      expect(tag).toMatch(/^<button[^>]* type="button"/)
+    }
+  })
 })
