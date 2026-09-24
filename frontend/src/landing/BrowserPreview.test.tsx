@@ -4,7 +4,10 @@ import { BrowserPreview } from './BrowserPreview'
 
 type View = Parameters<typeof BrowserPreview>[0]['view']
 
-const shown = (view: View) => renderToStaticMarkup(<BrowserPreview view={view} label="Preview" />).replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ')
+const shown = (view: View) =>
+  renderToStaticMarkup(<BrowserPreview view={view} label="Preview" />)
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/\s+/g, ' ')
 
 describe('BrowserPreview', () => {
   it.each([
@@ -23,7 +26,10 @@ describe('BrowserPreview', () => {
     expect(shown(view)).toContain(`Last updated ${time}`)
   })
 
-  it.each(['overview', 'context', 'review', 'board'] as const)('draws the %s icons as SVG, not font glyphs', (view) => {
-    expect(shown(view).match(/[^\p{ASCII}\p{L}\p{P}\s]/gu) ?? []).toEqual([])
-  })
+  it.each(['overview', 'context', 'review', 'board'] as const)(
+    'draws the %s icons as SVG, not font glyphs',
+    (view) => {
+      expect(shown(view).match(/[^\p{ASCII}\p{L}\p{P}\s]/gu) ?? []).toEqual([])
+    },
+  )
 })

@@ -14,38 +14,29 @@ function rewrite(url: string, method = 'GET') {
 }
 
 describe('rewriteHealth', () => {
-  it.each(['/health', '/health?probe=1', '/health/'])(
-    'maps %s to the health file',
-    (url) => {
-      expect(rewrite(url)).toBe('/health.json')
-    },
-  )
+  it.each(['/health', '/health?probe=1', '/health/'])('maps %s to the health file', (url) => {
+    expect(rewrite(url)).toBe('/health.json')
+  })
 
-  it.each(['/', '/healthz', '/health.json', '/api/health'])(
-    'leaves %s unchanged',
-    (url) => {
-      expect(rewrite(url)).toBe(url)
-    },
-  )
+  it.each(['/', '/healthz', '/health.json', '/api/health'])('leaves %s unchanged', (url) => {
+    expect(rewrite(url)).toBe(url)
+  })
 
-  it.each(['POST', 'PUT', 'DELETE'])(
-    'rejects %s /health with 405',
-    (method) => {
-      const req = { url: '/health?probe=1', method } as IncomingMessage
-      const res = {
-        setHeader: vi.fn(),
-        end: vi.fn(),
-      } as unknown as ServerResponse
-      const next = vi.fn()
+  it.each(['POST', 'PUT', 'DELETE'])('rejects %s /health with 405', (method) => {
+    const req = { url: '/health?probe=1', method } as IncomingMessage
+    const res = {
+      setHeader: vi.fn(),
+      end: vi.fn(),
+    } as unknown as ServerResponse
+    const next = vi.fn()
 
-      rewriteHealth(req, res, next)
+    rewriteHealth(req, res, next)
 
-      expect(res.statusCode).toBe(405)
-      expect(res.setHeader).toHaveBeenCalledWith('Allow', 'GET, HEAD')
-      expect(res.end).toHaveBeenCalledOnce()
-      expect(next).not.toHaveBeenCalled()
-    },
-  )
+    expect(res.statusCode).toBe(405)
+    expect(res.setHeader).toHaveBeenCalledWith('Allow', 'GET, HEAD')
+    expect(res.end).toHaveBeenCalledOnce()
+    expect(next).not.toHaveBeenCalled()
+  })
 
   it('allows HEAD /health', () => {
     expect(rewrite('/health', 'HEAD')).toBe('/health.json')

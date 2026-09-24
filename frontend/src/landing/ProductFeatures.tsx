@@ -18,7 +18,10 @@ export function ProductFeatures() {
               <h3>{feature.title}</h3>
               <p>{feature.body}</p>
             </div>
-            <figure className="product-shot feature-shot"><BrowserPreview view={feature.view} label={feature.alt} /><PageRibbons piece="card" /></figure>
+            <figure className="product-shot feature-shot">
+              <BrowserPreview view={feature.view} label={feature.alt} />
+              <PageRibbons piece="card" />
+            </figure>
           </article>
         ))}
       </div>

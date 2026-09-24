@@ -36,16 +36,41 @@ export function SiteHeader() {
           <nav className="primary-nav" aria-label="Primary navigation">
             <a href="#product">Product</a>
             <a href="#teams">For teams</a>
-            <button className="nav-link" type="button">Sign in</button>
-            <button className="button button--dark button--small" type="button">Create workspace</button>
-            <button className="menu-toggle" type="button" aria-label="Menu" aria-expanded={isMenuOpen} aria-controls="site-menu" onClick={() => setIsMenuOpen((open) => !open)} ref={menuToggleRef}>
-              <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" aria-hidden="true"><path d={isMenuOpen ? 'M5.5 5.5l9 9M14.5 5.5l-9 9' : 'M4 7.5h12M4 12.5h12'} /></svg>
+            <button className="nav-link" type="button">
+              Sign in
+            </button>
+            <button className="button button--dark button--small" type="button">
+              Create workspace
+            </button>
+            <button
+              className="menu-toggle"
+              type="button"
+              aria-label="Menu"
+              aria-expanded={isMenuOpen}
+              aria-controls="site-menu"
+              onClick={() => setIsMenuOpen((open) => !open)}
+              ref={menuToggleRef}
+            >
+              <svg
+                viewBox="0 0 20 20"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="1.6"
+                strokeLinecap="round"
+                aria-hidden="true"
+              >
+                <path d={isMenuOpen ? 'M5.5 5.5l9 9M14.5 5.5l-9 9' : 'M4 7.5h12M4 12.5h12'} />
+              </svg>
             </button>
           </nav>
         </div>
         <nav className="site-menu" id="site-menu" aria-label="Site menu" hidden={!isMenuOpen}>
-          <a href="#product" onClick={closeMenu}>Product</a>
-          <a href="#teams" onClick={closeMenu}>For teams</a>
+          <a href="#product" onClick={closeMenu}>
+            Product
+          </a>
+          <a href="#teams" onClick={closeMenu}>
+            For teams
+          </a>
           <button type="button">Sign in</button>
         </nav>
       </header>
