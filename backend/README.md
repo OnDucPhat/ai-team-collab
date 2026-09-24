@@ -1,7 +1,7 @@
 # Backend
 
-Sprint 1 FastAPI skeleton for SCRUM-29 and the database setup for SCRUM-30,
-following ADR-0001. Requires Python 3.12.
+Sprint 1 FastAPI skeleton for SCRUM-29, the database setup for SCRUM-30, and
+user registration for SCRUM-37, following ADR-0001. Requires Python 3.12.
 
 ## Local setup
 
@@ -18,7 +18,13 @@ python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
 On Windows, activate with `.venv\Scripts\Activate.ps1` in PowerShell.
 
 The package must be installed before startup. The API starts without environment
-variables. Only migrations need `DATABASE_URL`; see [Database](#database).
+variables, and `GET /health` works without them. Registration and migrations need
+`DATABASE_URL`; see [Database](#database). The API does not read `.env` itself, so
+pass it to uvicorn when you want to register users locally:
+
+```bash
+python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000 --env-file .env
+```
 
 ## Health check and API documentation
 
@@ -37,6 +43,29 @@ indicate database connectivity or dependency readiness.
 
 - Interactive Swagger UI: `http://127.0.0.1:8000/docs`
 - OpenAPI schema: `http://127.0.0.1:8000/openapi.json`
+
+## Registration
+
+`POST /auth/register` creates an account (Story 1.1). It is public and does not
+log the user in; login and tokens are Story 1.2.
+
+```bash
+curl -X POST http://127.0.0.1:8000/auth/register \
+  -H "Content-Type: application/json" \
+  -d '{"email":"ada@example.com","password":"correct horse 1","display_name":"Ada"}'
+```
+
+| Field | Rule |
+|---|---|
+| `email` | A valid address of at most 254 characters. Surrounding spaces are trimmed and the address is lowercased, so `Ada@Example.com` and `ada@example.com` are the same account. |
+| `password` | At least 8 characters, at least one letter and one digit, and at most 72 bytes in UTF-8 (the bcrypt limit; a non-ASCII character such as `é` or `ậ` takes 2 to 4 bytes). Stored only as a bcrypt hash. |
+| `display_name` | 1 to 100 characters after trimming. |
+
+| Status | Body |
+|---|---|
+| `201` | `{"id", "email", "display_name", "created_at"}`. Never contains the password or its hash. |
+| `409` | `{"detail": "An account with this email already exists."}` |
+| `422` | FastAPI validation errors. Each item in `detail` names the field in `loc`, for example `["body", "password"]`. |
 
 ## Database
 
@@ -87,8 +116,8 @@ Rules:
 
 ### Test against a throwaway database
 
-The migration tests run only when `TEST_DATABASE_URL` is set. They upgrade and
-downgrade that database, so never point it at Supabase.
+The migration and registration tests run only when `TEST_DATABASE_URL` is set.
+They upgrade and downgrade that database, so never point it at Supabase.
 
 ```bash
 docker run -d --name ai-team-collab-test-db -e POSTGRES_PASSWORD=postgres -p 55432:5432 postgres:17
@@ -132,15 +161,18 @@ Docker Compose configuration are separate infrastructure work items.
 
 - `app/main.py`: application factory and ASGI entry point.
 - `app/health.py`: health router and Pydantic response contract.
-- `app/db.py`: declarative `Base` with the constraint naming convention, and
-  `database_url()`.
+- `app/auth.py`: registration router, request and response contracts, and bcrypt
+  hashing.
+- `app/db.py`: declarative `Base` with the constraint naming convention,
+  `database_url()`, and the `get_session()` dependency. The engine is created on
+  the first request that needs it and disposed when the app shuts down.
 - `app/models.py`: ORM models that autogenerate compares against.
 - `migrations/`: Alembic environment and revisions.
 - `tests/test_health.py`: public health behavior and OpenAPI contract checks.
-- `tests/test_db.py`, `tests/test_migrations.py`: connection settings and the
-  migration round trip.
+- `tests/test_auth.py`: registration validation, hashing, and database behavior.
+- `tests/test_db.py`, `tests/test_migrations.py`: connection settings, the engine
+  lifecycle, and the migration round trip.
 
-Future feature routers can be registered in `create_app()`. Authentication, the
-request-scoped database session, and WebSocket implementation remain separate
-backlog items. Database credentials are server-side environment variables, as
-required by ADR-0001.
+Future feature routers can be registered in `create_app()`. Login, tokens, and
+the WebSocket implementation remain separate backlog items. Database credentials
+are server-side environment variables, as required by ADR-0001.
