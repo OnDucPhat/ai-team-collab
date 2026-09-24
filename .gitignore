@@ -10,5 +10,6 @@ build/
 .idea/
 .vscode/
 *.log
+*.tsbuildinfo
 .DS_Store
 Thumbs.db
