@@ -6,6 +6,7 @@ from importlib.metadata import version
 
 from fastapi import FastAPI
 
+from app.auth import router as auth_router
 from app.db import dispose_engine
 from app.health import router as health_router
 
@@ -23,6 +24,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     application.include_router(health_router)
+    application.include_router(auth_router)
     return application
 
 

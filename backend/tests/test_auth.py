@@ -1,0 +1,188 @@
+import os
+from pathlib import Path
+
+import bcrypt
+import pytest
+from alembic import command
+from alembic.config import Config
+from fastapi.testclient import TestClient
+from sqlalchemy import text
+
+from app.auth import RegisterRequest, hash_password
+from app.db import get_engine, get_session
+from app.main import create_app
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+# These tests migrate the database up and down, so they never use DATABASE_URL.
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+requires_database = pytest.mark.skipif(
+    not TEST_DATABASE_URL, reason="TEST_DATABASE_URL is not set"
+)
+
+VALID = {
+    "email": "ada@example.com",
+    "password": "correct horse 1",
+    "display_name": "Ada Lovelace",
+}
+TOO_LONG_EMAIL = "a" * 64 + "@" + ".".join(["b" * 63] * 3) + ".com"
+
+
+def registration(**changes: object) -> dict[str, object]:
+    return {**VALID, **changes}
+
+
+class UnusedSession:
+    """Stands in for the database in requests that must fail validation first."""
+
+    def __getattr__(self, name: str):
+        raise AssertionError(f"the request reached the database (Session.{name})")
+
+
+@pytest.fixture
+def client_without_database():
+    app = create_app()
+    app.dependency_overrides[get_session] = UnusedSession
+    with TestClient(app) as client:
+        yield client
+
+
+@pytest.fixture
+def client(monkeypatch):
+    # Set before Alembic runs, or migrations/env.py loads backend/.env instead.
+    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+    config = Config(str(BACKEND_DIR / "alembic.ini"))
+    command.upgrade(config, "head")
+    try:
+        with TestClient(create_app()) as client:
+            yield client
+    finally:
+        command.downgrade(config, "base")
+
+
+def stored_users():
+    with get_engine().connect() as connection:
+        return connection.execute(
+            text("SELECT id, email, password_hash, display_name FROM users")
+        ).all()
+
+
+def test_request_trims_and_lowercases_the_email_and_trims_the_name():
+    request = RegisterRequest(
+        email="  Ada@Example.COM ", password="correct horse 1", display_name=" Ada "
+    )
+
+    assert request.email == "ada@example.com"
+    assert request.display_name == "Ada"
+
+
+def test_password_is_hashed_with_bcrypt():
+    hashed = hash_password("correct horse 1")
+
+    assert hashed.startswith("$2b$")
+    assert bcrypt.checkpw(b"correct horse 1", hashed.encode())
+
+
+@pytest.mark.parametrize(
+    ("field", "body"),
+    [
+        pytest.param("email", registration(email="ada.example.com"), id="no-at-sign"),
+        pytest.param("email", registration(email="ada@localhost"), id="no-domain"),
+        pytest.param("email", registration(email=""), id="empty-email"),
+        pytest.param("email", registration(email=TOO_LONG_EMAIL), id="email-over-254"),
+        pytest.param("email", registration(email=None), id="null-email"),
+        pytest.param(
+            "password",
+            {k: v for k, v in VALID.items() if k != "password"},
+            id="missing-password",
+        ),
+        pytest.param("display_name", registration(display_name="   "), id="blank-name"),
+        pytest.param(
+            "display_name", registration(display_name="x" * 101), id="name-over-100"
+        ),
+    ],
+)
+def test_malformed_input_is_rejected(client_without_database, field, body):
+    response = client_without_database.post("/auth/register", json=body)
+
+    assert response.status_code == 422
+    assert [error["loc"] for error in response.json()["detail"]] == [["body", field]]
+
+
+@pytest.mark.parametrize(
+    "password",
+    [
+        pytest.param("abc1234", id="seven-characters"),
+        pytest.param("password", id="no-digit"),
+        pytest.param("12345678", id="no-letter"),
+        pytest.param("a1" * 36 + "b", id="73-bytes"),
+        pytest.param("é" * 36 + "1", id="37-characters-but-73-bytes"),
+    ],
+)
+def test_weak_or_overlong_password_is_rejected(client_without_database, password):
+    response = client_without_database.post(
+        "/auth/register", json=registration(password=password)
+    )
+
+    assert response.status_code == 422
+    assert [error["loc"] for error in response.json()["detail"]] == [
+        ["body", "password"]
+    ]
+
+
+def test_registration_contract_is_published_without_the_password_hash(
+    client_without_database,
+):
+    schema = client_without_database.get("/openapi.json").json()
+
+    responses = schema["paths"]["/auth/register"]["post"]["responses"]
+    assert {"201", "409", "422"} <= set(responses)
+    registered = schema["components"]["schemas"]["RegisteredUser"]["properties"]
+    assert set(registered) == {"id", "email", "display_name", "created_at"}
+
+
+@requires_database
+def test_valid_registration_stores_the_user(client):
+    response = client.post(
+        "/auth/register",
+        json=registration(email="  Ada@Example.COM ", display_name=" Ada Lovelace "),
+    )
+
+    assert response.status_code == 201
+    body = response.json()
+    assert set(body) == {"id", "email", "display_name", "created_at"}
+    assert body["email"] == "ada@example.com"
+    assert body["display_name"] == "Ada Lovelace"
+    assert VALID["password"] not in response.text
+
+    [user] = stored_users()
+    assert str(user.id) == body["id"]
+    assert user.email == "ada@example.com"
+    assert bcrypt.checkpw(VALID["password"].encode(), user.password_hash.encode())
+
+
+@requires_database
+@pytest.mark.parametrize("second_email", ["ada@example.com", "  ADA@Example.COM "])
+def test_duplicate_email_is_rejected(client, second_email):
+    assert client.post("/auth/register", json=VALID).status_code == 201
+
+    response = client.post(
+        "/auth/register",
+        json=registration(email=second_email, display_name="Someone else"),
+    )
+
+    assert response.status_code == 409
+    assert response.json() == {"detail": "An account with this email already exists."}
+    assert len(stored_users()) == 1
+
+
+@requires_database
+def test_password_of_exactly_72_bytes_is_accepted(client):
+    password = "é" * 35 + "a1"
+    assert len(password.encode()) == 72
+
+    response = client.post("/auth/register", json=registration(password=password))
+
+    assert response.status_code == 201
+    [user] = stored_users()
+    assert bcrypt.checkpw(password.encode(), user.password_hash.encode())
