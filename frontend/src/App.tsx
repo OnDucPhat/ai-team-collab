@@ -1,19 +1,22 @@
+import { Hero } from './landing/Hero'
+import { PageRibbons } from './landing/PageRibbons'
+import { ProductFeatures } from './landing/ProductFeatures'
+import { SiteFooter } from './landing/SiteFooter'
+import { SiteHeader } from './landing/SiteHeader'
+import { TeamCta } from './landing/TeamCta'
+
 function App() {
   return (
-    <main className="shell">
-      <section className="hero" aria-labelledby="page-title">
-        <p className="eyebrow">AI Team Collaboration</p>
-        <h1 id="page-title">Work together, with context.</h1>
-        <p className="lede">
-          The frontend foundation is ready for workspaces, conversations, tasks,
-          and the AI tools that connect them.
-        </p>
-        <div className="status" role="status">
-          <span className="status-dot" aria-hidden="true" />
-          Frontend operational
-        </div>
-      </section>
-    </main>
+    <div className="site-shell" id="top">
+      <SiteHeader />
+      <main className="landing-main">
+        <PageRibbons />
+        <Hero />
+        <ProductFeatures />
+        <TeamCta />
+      </main>
+      <SiteFooter />
+    </div>
   )
 }
 
