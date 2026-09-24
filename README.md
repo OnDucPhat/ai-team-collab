@@ -38,6 +38,11 @@ npm run build
 grep -q '"status":"ok"' dist/health.json
 ```
 
+## Backend
+
+The Python 3.12 FastAPI skeleton lives in [`backend/`](backend/README.md).
+See its README for installation, startup, health checks, and verification commands.
+
 ## Branches
 
 - `main` is protected. It holds the history that ships to staging.
