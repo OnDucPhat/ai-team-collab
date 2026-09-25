@@ -1,46 +1,41 @@
 # AGENTS.md
 
-Rules for AI coding agents and human contributors in this repository. Follow every
-rule. If a task conflicts with a rule, stop and ask the repository owner.
+Frontend rules for AI coding agents and human contributors. They cover the code in
+`frontend/`. Follow every rule. If a task conflicts with a rule, stop and ask the
+repository owner.
 
 ## Project
 
 - `frontend/`: React 18, TypeScript, Vite, Tailwind CSS v4. See `README.md`.
-- `backend/`: FastAPI on Python 3.12. See `backend/README.md`.
-- Database: Supabase PostgreSQL, used only through the FastAPI service.
 - Decisions: `docs/adr/`. Read `docs/adr/0001-tech-stack.md` before a change to the
-  stack, the API, authentication, or data access.
+  frontend stack, authentication, or data access.
 
 ## Architecture rules (from ADR 0001)
 
 - The frontend never reads or writes Supabase tables, and never ships a Supabase key.
-  All persistence goes through the FastAPI API.
-- Database credentials, the service-role key, and JWT secrets stay in server-side
-  environment variables. Never commit a `.env` file.
-- Frontend and backend share only the HTTP API and the SQL schema, not code.
-- Record a new stack-level decision as a new ADR in `docs/adr/`.
+  All persistence goes through the backend HTTP API.
+- The frontend shares no code with the backend. The only contract is the HTTP API.
+- Never commit a `.env` file.
+- Record a new frontend stack decision as a new ADR in `docs/adr/`.
 
 ## Git workflow
 
 - `main` and `develop` are protected. Never push to them directly.
 - Create a branch from `develop` with the pattern `<type>/<short-name>`, for example
-  `feat/landing-page` or `docs/scrum-23-erd`.
+  `feat/landing-page` or `fix/menu-focus`.
 - Open a pull request into `develop`.
 - Write commit messages and PR titles as Conventional Commits:
   `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `ci:`, or `chore:`, then an
   imperative summary. You can add the Jira key, for example `(SCRUM-32)`.
-- Do not add AI attribution to commits or PR descriptions: no `Co-Authored-By`
-  trailer for an AI and no "Generated with" line.
-- Ask the repository owner before a force push, and use `--force-with-lease`.
-- Never commit generated or local files: `node_modules/`, `dist/`, `.venv/`,
-  `*.tsbuildinfo`, editor folders.
+- Never commit generated or local files: `node_modules/`, `dist/`, `*.tsbuildinfo`,
+  editor folders.
 
 ## Checks before a pull request
 
 Run the same checks as CI, and read the real exit code of each command. Do not pipe a
 check into `tail`, because the pipe hides a failure.
 
-Frontend, from `frontend/` (Node.js `^22.22.2 || ^24.15.0 || >=26.0.0`):
+Run them from `frontend/` with Node.js `^22.22.2 || ^24.15.0 || >=26.0.0`:
 
 ```bash
 npm ci
@@ -49,14 +44,6 @@ npm run lint
 npm test
 npm run build
 grep -q '"status":"ok"' dist/health.json
-```
-
-Backend, from `backend/` with the virtual environment active:
-
-```bash
-ruff check .
-ruff format --check .
-pytest
 ```
 
 If you change a command, a script, or a CI step, update `README.md` and this file in

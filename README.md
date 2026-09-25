@@ -10,8 +10,9 @@ Sprint 1 foundation repository for the team collaboration platform.
 
 The stack decision is recorded in [docs/adr/0001-tech-stack.md](docs/adr/0001-tech-stack.md).
 
-Read [AGENTS.md](AGENTS.md) before you change the code. It lists the rules for the
-structure, styling, tests, and Git workflow, for people and for AI coding agents.
+Read [AGENTS.md](AGENTS.md) before you change the frontend. It lists the frontend
+rules for structure, styling, tests, and Git workflow, for people and for AI coding
+agents.
 
 ## Frontend
 
