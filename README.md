@@ -10,6 +10,9 @@ Sprint 1 foundation repository for the team collaboration platform.
 
 The stack decision is recorded in [docs/adr/0001-tech-stack.md](docs/adr/0001-tech-stack.md).
 
+Read [AGENTS.md](AGENTS.md) before you change the code. It lists the rules for the
+structure, styling, tests, and Git workflow, for people and for AI coding agents.
+
 ## Frontend
 
 The React frontend lives in `frontend/`. It needs Node.js 22.22.2 or later on the
