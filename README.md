@@ -4,7 +4,7 @@ Sprint 1 foundation repository for the team collaboration platform.
 
 ## Stack
 
-- Frontend: React, TypeScript, Vite
+- Frontend: React, TypeScript, Vite, Tailwind CSS v4
 - Backend: FastAPI (Python 3.12)
 - Database: Supabase (PostgreSQL)
 
@@ -12,7 +12,9 @@ The stack decision is recorded in [docs/adr/0001-tech-stack.md](docs/adr/0001-te
 
 ## Frontend
 
-The React frontend lives in `frontend/`. Run it locally with:
+The React frontend lives in `frontend/`. It needs Node.js 22.22.2 or later on the
+22 line, 24.15.0 or later on the 24 line, or 26 and later (the `engines` field in
+`frontend/package.json`). Run it locally with:
 
 ```bash
 cd frontend
@@ -28,6 +30,10 @@ answer `GET` and `HEAD http://localhost:5173/health` with the build identity:
 ```
 
 The build writes this payload to `dist/health.json`.
+
+Components are styled with Tailwind CSS utility classes. The theme (colors, fonts,
+and breakpoints) is in `frontend/src/index.css`, the only stylesheet. Prettier
+formats the code and sorts the Tailwind classes with `prettier-plugin-tailwindcss`.
 
 Before opening a pull request, run the same checks as CI:
 

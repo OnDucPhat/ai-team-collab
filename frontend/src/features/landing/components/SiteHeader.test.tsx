@@ -45,7 +45,9 @@ describe('SiteHeader menu', () => {
   })
 
   it('closes on Escape and returns focus to the toggle', async () => {
-    const { user, toggle } = await openMenu()
+    const { user, toggle, menu } = await openMenu()
+    await user.tab()
+    expect(within(menu).getByRole('link', { name: 'Product' })).toHaveFocus()
     await user.keyboard('{Escape}')
 
     expect(toggle).toHaveAttribute('aria-expanded', 'false')
