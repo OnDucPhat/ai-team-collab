@@ -32,11 +32,14 @@ The build writes this payload to `dist/health.json`.
 Before opening a pull request, run the same checks as CI:
 
 ```bash
+npm run format:check
 npm run lint
 npm test
 npm run build
 grep -q '"status":"ok"' dist/health.json
 ```
+
+If `npm run format:check` fails, run `npm run format` to format the files with Prettier.
 
 ## Backend
 
