@@ -1,6 +1,8 @@
+import { cn } from '@/lib/cn'
+
 type Point = readonly [number, number]
 type Pair = readonly [left: readonly Point[], right: readonly Point[]]
-type Piece = { viewBox: string; ribbons: Pair; narrow?: Pair }
+type Piece = { box: string; viewBox: string; ribbons: Pair; narrow?: Pair }
 
 function smoothPath(points: readonly Point[]) {
   const [first] = points
@@ -8,8 +10,14 @@ function smoothPath(points: readonly Point[]) {
     const start = points[index]
     const before = points[Math.max(index - 1, 0)]
     const after = points[Math.min(index + 2, points.length - 1)]
-    const controlOne = [start[0] + (end[0] - before[0]) / 6, start[1] + (end[1] - before[1]) / 6]
-    const controlTwo = [end[0] - (after[0] - start[0]) / 6, end[1] - (after[1] - start[1]) / 6]
+    const controlOne = [
+      start[0] + (end[0] - before[0]) / 6,
+      start[1] + (end[1] - before[1]) / 6,
+    ]
+    const controlTwo = [
+      end[0] - (after[0] - start[0]) / 6,
+      end[1] - (after[1] - start[1]) / 6,
+    ]
 
     return `C ${controlOne.map(Math.round).join(' ')} ${controlTwo.map(Math.round).join(' ')} ${end.join(' ')}`
   })
@@ -17,7 +25,8 @@ function smoothPath(points: readonly Point[]) {
   return `M ${first.join(' ')} ${segments.join(' ')}`
 }
 
-const mirror = (points: readonly Point[]) => points.map(([x, y]) => [1440 - x, y] as const)
+const mirror = (points: readonly Point[]) =>
+  points.map(([x, y]) => [1440 - x, y] as const)
 
 const cardRibbon = [
   [-700, 20],
@@ -30,9 +39,11 @@ const cardRibbon = [
   [1760, 176],
 ] as const
 
-// Each viewBox maps onto the box of its .page-ribbons--* rule, so every piece moves with the element it decorates when text wraps or the 100dvh hero resizes.
+// Each viewBox maps onto the box that its piece's classes set, so every piece moves with the
+// element it decorates when text wraps or the 100dvh hero resizes.
 const pieces = {
   hero: {
+    box: 'top-[-320px] left-[calc(50%_-_50vw)] h-[480px] w-screen',
     viewBox: '0 0 1440 480',
     ribbons: [
       [
@@ -75,9 +86,15 @@ const pieces = {
       ]),
     ],
   },
-  card: { viewBox: '0 0 1440 204', ribbons: [cardRibbon, mirror(cardRibbon)] },
-  // Thousandths of the content width on both axes, so the lanes beside the heading and between the previews scale with the content, not the viewport.
+  card: {
+    box: 'top-[calc(100%_-_140px)] left-[calc(50%_-_50vw)] h-[204px] w-screen md:hidden',
+    viewBox: '0 0 1440 204',
+    ribbons: [cardRibbon, mirror(cardRibbon)],
+  },
+  // Thousandths of the content width on both axes, so the lanes beside the heading and between
+  // the previews scale with the content, not the viewport.
   product: {
+    box: 'top-0 -left-full hidden h-full w-[300%] overflow-visible [clip-path:inset(0_0_-300px)] md:block',
     viewBox: '-1000 0 3000 1930',
     ribbons: [
       [
@@ -118,6 +135,7 @@ const pieces = {
     ],
   },
   close: {
+    box: 'inset-x-0 bottom-0 h-[300px] w-full',
     viewBox: '0 0 1440 300',
     ribbons: [
       [
@@ -140,23 +158,44 @@ const pieces = {
   },
 } satisfies Record<string, Piece>
 
-function Ribbons({ pair, layout }: { pair: Pair; layout?: 'wide' | 'narrow' }) {
-  const modifier = layout ? ` ribbon--${layout}` : ''
+type RibbonsProps = {
+  pair: Pair
+  layout?: 'wide' | 'narrow'
+}
+
+function Ribbons({ pair, layout }: RibbonsProps) {
+  const ribbon = cn(
+    'fill-none stroke-[38px] [vector-effect:non-scaling-stroke] sm:stroke-[clamp(60px,6vw,90px)]',
+    layout === 'wide' && 'hidden md:inline',
+    layout === 'narrow' && 'md:hidden',
+  )
 
   return (
     <>
-      <path className={`ribbon ribbon--left${modifier}`} d={smoothPath(pair[0])} />
-      <path className={`ribbon ribbon--right${modifier}`} d={smoothPath(pair[1])} />
+      <path className={cn(ribbon, 'stroke-cobalt')} d={smoothPath(pair[0])} />
+      <path
+        className={cn(ribbon, 'stroke-periwinkle')}
+        d={smoothPath(pair[1])}
+      />
     </>
   )
 }
 
-export function PageRibbons({ piece = 'close' }: { piece?: keyof typeof pieces }) {
-  const { viewBox, ribbons, narrow }: Piece = pieces[piece]
+type PageRibbonsProps = {
+  piece: keyof typeof pieces
+  className?: string
+}
+
+export function PageRibbons({ piece, className }: PageRibbonsProps) {
+  const { box, viewBox, ribbons, narrow }: Piece = pieces[piece]
 
   return (
     <svg
-      className={`page-ribbons page-ribbons--${piece}`}
+      className={cn(
+        'pointer-events-none absolute -z-1 overflow-hidden',
+        box,
+        className,
+      )}
       viewBox={viewBox}
       preserveAspectRatio="none"
       aria-hidden="true"
