@@ -1,3 +1,5 @@
+import { fileURLToPath } from 'node:url'
+import tailwindcss from '@tailwindcss/vite'
 import type { Connect, Plugin } from 'vite'
 import react from '@vitejs/plugin-react'
 import { defineConfig } from 'vitest/config'
@@ -35,13 +37,22 @@ const healthPlugin: Plugin = {
     server.middlewares.use(rewriteHealth)
   },
   generateBundle() {
-    this.emitFile({ type: 'asset', fileName: 'health.json', source: healthPayload() })
+    this.emitFile({
+      type: 'asset',
+      fileName: 'health.json',
+      source: healthPayload(),
+    })
   },
 }
 
 export default defineConfig({
-  plugins: [react(), healthPlugin],
+  plugins: [react(), tailwindcss(), healthPlugin],
+  resolve: {
+    alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
+  },
   test: {
     include: ['src/**/*.test.{ts,tsx}', 'tests/**/*.test.{ts,tsx}'],
+    environment: 'jsdom',
+    setupFiles: ['./src/testing/setup.ts'],
   },
 })

@@ -1,0 +1,76 @@
+@import 'tailwindcss';
+
+@theme {
+  --breakpoint-*: initial;
+  --breakpoint-xs: 361px;
+  --breakpoint-sm: 561px;
+  --breakpoint-md: 901px;
+
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Arial,
+    sans-serif;
+  --font-display:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
+
+  --color-ink: #15171c;
+  --color-muted: #657085;
+  --color-nav: #31394c;
+  --color-paper: #fafaf7;
+  --color-cobalt: #3157d5;
+  --color-cobalt-deep: #2349bd;
+  --color-accent-text: #3157d5;
+  --color-periwinkle: #dce5fa;
+  --color-line: rgb(21 23 28 / 12%);
+}
+
+@layer base {
+  :root {
+    --header-height: 64px;
+    color: var(--color-ink);
+    background: var(--color-paper);
+    color-scheme: light dark;
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+
+    @variant sm {
+      --header-height: 72px;
+    }
+    @variant dark {
+      --color-ink: #f4f4ef;
+      --color-muted: #aeb7c9;
+      --color-nav: #c8cedb;
+      --color-paper: #111318;
+      --color-accent-text: #7b9cff;
+      --color-periwinkle: #283452;
+      --color-line: rgb(255 255 255 / 13%);
+    }
+  }
+
+  /* The design uses the font's normal line height, not the 1.5 that Preflight sets. */
+  html {
+    line-height: normal;
+    scroll-behavior: smooth;
+  }
+  body {
+    min-width: 320px;
+    min-height: 100vh;
+    background: var(--color-paper);
+  }
+  button:focus-visible,
+  a:focus-visible {
+    outline: 3px solid var(--color-accent-text);
+    outline-offset: 4px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      scroll-behavior: auto !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
