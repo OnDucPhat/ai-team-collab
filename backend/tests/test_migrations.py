@@ -1,0 +1,137 @@
+import io
+import os
+from pathlib import Path
+
+import pytest
+from alembic import command
+from alembic.autogenerate import compare_metadata
+from alembic.config import Config
+from alembic.migration import MigrationContext
+from sqlalchemy import create_engine, inspect, text
+from sqlalchemy.exc import IntegrityError
+
+import app.models  # noqa: F401  (registers every table on Base.metadata)
+from app.db import Base, database_url
+
+BACKEND_DIR = Path(__file__).resolve().parents[1]
+
+# These tests upgrade and downgrade the database, so they never use DATABASE_URL.
+TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+requires_database = pytest.mark.skipif(
+    not TEST_DATABASE_URL, reason="TEST_DATABASE_URL is not set"
+)
+
+
+def alembic_config(output_buffer: io.StringIO | None = None) -> Config:
+    return Config(str(BACKEND_DIR / "alembic.ini"), output_buffer=output_buffer)
+
+
+def insert_user(connection, email: str) -> None:
+    connection.execute(
+        text(
+            "INSERT INTO users (email, password_hash, display_name) "
+            "VALUES (:email, 'bcrypt-hash', 'Ada')"
+        ),
+        {"email": email},
+    )
+
+
+def test_offline_sql_creates_users_with_row_level_security(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", "postgresql://offline:offline@localhost/x")
+    buffer = io.StringIO()
+
+    command.upgrade(alembic_config(buffer), "head", sql=True)
+
+    sql = buffer.getvalue()
+    assert "CREATE TABLE users" in sql
+    assert "ALTER TABLE users ENABLE ROW LEVEL SECURITY" in sql
+
+
+@pytest.fixture
+def migrated_engine(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+    config = alembic_config()
+    command.upgrade(config, "head")
+    engine = create_engine(database_url())
+    yield engine
+    engine.dispose()
+    command.downgrade(config, "base")
+
+
+@requires_database
+def test_users_table_matches_the_erd(migrated_engine):
+    columns = {
+        column["name"]: column
+        for column in inspect(migrated_engine).get_columns("users")
+    }
+
+    assert set(columns) == {
+        "id",
+        "email",
+        "password_hash",
+        "display_name",
+        "avatar_url",
+        "created_at",
+        "updated_at",
+    }
+    assert [name for name, column in columns.items() if column["nullable"]] == [
+        "avatar_url"
+    ]
+
+
+@requires_database
+def test_database_fills_id_and_timestamps(migrated_engine):
+    with migrated_engine.begin() as connection:
+        insert_user(connection, "ada@example.com")
+        row = connection.execute(
+            text("SELECT id, created_at, updated_at FROM users")
+        ).one()
+
+    assert row.id is not None
+    assert row.created_at is not None
+    assert row.updated_at is not None
+
+
+@requires_database
+@pytest.mark.parametrize("second_email", ["ada@example.com", "Ada@Example.com"])
+def test_duplicate_or_uppercase_email_is_rejected(migrated_engine, second_email):
+    with migrated_engine.begin() as connection:
+        insert_user(connection, "ada@example.com")
+
+    with pytest.raises(IntegrityError), migrated_engine.begin() as connection:
+        insert_user(connection, second_email)
+
+
+@requires_database
+def test_row_level_security_is_enabled(migrated_engine):
+    with migrated_engine.connect() as connection:
+        enabled = connection.execute(
+            text(
+                "SELECT relname, relrowsecurity FROM pg_class "
+                "WHERE relname IN ('users', 'alembic_version')"
+            )
+        ).all()
+
+    assert dict(enabled) == {"users": True, "alembic_version": True}
+
+
+@requires_database
+def test_models_match_the_migrations(migrated_engine):
+    with migrated_engine.connect() as connection:
+        context = MigrationContext.configure(connection, opts={"compare_type": True})
+        assert compare_metadata(context, Base.metadata) == []
+
+
+@requires_database
+def test_downgrade_removes_users(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+    config = alembic_config()
+    command.upgrade(config, "head")
+
+    command.downgrade(config, "base")
+
+    engine = create_engine(database_url())
+    try:
+        assert not inspect(engine).has_table("users")
+    finally:
+        engine.dispose()

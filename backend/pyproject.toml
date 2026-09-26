@@ -9,7 +9,11 @@ description = "FastAPI backend for the AI-Powered Team Collaboration Platform"
 readme = "README.md"
 requires-python = ">=3.12,<3.13"
 dependencies = [
+    "alembic>=1.13,<2",
     "fastapi>=0.115,<1",
+    "psycopg[binary]>=3.2,<4",
+    "python-dotenv>=1.0,<2",
+    "sqlalchemy>=2.0,<3",
     "uvicorn>=0.30,<1",
 ]
 
