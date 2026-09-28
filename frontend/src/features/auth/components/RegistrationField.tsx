@@ -51,7 +51,6 @@ export function RegistrationField({
       {error && (
         <p
           id={`${id}-error`}
-          role="alert"
           className="mt-2 text-sm leading-relaxed text-danger"
         >
           {error}

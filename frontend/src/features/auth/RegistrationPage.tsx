@@ -23,11 +23,20 @@ export function RegistrationPage() {
   const [registeredEmail, setRegisteredEmail] = useState<string>()
   const formRef = useRef<HTMLFormElement>(null)
   const headingRef = useRef<HTMLHeadingElement>(null)
+  const messageRef = useRef<HTMLParagraphElement>(null)
   const inFlight = useRef(false)
 
   useEffect(() => {
     headingRef.current?.focus()
   }, [registeredEmail])
+
+  useEffect(() => {
+    // Disabling the focused submit button drops focus to the page. Without a
+    // field error to focus, move it to the message so keyboard users stay here.
+    if (message && !Object.values(errors).some(Boolean)) {
+      messageRef.current?.focus()
+    }
+  }, [message, errors])
 
   function updateField(field: keyof RegistrationValues, value: string) {
     setValues((current) => ({ ...current, [field]: value }))
@@ -152,7 +161,12 @@ export function RegistrationPage() {
                 }
               />
               {message && (
-                <p role="alert" className="text-sm leading-relaxed text-danger">
+                <p
+                  ref={messageRef}
+                  role="alert"
+                  tabIndex={-1}
+                  className="text-sm leading-relaxed text-danger"
+                >
                   {message}
                 </p>
               )}

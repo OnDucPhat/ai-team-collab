@@ -41,7 +41,9 @@ registered email without signing the user in. Duplicate-email and validation
 errors appear beside their fields.
 
 API requests use `${import.meta.env.VITE_API_BASE_URL ?? ''}/auth/register`.
-Leave `VITE_API_BASE_URL` unset for same-origin requests. Local registration needs
+Leave `VITE_API_BASE_URL` unset for same-origin requests. Pointing it at another
+origin also needs CORS on the API, which the backend does not enable yet, so the
+browser would block every request. Local registration needs
 the `/auth` Vite proxy supplied by PR #12 (SCRUM-31) and the backend on port 8000;
 this feature does not add its own proxy configuration.
 

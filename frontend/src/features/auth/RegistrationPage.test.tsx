@@ -117,11 +117,13 @@ describe('RegistrationPage', () => {
   it('shows malformed input and weak-password errors without calling the API', async () => {
     const form = setup()
     await form.user.type(form.name, '   ')
-    await form.user.type(form.email, 'not-an-email')
+    await form.user.type(form.email, 'ada@localhost')
     await form.user.type(form.password, 'abcdefgh')
     await form.user.click(form.submit)
 
     expect(fetchMock).not.toHaveBeenCalled()
+    // The focused field reads its error, so a live alert would announce it twice.
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(form.name).toHaveAccessibleDescription(
       'Use between 1 and 100 characters for your display name.',
     )
@@ -194,42 +196,48 @@ describe('RegistrationPage', () => {
     expect(await screen.findByText('other@example.com')).toBeVisible()
   })
 
-  it('maps 422 loc[1] errors to all matching fields, retaining the first error per field', async () => {
+  it('shows its own message for each field a 422 names, never the API text', async () => {
+    const apiMessages = [
+      'value is not a valid email address: The part after the @-sign is not valid. It should have a period.',
+      'Value error, Password must contain at least one letter and one digit',
+      'String should have at least 1 character',
+      'A second email error',
+    ]
     fetchMock.mockResolvedValue(
       response(422, {
         detail: [
-          {
-            loc: ['body', 'email'],
-            msg: 'Email domain is invalid',
-            type: 'value_error',
-          },
+          { loc: ['body', 'email'], msg: apiMessages[0], type: 'value_error' },
           {
             loc: ['body', 'password'],
-            msg: 'Password was rejected',
+            msg: apiMessages[1],
             type: 'value_error',
           },
           {
             loc: ['body', 'display_name'],
-            msg: 'Display name was rejected',
-            type: 'value_error',
+            msg: apiMessages[2],
+            type: 'string_too_short',
           },
-          {
-            loc: ['body', 'email'],
-            msg: 'A second email error',
-            type: 'value_error',
-          },
+          { loc: ['body', 'email'], msg: apiMessages[3], type: 'value_error' },
         ],
       }),
     )
     const form = await fillForm()
     await form.user.click(form.submit)
     await waitFor(() =>
-      expect(form.email).toHaveAccessibleDescription('Email domain is invalid'),
+      expect(form.email).toHaveAccessibleDescription(
+        'Enter a valid email address.',
+      ),
     )
-    expect(form.password).toHaveAccessibleDescription(/Password was rejected/)
-    expect(form.name).toHaveAccessibleDescription('Display name was rejected')
+    expect(form.password).toHaveAccessibleDescription(
+      /Choose a password that meets these rules\./,
+    )
+    expect(form.name).toHaveAccessibleDescription(
+      'Use between 1 and 100 characters for your display name.',
+    )
     expect(form.name).toHaveFocus()
-    expect(screen.queryByText('A second email error')).not.toBeInTheDocument()
+    for (const message of apiMessages) {
+      expect(screen.queryByText(message)).not.toBeInTheDocument()
+    }
   })
 
   it.each([
@@ -245,9 +253,11 @@ describe('RegistrationPage', () => {
       fetchMock.mockResolvedValue(response(status as number, body))
       const form = await fillForm()
       await form.user.click(form.submit)
-      expect(await screen.findByRole('alert')).toHaveTextContent(
+      const alert = await screen.findByRole('alert')
+      expect(alert).toHaveTextContent(
         "We couldn't create your account. Please try again.",
       )
+      expect(alert).toHaveFocus()
       expect(form.submit).toBeEnabled()
       expect(form.email).toHaveValue('Ada@example.com')
     },
@@ -259,9 +269,11 @@ describe('RegistrationPage', () => {
     )
     const form = await fillForm()
     await form.user.click(form.submit)
-    expect(await screen.findByRole('alert')).toHaveTextContent(
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(
       "We couldn't create your account. Please try again.",
     )
+    expect(alert).toHaveFocus()
     expect(form.submit).toBeEnabled()
   })
 
@@ -269,9 +281,11 @@ describe('RegistrationPage', () => {
     fetchMock.mockRejectedValueOnce(new TypeError('Failed to fetch'))
     const form = await fillForm()
     await form.user.click(form.submit)
-    expect(await screen.findByRole('alert')).toHaveTextContent(
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent(
       "We couldn't reach the server. Check your connection and try again.",
     )
+    expect(alert).toHaveFocus()
     fetchMock.mockResolvedValueOnce(response(201, account))
     await form.user.click(form.submit)
     expect(

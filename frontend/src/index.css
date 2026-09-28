@@ -61,7 +61,8 @@
   button:focus-visible,
   a:focus-visible,
   input:focus-visible,
-  h1:focus-visible {
+  h1:focus-visible,
+  [role='alert']:focus-visible {
     outline: 3px solid var(--color-accent-text);
     outline-offset: 4px;
   }

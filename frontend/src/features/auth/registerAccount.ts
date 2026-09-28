@@ -1,4 +1,8 @@
-import type { RegistrationErrors, RegistrationValues } from './registration'
+import {
+  fieldErrors,
+  type RegistrationErrors,
+  type RegistrationValues,
+} from './registration'
 
 type RegistrationResult =
   | { ok: true; email: string }
@@ -55,12 +59,7 @@ export async function registerAccount(
     const errors: RegistrationErrors = {}
     let hasUnknownError = false
     for (const item of body.detail) {
-      if (
-        !isRecord(item) ||
-        !Array.isArray(item.loc) ||
-        typeof item.msg !== 'string' ||
-        !item.msg
-      ) {
+      if (!isRecord(item) || !Array.isArray(item.loc)) {
         hasUnknownError = true
         continue
       }
@@ -70,7 +69,7 @@ export async function registerAccount(
         field === 'password' ||
         field === 'display_name'
       ) {
-        errors[field] ??= item.msg
+        errors[field] = fieldErrors[field]
       } else {
         hasUnknownError = true
       }

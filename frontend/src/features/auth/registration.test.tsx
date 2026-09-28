@@ -43,20 +43,21 @@ describe('validateRegistration', () => {
     'ada@',
     'a b@example.com',
     'a@@example.com',
+    'user@domain',
+    'ada@localhost',
+    'ada@example.',
   ])('rejects malformed email %j', (email) => {
     expect(validateRegistration({ ...valid, email })).toEqual({
       email: 'Enter a valid email address.',
     })
   })
 
-  it.each([
-    'Ada+team@Example.com',
-    'nguyễn@vídụ.vn',
-    'user@例え.テスト',
-    'user@domain',
-  ])('leaves detailed email validation to the API for %s', (email) => {
-    expect(validateRegistration({ ...valid, email })).toEqual({})
-  })
+  it.each(['Ada+team@Example.com', 'nguyễn@vídụ.vn', 'user@例え.テスト'])(
+    'leaves detailed email validation to the API for %s',
+    (email) => {
+      expect(validateRegistration({ ...valid, email })).toEqual({})
+    },
+  )
 
   it.each(['', 'abc1234', 'a1😀😀😀😀😀'])(
     'rejects a password shorter than eight code points: %j',
