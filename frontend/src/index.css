@@ -21,6 +21,7 @@
   --color-accent-text: #3157d5;
   --color-periwinkle: #dce5fa;
   --color-line: rgb(21 23 28 / 12%);
+  --color-danger: #b42318;
 }
 
 @layer base {
@@ -43,6 +44,7 @@
       --color-accent-text: #7b9cff;
       --color-periwinkle: #283452;
       --color-line: rgb(255 255 255 / 13%);
+      --color-danger: #ffaaa3;
     }
   }
 
@@ -57,7 +59,10 @@
     background: var(--color-paper);
   }
   button:focus-visible,
-  a:focus-visible {
+  a:focus-visible,
+  input:focus-visible,
+  h1:focus-visible,
+  [role='alert']:focus-visible {
     outline: 3px solid var(--color-accent-text);
     outline-offset: 4px;
   }

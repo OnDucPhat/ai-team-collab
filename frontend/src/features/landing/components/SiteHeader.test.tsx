@@ -1,7 +1,16 @@
-import { render, screen, within } from '@testing-library/react'
+import {
+  render as renderComponent,
+  screen,
+  within,
+} from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { MemoryRouter } from 'react-router'
 import userEvent from '@testing-library/user-event'
 import { describe, expect, it } from 'vitest'
 import { SiteHeader } from './SiteHeader'
+
+const render = (element: ReactElement) =>
+  renderComponent(element, { wrapper: MemoryRouter })
 
 const openMenu = async () => {
   const user = userEvent.setup()
