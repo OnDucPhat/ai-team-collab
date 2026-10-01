@@ -50,6 +50,14 @@ export default defineConfig({
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
+  server: {
+    proxy: {
+      // Keep the page and API on one browser origin for session cookies.
+      '/workspaces': {
+        target: process.env.VITE_DEV_API_PROXY ?? 'http://127.0.0.1:8000',
+      },
+    },
+  },
   test: {
     include: ['src/**/*.test.{ts,tsx}', 'tests/**/*.test.{ts,tsx}'],
     environment: 'jsdom',

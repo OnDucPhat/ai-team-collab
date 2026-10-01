@@ -1,7 +1,7 @@
 import pytest
 from fastapi.testclient import TestClient
 
-from app.db import database_url, dispose_engine, get_engine
+from app.core.database import database_url, dispose_engine, get_engine
 from app.main import create_app
 
 LOCAL_URL = "postgresql://postgres:secret@localhost:5432/postgres"

@@ -40,6 +40,7 @@ describe('LandingPage', () => {
     ])
     for (const link of screen.getAllByRole('link')) {
       const href = link.getAttribute('href')!
+      if (!href.startsWith('#')) continue
       expect(
         document.getElementById(href.slice(1)),
         `target of ${href}`,
@@ -60,6 +61,7 @@ describe('LandingPage', () => {
       ['Product', '#product'],
       ['For teams', '#teams'],
       ['Back to top', '#top'],
+      ['My workspaces', '/app/workspaces'],
     ])
   })
 

@@ -1,4 +1,4 @@
-"""Public liveness endpoint, independent of external services."""
+"""Public health router, independent of external services."""
 
 from typing import Literal
 

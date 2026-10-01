@@ -51,6 +51,27 @@ grep -q '"status":"ok"' dist/health.json
 
 If `npm run format:check` fails, run `npm run format` to format the files with Prettier.
 
+## Workspace creation and listing (SCRUM-46)
+
+The workspace page is `/app/workspaces`, also linked as **My workspaces** in the
+landing-page footer. It lists the signed-in user's memberships and creates a
+workspace with that user as owner. Names are trimmed and limited to 1–100 Unicode
+characters. Loading, empty, validation, network-error, and session-expiry states
+are handled in the page.
+
+Run the backend on port 8000 and the frontend on port 5173. Vite proxies
+`/workspaces` API requests to `http://127.0.0.1:8000` by default; set
+`VITE_DEV_API_PROXY` in the shell for a different backend address. Production
+hosting must forward `/workspaces` to the backend and serve the SPA for
+`/app/workspaces`. Requests use same-origin cookies.
+
+**Authentication prerequisite:** login is being implemented separately. Until its
+verified identity is connected to `app.core.identity.get_current_user`, workspace
+requests return 401 and the page asks the user to sign in. See the backend README
+for the integration contract. No user-ID header or browser-side identity bypass
+is provided. The existing landing registration/sign-in actions are unchanged so
+they can be connected by the authentication work.
+
 ## Backend
 
 The Python 3.12 FastAPI skeleton lives in [`backend/`](backend/README.md).

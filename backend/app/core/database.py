@@ -1,4 +1,4 @@
-"""Database metadata, connection settings, and the request-scoped session."""
+"""Shared database metadata, connection settings, and request-scoped sessions."""
 
 import os
 import threading

@@ -8,8 +8,9 @@ from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from app.auth import RegisterRequest, hash_password
-from app.db import get_engine, get_session
+from app.core.database import get_engine, get_session
+from app.features.auth.schemas import RegisterRequest
+from app.features.auth.service import hash_password
 from app.main import create_app
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
