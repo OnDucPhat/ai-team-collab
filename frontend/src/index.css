@@ -21,6 +21,7 @@
   --color-accent-text: #3157d5;
   --color-periwinkle: #dce5fa;
   --color-line: rgb(21 23 28 / 12%);
+  --color-danger: #b42318;
   --color-profile-surface: #ffffff;
   --color-profile-subtle: #f0f1ed;
   --color-profile-danger: #b42318;
@@ -48,6 +49,7 @@
       --color-accent-text: #7b9cff;
       --color-periwinkle: #283452;
       --color-line: rgb(255 255 255 / 13%);
+      --color-danger: #ffaaa3;
       --color-profile-surface: #191c23;
       --color-profile-subtle: #20242d;
       --color-profile-danger: #ffa8a0;
@@ -98,7 +100,10 @@
     background: var(--color-paper);
   }
   button:focus-visible,
-  a:focus-visible {
+  a:focus-visible,
+  input:focus-visible,
+  h1:focus-visible,
+  [role='alert']:focus-visible {
     outline: 3px solid var(--color-accent-text);
     outline-offset: 4px;
   }

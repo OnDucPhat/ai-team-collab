@@ -1,4 +1,4 @@
-import { Button } from '@/components/Button'
+import { ButtonLink } from '@/components/ButtonLink'
 import { Eyebrow } from './Eyebrow'
 import { SectionTitle } from './SectionTitle'
 
@@ -17,7 +17,9 @@ export function TeamCta() {
         <p className="mb-7.5 max-w-[520px] text-[clamp(1rem,1.45vw,1.2rem)] leading-normal text-muted">
           Keep decisions and tasks next to the conversation.
         </p>
-        <Button variant="primary">Create workspace</Button>
+        <ButtonLink variant="primary" to="/register">
+          Create workspace
+        </ButtonLink>
       </div>
     </section>
   )

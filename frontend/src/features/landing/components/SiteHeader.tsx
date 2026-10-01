@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
-import { Button } from '@/components/Button'
+import { ButtonLink } from '@/components/ButtonLink'
 import { cn } from '@/lib/cn'
 import { Brand } from './Brand'
 
@@ -65,13 +65,14 @@ export function SiteHeader() {
             <button className={cn(navLink, 'cursor-pointer')} type="button">
               Sign in
             </button>
-            <Button
+            <ButtonLink
+              to="/register"
               variant="dark"
               size="small"
               className="min-h-9.5 px-3 xs:px-4 sm:min-h-10 sm:px-5.5"
             >
               Create workspace
-            </Button>
+            </ButtonLink>
             <button
               className="grid aspect-square w-9.5 cursor-pointer place-items-center rounded-full border border-line text-ink transition-[border-color] duration-180 ease-[ease] hover:border-current sm:w-10 md:hidden"
               type="button"
