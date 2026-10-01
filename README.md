@@ -35,6 +35,18 @@ answer `GET` and `HEAD http://localhost:5173/health` with the build identity:
 
 The build writes this payload to `dist/health.json`.
 
+The landing page's **Create workspace** links open `/register`. Registration
+validates input in the browser and calls `POST /auth/register`; success shows the
+registered email without signing the user in. Duplicate-email and validation
+errors appear beside their fields.
+
+API requests use `${import.meta.env.VITE_API_BASE_URL ?? ''}/auth/register`.
+Leave `VITE_API_BASE_URL` unset for same-origin requests. Pointing it at another
+origin also needs CORS on the API, which the backend does not enable yet, so the
+browser would block every request. Local registration needs
+the `/auth` Vite proxy supplied by PR #12 (SCRUM-31) and the backend on port 8000;
+this feature does not add its own proxy configuration.
+
 Components are styled with Tailwind CSS utility classes. The theme (colors, fonts,
 and breakpoints) is in `frontend/src/index.css`, the only stylesheet. Prettier
 formats the code and sorts the Tailwind classes with `prettier-plugin-tailwindcss`.
