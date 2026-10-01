@@ -82,11 +82,11 @@ export function AvatarEditor({
           <p className="mt-3 text-xs leading-relaxed text-muted">
             JPG, PNG or WebP. Up to 2 MB.
           </p>
-          <p className="mt-1 text-xs leading-relaxed text-muted">
-            {changed
-              ? 'Your photo will update when you save.'
-              : 'No photo? Your initials work just fine.'}
-          </p>
+          {changed && (
+            <p className="mt-1 text-xs leading-relaxed text-muted">
+              Your photo will update when you save.
+            </p>
+          )}
         </div>
       </div>
       {error && (

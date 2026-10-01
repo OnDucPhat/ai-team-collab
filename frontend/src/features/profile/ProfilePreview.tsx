@@ -159,11 +159,6 @@ export function ProfilePreview({ scenario = 'normal' }: ProfilePreviewProps) {
               My profile
             </a>
           </nav>
-          <p className="mt-8 hidden max-w-44 text-sm leading-relaxed text-muted md:block">
-            A little more you.
-            <br />
-            Make it easy for your team to recognize you.
-          </p>
         </aside>
         <main id="profile-content" className="min-w-0">
           <p className="mb-3 text-xs font-semibold tracking-widest text-accent-text uppercase">
@@ -172,9 +167,6 @@ export function ProfilePreview({ scenario = 'normal' }: ProfilePreviewProps) {
           <h1 className="font-display text-4xl font-semibold tracking-[-0.045em] sm:text-5xl">
             Your profile
           </h1>
-          <p className="mt-4 max-w-lg text-base leading-relaxed text-muted">
-            How you show up, wherever your team works.
-          </p>
           {expired && (
             <p
               role="alert"
@@ -224,9 +216,6 @@ export function ProfilePreview({ scenario = 'normal' }: ProfilePreviewProps) {
                   <h2 id="details-heading" className="text-base font-semibold">
                     Personal details
                   </h2>
-                  <p className="mt-2 text-sm leading-relaxed text-muted">
-                    This is how your name appears to your teammates.
-                  </p>
                   <div className="mt-6 space-y-6">
                     <div>
                       <label
@@ -248,15 +237,9 @@ export function ProfilePreview({ scenario = 'normal' }: ProfilePreviewProps) {
                         }}
                         disabled={disabled}
                         aria-invalid={!!nameError}
-                        aria-describedby={
-                          nameError ? 'name-help name-error' : 'name-help'
-                        }
+                        aria-describedby={nameError ? 'name-error' : undefined}
                         className="min-h-12 w-full rounded-xl border border-profile-border bg-profile-surface px-4 text-base outline-accent-text focus-visible:outline-3 focus-visible:outline-offset-2 disabled:opacity-60"
                       />
-                      <p id="name-help" className="mt-2 text-xs text-muted">
-                        Use the name your team knows you by. 1 to 100
-                        characters.
-                      </p>
                       {nameError && (
                         <p
                           id="name-error"
@@ -334,23 +317,6 @@ export function ProfilePreview({ scenario = 'normal' }: ProfilePreviewProps) {
                   </div>
                 </div>
               </form>
-              <section
-                aria-label="Saved profile preview"
-                className="mt-10 border-t border-line pt-6"
-              >
-                <p className="text-xs font-semibold tracking-widest text-muted uppercase">
-                  Visible to your team
-                </p>
-                <div className="mt-4 flex min-w-0 items-center gap-3">
-                  <ProfileAvatar name={savedName} src={savedPhoto} />
-                  <div className="min-w-0">
-                    <h2 className="font-semibold break-words">{savedName}</h2>
-                    <p className="mt-1 text-sm text-muted">
-                      {previewProfile.email}
-                    </p>
-                  </div>
-                </div>
-              </section>
             </>
           )}
         </main>
