@@ -51,6 +51,24 @@ grep -q '"status":"ok"' dist/health.json
 
 If `npm run format:check` fails, run `npm run format` to format the files with Prettier.
 
+### Profile UI preview (SCRUM-44)
+
+Open `http://localhost:5173/profile-preview.html` to review the interactive profile
+mock while the backend contract is being finalized. It is a separate Vite entry,
+available in development and the production preview build.
+
+- Edit a display name, choose or remove a photo, then save or cancel the draft.
+- Use **Preview state** to inspect Ready, Loading, Save fails, and Session expired.
+- Use **Theme** to inspect System, Light, and Dark; **Reset preview** starts over.
+- All data stays in memory and resets on refresh. This page makes no API requests
+  and does not upload images to Cloudinary.
+- The mock currently accepts display names of 1–100 characters after trimming,
+  and JPG/PNG/WebP files up to 2 MiB. These UI limits are provisional pending the
+  backend contract. Selected images must load in the browser before saving.
+
+New TDD checks for this preview were run locally outside the repository, as
+requested. No new test files or ignore rules are included in this change.
+
 ## Backend
 
 The Python 3.12 FastAPI skeleton lives in [`backend/`](backend/README.md).

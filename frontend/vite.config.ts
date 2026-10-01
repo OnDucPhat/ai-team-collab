@@ -47,6 +47,16 @@ const healthPlugin: Plugin = {
 
 export default defineConfig({
   plugins: [react(), tailwindcss(), healthPlugin],
+  build: {
+    rollupOptions: {
+      input: {
+        main: fileURLToPath(new URL('./index.html', import.meta.url)),
+        profilePreview: fileURLToPath(
+          new URL('./profile-preview.html', import.meta.url),
+        ),
+      },
+    },
+  },
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
