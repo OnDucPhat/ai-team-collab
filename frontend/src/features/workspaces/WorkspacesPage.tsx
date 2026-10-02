@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button } from '@/components/Button'
+import { buttonStyles } from '@/components/buttonStyles'
 import {
   createWorkspace,
   listWorkspaces,
@@ -121,9 +122,14 @@ export function WorkspacesPage() {
             <p className="mt-3 text-muted">
               Your session is missing or has expired. Once signed in, try again.
             </p>
-            <Button variant="primary" className="mt-6" onClick={retry}>
-              Try again
-            </Button>
+            <div className="mt-6 flex flex-wrap gap-3">
+              <a href="/login" className={buttonStyles({ variant: 'primary' })}>
+                Sign in
+              </a>
+              <Button variant="dark" onClick={retry}>
+                Try again
+              </Button>
+            </div>
           </section>
         )}
         {state === 'error' && (

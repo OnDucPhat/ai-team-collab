@@ -47,10 +47,8 @@ describe('SiteHeader menu', () => {
     ).toEqual([
       ['Product', '#product'],
       ['For teams', '#teams'],
+      ['Sign in', '/login'],
     ])
-    expect(
-      within(menu).getByRole('button', { name: 'Sign in' }),
-    ).toHaveAttribute('type', 'button')
   })
 
   it('closes on Escape and returns focus to the toggle', async () => {

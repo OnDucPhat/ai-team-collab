@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link } from 'react-router'
 import { BrandMark } from '@/components/BrandMark'
 import { Button } from '@/components/Button'
-import { RegistrationField } from './components/RegistrationField'
+import { AuthField } from './components/AuthField'
 import { registerAccount } from './registerAccount'
 import {
   normalizeRegistration,
@@ -125,7 +125,7 @@ export function RegistrationPage() {
               aria-busy={isSubmitting}
               className="space-y-5"
             >
-              <RegistrationField
+              <AuthField
                 name="display_name"
                 label="Display name"
                 type="text"
@@ -137,7 +137,7 @@ export function RegistrationPage() {
                   updateField('display_name', event.target.value)
                 }
               />
-              <RegistrationField
+              <AuthField
                 name="email"
                 label="Email address"
                 type="email"
@@ -147,7 +147,7 @@ export function RegistrationPage() {
                 error={errors.email}
                 onChange={(event) => updateField('email', event.target.value)}
               />
-              <RegistrationField
+              <AuthField
                 name="password"
                 label="Password"
                 type="password"
@@ -181,12 +181,20 @@ export function RegistrationPage() {
             </form>
           </>
         )}
-        <Link
-          to="/"
-          className="mt-8 inline-flex min-h-11 items-center text-sm font-semibold text-accent-text underline underline-offset-4"
-        >
-          Back to home
-        </Link>
+        <div className="mt-8 flex flex-wrap gap-x-6">
+          <Link
+            to="/login"
+            className="inline-flex min-h-11 items-center text-sm font-semibold text-accent-text underline underline-offset-4"
+          >
+            Sign in
+          </Link>
+          <Link
+            to="/"
+            className="inline-flex min-h-11 items-center text-sm font-semibold text-accent-text underline underline-offset-4"
+          >
+            Back to home
+          </Link>
+        </div>
       </main>
     </div>
   )

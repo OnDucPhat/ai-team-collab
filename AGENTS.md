@@ -79,8 +79,8 @@ frontend/src/
 - Put a type next to the code that uses it. Move it to a shared file only when a
   second folder needs it.
 - Every `<button>` states its `type`. "Create workspace" links to `/register`.
-  The "Sign in" buttons have no action until Story 1.2 ships. Do not add links
-  or handlers to them unless a task asks for it.
+- "Sign in" links to `/login`. Password recovery and Google/Microsoft sign-in
+  stay unavailable until a task adds their backend contracts.
 
 ## Styling (Tailwind CSS v4)
 

@@ -1,7 +1,7 @@
 # Backend
 
 Sprint 1 FastAPI skeleton for SCRUM-29, the database setup for SCRUM-30, and
-user registration for SCRUM-37, and workspace creation/listing for SCRUM-46,
+user registration, login/session, and workspace creation/listing for SCRUM-46,
 following ADR-0001. Requires Python 3.12.
 
 ## Local setup
@@ -20,8 +20,9 @@ On Windows, activate with `.venv\Scripts\Activate.ps1` in PowerShell.
 
 The package must be installed before startup. The API starts without environment
 variables, and `GET /health` works without them. Registration and migrations need
-`DATABASE_URL`; see [Database](#database). The API does not read `.env` itself, so
-pass it to uvicorn when you want to register users locally:
+`DATABASE_URL`; login also needs `SESSION_SECRET`. See [Database](#database).
+The API does not read `.env` itself, so pass it to uvicorn when you want to use
+authentication locally:
 
 ```bash
 python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000 --env-file .env
@@ -48,7 +49,7 @@ indicate database connectivity or dependency readiness.
 ## Registration
 
 `POST /auth/register` creates an account (Story 1.1). It is public and does not
-log the user in; login and tokens are Story 1.2.
+log the user in.
 
 ```bash
 curl -X POST http://127.0.0.1:8000/auth/register \
@@ -67,6 +68,32 @@ curl -X POST http://127.0.0.1:8000/auth/register \
 | `201` | `{"id", "email", "display_name", "created_at"}`. Never contains the password or its hash. |
 | `409` | `{"detail": "An account with this email already exists."}` |
 | `422` | FastAPI validation errors. Each item in `detail` names the field in `loc`, for example `["body", "password"]`. |
+
+## Login and session
+
+`POST /auth/login` verifies an email and password. On success it returns the
+same public user fields as registration and sets an eight-hour JWT in the
+`session` cookie. The response never exposes the token to JavaScript.
+
+```bash
+curl -i -c cookies.txt -X POST http://127.0.0.1:8000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"ada@example.com","password":"correct horse 1"}'
+curl -b cookies.txt http://127.0.0.1:8000/auth/session
+curl -i -b cookies.txt -X POST http://127.0.0.1:8000/auth/logout
+```
+
+- `POST /auth/login`: HTTP 200 on success or HTTP 401 with one generic message
+  for an unknown email or wrong password.
+- `GET /auth/session`: HTTP 200 with the signed-in user, or HTTP 401 when the
+  cookie is missing, invalid, expired, or refers to a deleted user.
+- `POST /auth/logout`: HTTP 204 and expires the cookie.
+
+The cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` by default. Set
+`SESSION_COOKIE_SECURE=false` only for local HTTP development. Set
+`SESSION_SECRET` to at least 32 random bytes; generate one with
+`python -c "import secrets; print(secrets.token_urlsafe(32))"`. Changing the
+secret signs every existing session out.
 
 ## Database
 
@@ -165,13 +192,14 @@ app/
   main.py                    Application composition and lifecycle
   core/
     database.py              Shared database metadata and sessions
-    identity.py              Verified identity integration boundary
+    identity.py              Verified identity dependency
   features/
     auth/
       models.py              User entity
-      schemas.py             Registration contracts and validation
-      service.py             Hashing and account persistence
-      router.py              Registration HTTP endpoint
+      schemas.py             Registration and login contracts
+      service.py             Account persistence and credential verification
+      session.py             JWT cookies and verified identity middleware
+      router.py              Registration, login, and session endpoints
     health/router.py         Liveness endpoint
     workspaces/
       models.py              Workspace and membership entities
@@ -207,28 +235,19 @@ The ASGI entry point remains `app.main:app`.
   keys, the membership role constraint, a user lookup index, and RLS.
   Revision `0001` remains unchanged.
 
-### Authentication integration prerequisite
+### Authentication integration
 
-Login/session verification is being implemented on another branch. These routes
-currently **return 401 in a running application** until that work is integrated.
-There is no development bypass, user-ID header, or unverified token decoding.
-
-`app.core.identity.get_current_user` is the shared integration boundary.
-Authentication middleware must verify the JWT and the user's existence before
-setting `request.state.current_user = AuthenticatedUser(id=user.id)`.
-Alternatively, wire the teammate's verified dependency into the workspace router.
-Do not set this state from browser-supplied IDs. The auth integration must also
-apply the team's cookie and CSRF protections to state-changing requests.
-
-API tests override this dependency with known fixture users in a disposable
-database. Those overrides exist only in tests; they do not implement login.
-Contract tests also exercise the real dependency through test-only middleware:
-an `AuthenticatedUser` permits creation/listing; missing or wrong-type state
-returns 401 before database access.
-Coordinate the moved auth imports with the authentication branch when merging.
+The session middleware verifies the signed cookie and confirms that its user
+still exists before setting `request.state.current_user`. Workspace routes use
+`app.core.identity.get_current_user`, so a valid login can create and list
+workspaces without a development bypass or browser-supplied user ID.
 
 ### Scope
 
 This slice implements creation and listing only. Workspace update/delete,
-invitations, role management, channels, login, and session issuance are separate
-stories. The frontend route is `/app/workspaces`; it requires an authenticated session.
+invitations, role management, and channels are separate stories. The frontend
+route is `/app/workspaces`; it requires an authenticated session.
+
+Future feature routers can be registered in `create_app()`. The WebSocket
+implementation remains a separate backlog item. Database credentials and the
+session secret are server-side environment variables, as required by ADR-0001.

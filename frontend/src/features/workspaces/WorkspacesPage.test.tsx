@@ -176,6 +176,10 @@ describe('WorkspacesPage', () => {
     expect(
       await screen.findByText('Sign in to view your workspaces.'),
     ).toBeVisible()
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute(
+      'href',
+      '/login',
+    )
     expect(screen.queryByLabelText('Workspace name')).not.toBeInTheDocument()
   })
 

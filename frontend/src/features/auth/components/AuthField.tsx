@@ -1,28 +1,28 @@
 import type { InputHTMLAttributes } from 'react'
 import { cn } from '@/lib/cn'
-import type { RegistrationValues } from '../registration'
 
-type RegistrationFieldProps = Pick<
+type AuthFieldProps = Pick<
   InputHTMLAttributes<HTMLInputElement>,
-  'type' | 'autoComplete' | 'value' | 'onChange' | 'readOnly'
+  'type' | 'autoComplete' | 'value' | 'onChange' | 'readOnly' | 'placeholder'
 > & {
-  name: keyof RegistrationValues
+  name: string
   label: string
   hint?: string
   error?: string
 }
 
-export function RegistrationField({
+export function AuthField({
   name,
   label,
   hint,
   error,
   ...props
-}: RegistrationFieldProps) {
-  const id = `registration-${name}`
+}: AuthFieldProps) {
+  const id = `auth-${name}`
   const description =
     [hint && `${id}-hint`, error && `${id}-error`].filter(Boolean).join(' ') ||
     undefined
+
   return (
     <div>
       <label htmlFor={id} className="mb-2 block text-sm font-semibold text-ink">
@@ -36,7 +36,7 @@ export function RegistrationField({
         aria-invalid={error ? true : undefined}
         aria-describedby={description}
         className={cn(
-          'min-h-12 w-full rounded-xl border border-muted bg-paper px-3.5 py-3 text-base text-ink read-only:opacity-70',
+          'min-h-12 w-full rounded-xl border border-line bg-paper px-3.5 py-3 text-base text-ink placeholder:text-muted/75 read-only:opacity-70',
           error && 'border-danger',
         )}
       />

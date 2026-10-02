@@ -69,6 +69,10 @@ describe('RegistrationPage', () => {
       'href',
       '/',
     )
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveAttribute(
+      'href',
+      '/login',
+    )
   })
 
   it('submits normalized values and replaces the form with confirmation from the API', async () => {

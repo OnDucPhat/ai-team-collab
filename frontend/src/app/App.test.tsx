@@ -1,8 +1,12 @@
 import { render, screen } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { App } from './App'
+
+afterEach(() => {
+  vi.unstubAllGlobals()
+})
 
 describe('App', () => {
   it('renders the workspace route directly', async () => {
@@ -69,5 +73,27 @@ describe('App', () => {
     expect(
       screen.getByRole('heading', { name: 'Create your account' }),
     ).toBeVisible()
+  })
+
+  it('opens login from the landing page and restores the session', async () => {
+    const user = userEvent.setup()
+    const fetchMock = vi
+      .fn<typeof fetch>()
+      .mockResolvedValue(new Response('{}', { status: 401 }))
+    vi.stubGlobal('fetch', fetchMock)
+    render(
+      <MemoryRouter>
+        <App />
+      </MemoryRouter>,
+    )
+
+    await user.click(screen.getAllByRole('link', { name: 'Sign in' })[0])
+
+    expect(
+      await screen.findByRole('heading', { name: 'Welcome back' }),
+    ).toBeVisible()
+    expect(fetchMock).toHaveBeenCalledWith('/auth/session', {
+      credentials: 'include',
+    })
   })
 })
