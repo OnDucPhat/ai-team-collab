@@ -7,6 +7,7 @@ from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import event, select, text
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.core.database import dispose_engine, get_engine, get_session
@@ -49,6 +50,13 @@ def test_unauthenticated_request_fails_before_database_access(method):
         {"name": ""},
         {"name": " \t\n "},
         {"name": "x" * 101},
+        pytest.param({"name": "a\u0000b"}, id="nul-character"),
+        {"name": "😀" * 101},
+        {"name": "a\nb"},
+        {"name": "a\tb"},
+        {"name": "a\x7fb"},
+        {"name": "a\x85b"},
+        {"name": "\tTeam"},
         {"name": None},
         {"name": 123},
         {"name": "Team", "created_by": str(uuid.uuid4())},
@@ -178,4 +186,143 @@ def test_workspace_tables_have_rls_and_downgrade_preserves_users(workspace_clien
     command.downgrade(config, "0001")
     with get_engine().connect() as connection:
         assert connection.scalar(text("SELECT count(*) FROM users")) == 2
+        for relation in (
+            "workspaces",
+            "workspace_members",
+            "ix_workspace_members_user_id",
+        ):
+            assert (
+                connection.scalar(
+                    text("SELECT to_regclass(:relation)"), {"relation": relation}
+                )
+                is None
+            )
     command.upgrade(config, "head")
+
+
+@requires_database
+@pytest.mark.parametrize("name", ["x" * 100, "😀" * 100], ids=["ascii", "emoji"])
+def test_100_character_name_is_stored_unchanged(workspace_client, name):
+    client, _, _, _ = workspace_client
+    response = client.post("/workspaces", json={"name": name})
+    assert response.status_code == 201
+    assert response.json()["name"] == name
+    with Session(get_engine()) as session:
+        assert session.get(Workspace, uuid.UUID(response.json()["id"])).name == name
+
+
+@requires_database
+def test_nul_is_rejected_without_creating_database_records(workspace_client):
+    client, _, _, _ = workspace_client
+    response = client.post("/workspaces", json={"name": "a\u0000b"})
+    assert response.status_code == 422
+    assert response.json()["detail"][0]["loc"] == ["body", "name"]
+    with get_engine().connect() as connection:
+        assert connection.scalar(text("SELECT count(*) FROM workspaces")) == 0
+        assert connection.scalar(text("SELECT count(*) FROM workspace_members")) == 0
+
+
+@requires_database
+def test_user_without_memberships_gets_empty_list(workspace_client):
+    client, app, _, bob_id = workspace_client
+    assert client.post("/workspaces", json={"name": "Alice only"}).status_code == 201
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(bob_id)
+    response = client.get("/workspaces")
+    assert response.status_code == 200
+    assert response.json() == []
+
+
+@requires_database
+def test_verified_middleware_state_uses_real_identity_dependency(workspace_client):
+    _, _, alice_id, _ = workspace_client
+    app = create_app()
+
+    @app.middleware("http")
+    async def verified_identity(request, call_next):
+        request.state.current_user = AuthenticatedUser(id=alice_id)
+        return await call_next(request)
+
+    # No dependency override: exercise the production get_current_user implementation.
+    with TestClient(app) as client:
+        created = client.post("/workspaces", json={"name": "Verified team"})
+        assert created.status_code == 201
+        assert created.json()["created_by"] == str(alice_id)
+        listed = client.get("/workspaces")
+        assert listed.status_code == 200
+        assert listed.json() == [created.json()]
+
+
+@pytest.mark.parametrize(
+    "identity", [None, {"id": str(uuid.uuid4())}, uuid.uuid4(), "user"]
+)
+@pytest.mark.parametrize("method", ["get", "post"])
+def test_wrong_identity_state_type_is_unauthorized(identity, method):
+    app = create_app()
+
+    @app.middleware("http")
+    async def wrong_identity(request, call_next):
+        request.state.current_user = identity
+        return await call_next(request)
+
+    def unexpected_session():
+        pytest.fail("Invalid identity must not reach the database")
+
+    app.dependency_overrides[get_session] = unexpected_session
+    with TestClient(app) as client:
+        response = client.request(method, "/workspaces", json={"name": "Team"})
+    assert response.status_code == 401
+
+
+@requires_database
+@pytest.mark.parametrize("name", ["", "   "])
+def test_database_rejects_blank_workspace_name(workspace_client, name):
+    _, _, alice_id, _ = workspace_client
+    with pytest.raises(IntegrityError) as caught, get_engine().begin() as connection:
+        connection.execute(
+            text("INSERT INTO workspaces (name, created_by) VALUES (:name, :user)"),
+            {"name": name, "user": alice_id},
+        )
+    assert caught.value.orig.diag.constraint_name == "ck_workspaces_name_not_blank"
+
+
+@requires_database
+def test_database_rejects_invalid_role(workspace_client):
+    client, _, _, _ = workspace_client
+    workspace = client.post("/workspaces", json={"name": "Team"}).json()
+    with pytest.raises(IntegrityError) as caught, get_engine().begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE workspace_members SET role = 'superadmin' "
+                "WHERE workspace_id = :id"
+            ),
+            {"id": uuid.UUID(workspace["id"])},
+        )
+    assert caught.value.orig.diag.constraint_name == "ck_workspace_members_role_valid"
+
+
+@requires_database
+def test_database_rejects_duplicate_membership(workspace_client):
+    client, _, alice_id, _ = workspace_client
+    workspace = client.post("/workspaces", json={"name": "Team"}).json()
+    with pytest.raises(IntegrityError) as caught, get_engine().begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO workspace_members (workspace_id, user_id, role) "
+                "VALUES (:id, :user, 'member')"
+            ),
+            {"id": uuid.UUID(workspace["id"]), "user": alice_id},
+        )
+    assert caught.value.orig.diag.constraint_name == "pk_workspace_members"
+
+
+@requires_database
+def test_database_cascades_memberships_when_workspace_is_deleted(workspace_client):
+    client, _, _, _ = workspace_client
+    workspace = client.post("/workspaces", json={"name": "Team"}).json()
+    with get_engine().begin() as connection:
+        connection.execute(
+            text("DELETE FROM workspaces WHERE id = :id"),
+            {"id": uuid.UUID(workspace["id"])},
+        )
+        assert connection.scalar(text("SELECT count(*) FROM workspace_members")) == 0
+        assert connection.scalar(text("SELECT count(*) FROM users")) == 2

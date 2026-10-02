@@ -195,7 +195,9 @@ The ASGI entry point remains `app.main:app`.
 - `GET /workspaces`: returns HTTP 200 with an array of the current user's
   workspaces, newest first (UUID breaks timestamp ties). An account without
   memberships receives `[]`. Each item includes the caller's role.
-- Names are trimmed and must contain 1–100 Unicode characters. Repeated names
+- Names are trimmed and must contain 1–100 Unicode characters. Unicode control
+  characters (including NUL, tabs, and newlines) are rejected before trimming.
+  Repeated names
   are allowed; the ERD does not make names unique. Additional create fields
   are rejected, including caller-supplied owner IDs and roles.
 - Workspace creation and the creator's owner membership commit together.
@@ -220,6 +222,9 @@ apply the team's cookie and CSRF protections to state-changing requests.
 
 API tests override this dependency with known fixture users in a disposable
 database. Those overrides exist only in tests; they do not implement login.
+Contract tests also exercise the real dependency through test-only middleware:
+an `AuthenticatedUser` permits creation/listing; missing or wrong-type state
+returns 401 before database access.
 Coordinate the moved auth imports with the authentication branch when merging.
 
 ### Scope

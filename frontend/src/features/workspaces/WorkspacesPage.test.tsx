@@ -16,6 +16,74 @@ const reply = (body: unknown, status = 200) =>
 afterEach(() => vi.unstubAllGlobals())
 
 describe('WorkspacesPage', () => {
+  it('preserves the name and shows validation feedback after a server 422', async () => {
+    const fetch = vi
+      .fn()
+      .mockResolvedValueOnce(reply([]))
+      .mockResolvedValueOnce(
+        reply(
+          { detail: [{ loc: ['body', 'name'], msg: 'Invalid name' }] },
+          422,
+        ),
+      )
+    vi.stubGlobal('fetch', fetch)
+    const user = userEvent.setup()
+    render(<WorkspacesPage />)
+    await screen.findByText('No workspaces yet.')
+    await user.type(screen.getByLabelText('Workspace name'), 'Design team')
+    await user.click(screen.getByRole('button', { name: 'Create workspace' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      '1 to 100 characters',
+    )
+    expect(screen.getByLabelText('Workspace name')).toHaveValue('Design team')
+    expect(
+      screen.getByRole('button', { name: 'Create workspace' }),
+    ).toBeEnabled()
+    expect(
+      screen.queryByRole('heading', { name: 'Design team' }),
+    ).not.toBeInTheDocument()
+    expect(fetch).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([{}, [{ id: 'incomplete' }]])(
+    'shows a retry when the list response is invalid: %j',
+    async (body) => {
+      vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(body)))
+      render(<WorkspacesPage />)
+      expect(await screen.findByRole('alert')).toHaveTextContent(
+        "We couldn't load your workspaces",
+      )
+      expect(screen.getByRole('button', { name: 'Try again' })).toBeEnabled()
+    },
+  )
+
+  it('does not confirm creation when the success response is invalid', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(reply([]))
+        .mockResolvedValueOnce(
+          reply({ id: 'incomplete', name: 'Design team' }, 201),
+        ),
+    )
+    const user = userEvent.setup()
+    render(<WorkspacesPage />)
+    await screen.findByText('No workspaces yet.')
+    await user.type(screen.getByLabelText('Workspace name'), 'Design team')
+    await user.click(screen.getByRole('button', { name: 'Create workspace' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      "We couldn't confirm your workspace was created",
+    )
+    expect(screen.getByLabelText('Workspace name')).toHaveValue('Design team')
+    expect(
+      screen.queryByRole('heading', { name: 'Design team' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Create workspace' }),
+    ).toBeEnabled()
+  })
+
   it('clears the list and form if the session expires during creation', async () => {
     vi.stubGlobal(
       'fetch',
