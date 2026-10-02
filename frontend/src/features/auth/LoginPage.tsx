@@ -129,7 +129,7 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
 
   return (
     <main className="min-h-screen bg-paper">
-      <section className="relative min-h-screen w-full overflow-hidden bg-paper md:grid md:grid-cols-[1.05fr_0.95fr]">
+      <section className="relative min-h-screen w-full overflow-hidden bg-paper md:grid md:grid-cols-[0.9fr_1.1fr]">
         <span
           className="absolute -top-32 -left-24 size-80 rounded-full bg-periwinkle/60"
           aria-hidden="true"
@@ -148,8 +148,8 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
           <span>6Agents</span>
         </Link>
 
-        <div className="relative z-1 hidden min-h-screen px-10 pt-32 pb-12 md:grid md:grid-cols-[minmax(0,1fr)_minmax(170px,0.42fr)] md:items-center">
-          <div className="relative z-2 max-w-md">
+        <div className="relative z-1 hidden min-h-screen pt-32 pr-3 pb-12 pl-[clamp(56px,7vw,112px)] md:grid md:grid-cols-[minmax(0,1fr)_minmax(150px,0.42fr)] md:items-center">
+          <div className="relative z-2 max-w-lg">
             <h1 className="font-display text-[clamp(3rem,5vw,4.9rem)] leading-[0.98] font-bold tracking-tight text-ink">
               Better teams build brighter futures.
             </h1>
@@ -180,8 +180,8 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
           <AuthConstellation />
         </div>
 
-        <div className="relative z-2 flex min-h-screen min-w-0 items-center justify-center px-5 pt-24 pb-10 sm:px-10 md:pt-16">
-          <div className="w-full max-w-md min-w-0 rounded-3xl border border-line bg-paper p-6 shadow-xl sm:p-10">
+        <div className="relative z-2 flex min-h-screen min-w-0 items-center justify-center px-5 pt-24 pb-10 sm:px-8 md:px-4 md:pt-16">
+          <div className="flex h-[720px] w-full max-w-[580px] min-w-0 flex-col justify-center overflow-y-auto rounded-3xl border border-line bg-paper p-6 shadow-xl sm:p-12">
             {isCheckingSession ? (
               <p className="py-20 text-center text-sm text-muted" role="status">
                 Checking your session…
