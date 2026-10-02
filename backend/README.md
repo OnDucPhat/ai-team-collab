@@ -1,7 +1,8 @@
 # Backend
 
 Sprint 1 FastAPI skeleton for SCRUM-29, the database setup for SCRUM-30, and
-user registration for SCRUM-37, following ADR-0001. Requires Python 3.12.
+user registration for SCRUM-37, and workspace creation/listing for SCRUM-46,
+following ADR-0001. Requires Python 3.12.
 
 ## Local setup
 
@@ -95,7 +96,7 @@ alembic upgrade head --sql  # print the SQL without running it
 
 ### Add a revision
 
-1. Add or change the model in `app/models.py`.
+1. Add or change the model in the relevant feature’s `models.py` (register it in `app/models.py`).
 2. Generate the revision with the next number:
    `alembic revision --autogenerate -m "create workspaces" --rev-id 0002`
 3. Read the generated file. Autogenerate does not write row level security and
@@ -157,22 +158,77 @@ Configure the deployment provider's port if it differs from 8000. Use one worker
 to accommodate the planned in-process WebSocket room manager. Local Docker Compose
 is documented in the repository README. Staging deploy is a separate work item.
 
-## Structure and scope
+## Backend structure
 
-- `app/main.py`: application factory and ASGI entry point.
-- `app/health.py`: health router and Pydantic response contract.
-- `app/auth.py`: registration router, request and response contracts, and bcrypt
-  hashing.
-- `app/db.py`: declarative `Base` with the constraint naming convention,
-  `database_url()`, and the `get_session()` dependency. The engine is created on
-  the first request that needs it and disposed when the app shuts down.
-- `app/models.py`: ORM models that autogenerate compares against.
-- `migrations/`: Alembic environment and revisions.
-- `tests/test_health.py`: public health behavior and OpenAPI contract checks.
-- `tests/test_auth.py`: registration validation, hashing, and database behavior.
-- `tests/test_db.py`, `tests/test_migrations.py`: connection settings, the engine
-  lifecycle, and the migration round trip.
+```text
+app/
+  main.py                    Application composition and lifecycle
+  core/
+    database.py              Shared database metadata and sessions
+    identity.py              Verified identity integration boundary
+  features/
+    auth/
+      models.py              User entity
+      schemas.py             Registration contracts and validation
+      service.py             Hashing and account persistence
+      router.py              Registration HTTP endpoint
+    health/router.py         Liveness endpoint
+    workspaces/
+      models.py              Workspace and membership entities
+      schemas.py             Create/list contracts
+      service.py             Transactions and member-scoped queries
+      router.py              Workspace HTTP endpoints
+  models.py                  Registry of all models for Alembic discovery
+migrations/                  Versioned schema changes
+tests/                       API, service, lifecycle, and migration tests
+```
 
-Future feature routers can be registered in `create_app()`. Login, tokens, and
-the WebSocket implementation remain separate backlog items. Database credentials
-are server-side environment variables, as required by ADR-0001.
+Routers handle HTTP, schemas define contracts, and services own persistence rules.
+Shared infrastructure belongs in `core/`. `main.py` composes routers. The model
+registry imports entities for Alembic; it contains no business behavior.
+The ASGI entry point remains `app.main:app`.
+
+## Create and list workspaces (SCRUM-46)
+
+- `POST /workspaces`: body `{"name": "Design team"}`; returns HTTP 201 with
+  `id`, `name`, `created_by`, `created_at`, `updated_at`, and `role: "owner"`.
+- `GET /workspaces`: returns HTTP 200 with an array of the current user's
+  workspaces, newest first (UUID breaks timestamp ties). An account without
+  memberships receives `[]`. Each item includes the caller's role.
+- Names are trimmed and must contain 1–100 Unicode characters. Unicode control
+  characters (including NUL, tabs, and newlines) are rejected before trimming.
+  Repeated names
+  are allowed; the ERD does not make names unique. Additional create fields
+  are rejected, including caller-supplied owner IDs and roles.
+- Workspace creation and the creator's owner membership commit together.
+  Listing is filtered by membership, not creator, so invited users will also
+  see their workspaces once invitations are implemented.
+- Revision `0002` adds `workspaces` and `workspace_members`, including foreign
+  keys, the membership role constraint, a user lookup index, and RLS.
+  Revision `0001` remains unchanged.
+
+### Authentication integration prerequisite
+
+Login/session verification is being implemented on another branch. These routes
+currently **return 401 in a running application** until that work is integrated.
+There is no development bypass, user-ID header, or unverified token decoding.
+
+`app.core.identity.get_current_user` is the shared integration boundary.
+Authentication middleware must verify the JWT and the user's existence before
+setting `request.state.current_user = AuthenticatedUser(id=user.id)`.
+Alternatively, wire the teammate's verified dependency into the workspace router.
+Do not set this state from browser-supplied IDs. The auth integration must also
+apply the team's cookie and CSRF protections to state-changing requests.
+
+API tests override this dependency with known fixture users in a disposable
+database. Those overrides exist only in tests; they do not implement login.
+Contract tests also exercise the real dependency through test-only middleware:
+an `AuthenticatedUser` permits creation/listing; missing or wrong-type state
+returns 401 before database access.
+Coordinate the moved auth imports with the authentication branch when merging.
+
+### Scope
+
+This slice implements creation and listing only. Workspace update/delete,
+invitations, role management, channels, login, and session issuance are separate
+stories. The frontend route is `/app/workspaces`; it requires an authenticated session.

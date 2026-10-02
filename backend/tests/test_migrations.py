@@ -11,7 +11,7 @@ from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 
 import app.models  # noqa: F401  (registers every table on Base.metadata)
-from app.db import Base, database_url
+from app.core.database import Base, database_url
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 

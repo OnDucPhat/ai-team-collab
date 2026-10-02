@@ -18,6 +18,9 @@ export function SiteFooter() {
           <a className={footerLink} href="#top">
             Back to top
           </a>
+          <a className={footerLink} href="/app/workspaces">
+            My workspaces
+          </a>
         </nav>
       </div>
     </footer>

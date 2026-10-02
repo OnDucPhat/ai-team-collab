@@ -29,7 +29,7 @@ export const devServer = () => {
   const pollForChanges = process.env.CHOKIDAR_USEPOLLING === 'true'
 
   return {
-    proxy: { '/auth': proxyTarget },
+    proxy: { '/auth': proxyTarget, '/workspaces': proxyTarget },
     ...(pollForChanges
       ? {
           watch: { usePolling: true, interval: 300 },

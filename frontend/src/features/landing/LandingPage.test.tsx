@@ -71,6 +71,7 @@ describe('LandingPage', () => {
       ['Product', '#product'],
       ['For teams', '#teams'],
       ['Back to top', '#top'],
+      ['My workspaces', '/app/workspaces'],
     ])
   })
 

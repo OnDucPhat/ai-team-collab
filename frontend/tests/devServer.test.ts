@@ -7,14 +7,20 @@ describe('devServer', () => {
     vi.unstubAllEnvs()
   })
 
-  it('proxies /auth to the local API and leaves /health on the frontend', () => {
-    expect(devServer().proxy).toEqual({ '/auth': 'http://127.0.0.1:8000' })
+  it('proxies /auth and /workspaces to the local API and leaves /health on the frontend', () => {
+    expect(devServer().proxy).toEqual({
+      '/auth': 'http://127.0.0.1:8000',
+      '/workspaces': 'http://127.0.0.1:8000',
+    })
   })
 
   it('uses VITE_DEV_API_PROXY when it is set', () => {
     vi.stubEnv('VITE_DEV_API_PROXY', 'http://backend:8000')
 
-    expect(devServer().proxy).toEqual({ '/auth': 'http://backend:8000' })
+    expect(devServer().proxy).toEqual({
+      '/auth': 'http://backend:8000',
+      '/workspaces': 'http://backend:8000',
+    })
   })
 
   it('polls for file changes inside Docker', () => {
