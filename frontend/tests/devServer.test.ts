@@ -1,0 +1,32 @@
+// @vitest-environment node
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { devServer } from '../vite.config'
+
+describe('devServer', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('proxies /auth and /workspaces to the local API and leaves /health on the frontend', () => {
+    expect(devServer().proxy).toEqual({
+      '/auth': 'http://127.0.0.1:8000',
+      '/workspaces': 'http://127.0.0.1:8000',
+    })
+  })
+
+  it('uses VITE_DEV_API_PROXY when it is set', () => {
+    vi.stubEnv('VITE_DEV_API_PROXY', 'http://backend:8000')
+
+    expect(devServer().proxy).toEqual({
+      '/auth': 'http://backend:8000',
+      '/workspaces': 'http://backend:8000',
+    })
+  })
+
+  it('polls for file changes inside Docker', () => {
+    vi.stubEnv('CHOKIDAR_USEPOLLING', 'true')
+
+    expect(devServer().watch).toEqual({ usePolling: true, interval: 300 })
+    expect(devServer().hmr).toEqual({ clientPort: 5173 })
+  })
+})

@@ -155,8 +155,8 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
 ```
 
 Configure the deployment provider's port if it differs from 8000. Use one worker
-to accommodate the planned in-process WebSocket room manager. Deployment and
-Docker Compose configuration are separate infrastructure work items.
+to accommodate the planned in-process WebSocket room manager. Local Docker Compose
+is documented in the repository README. Staging deploy is a separate work item.
 
 ## Backend structure
 

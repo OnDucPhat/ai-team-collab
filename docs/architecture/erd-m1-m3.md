@@ -11,7 +11,7 @@ Entity diagram for authentication, workspaces, and channels.
 - `(workspace_id, user_id)` must exist in `workspace_members`.
 - `(channel_id, workspace_id)` must exist in `channels`, so `channels` has a unique key on `(id, workspace_id)`.
 
-There is no `workspaces.owner_id`. The owner is the `owner` role on `workspace_members`, which is what the last-owner rule checks. A second owner column would drift from that role.
+There is no `workspaces.owner_id`. The owner is the `owner` role on `workspace_members`, which is what the last-owner rule checks. A second owner column would drift from that role. Where that role is stored, and which requests may change it, is [ADR-0003](../adr/0003-role-authorization.md).
 
 `created_by` and `invited_by` point at `users`. They record who created a workspace or channel, and who sent an invite, after a role change. They are columns on the diagram, not extra lines, so the membership lines stay straight.
 

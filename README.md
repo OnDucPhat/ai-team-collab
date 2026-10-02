@@ -26,7 +26,11 @@ npm ci
 npm run dev
 ```
 
-The app is served at `http://localhost:5173`. The development and preview servers
+The app is served at `http://localhost:5173`. During `npm run dev`, requests to
+`/auth` are proxied to `http://127.0.0.1:8000`. Set `VITE_DEV_API_PROXY` to send
+them somewhere else. `GET /health` on this port stays the frontend health check.
+
+The development and preview servers
 answer `GET` and `HEAD http://localhost:5173/health` with the build identity:
 
 ```json
@@ -68,11 +72,12 @@ If `npm run format:check` fails, run `npm run format` to format the files with P
 The workspace page is `/app/workspaces`, also linked as **My workspaces** in the
 landing-page footer. It lists the signed-in user's memberships and creates a
 workspace with that user as owner. Names are trimmed and limited to 1–100 Unicode
-characters. Loading, empty, validation, network-error, and session-expiry states
+characters; the API rejects control characters. Loading, empty, validation, network-error, and session-expiry states
 are handled in the page.
 
-Run the backend on port 8000 and the frontend on port 5173. Vite proxies
-`/workspaces` API requests to `http://127.0.0.1:8000` by default; set
+Run the backend on port 8000 and the frontend on port 5173. Vite's shared
+`devServer()` helper proxies `/auth` and `/workspaces` API requests to
+`http://127.0.0.1:8000` by default; set
 `VITE_DEV_API_PROXY` in the shell for a different backend address. Production
 hosting must forward `/workspaces` to the backend and serve the SPA for
 `/app/workspaces`. Requests use same-origin cookies.
@@ -88,6 +93,35 @@ they can be connected by the authentication work.
 
 The Python 3.12 FastAPI skeleton lives in [`backend/`](backend/README.md).
 See its README for installation, startup, health checks, and verification commands.
+
+## Local stack
+
+Docker Compose runs the frontend, the API, and a throwaway Postgres 17. It does
+not use Supabase. Shared development data and staging stay on the Supabase
+project from ADR-0001.
+
+```bash
+docker compose up --build
+```
+
+| Service | Address |
+|---|---|
+| Frontend | http://localhost:5173 |
+| API | http://localhost:8000 (`/docs` for Swagger) |
+| Postgres 17 | `db:5432` inside Compose, database `postgres`, user `postgres`, password `postgres` |
+
+The API runs `alembic upgrade head` before it starts. Inside Compose, the Vite
+dev server proxies `/auth` to the API container. `http://localhost:5173/health`
+remains the frontend health check. Register a user against the API with the
+`POST /auth/register` example in the backend README.
+
+Postgres is not published on the host, so it does not collide with a local
+database on port 5432 or with the backend test database on port 55432. Open a
+shell with `docker compose exec db psql -U postgres`.
+
+Stop the stack with `docker compose down`. `docker compose down -v` also deletes
+the local database volume. After a dependency change, run `docker compose up --build`
+again.
 
 ## Branches
 
