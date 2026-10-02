@@ -1,6 +1,6 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { MemoryRouter } from 'react-router'
+import { MemoryRouter, useLocation } from 'react-router'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { LoginPage } from './LoginPage'
 
@@ -18,12 +18,17 @@ const jsonResponse = (status: number, body: unknown) =>
     headers: { 'Content-Type': 'application/json' },
   })
 
+function CurrentPath() {
+  return <output data-testid="current-path">{useLocation().pathname}</output>
+}
+
 async function setup(sessionResponse = jsonResponse(401, {})) {
   fetchMock.mockResolvedValueOnce(sessionResponse)
   const user = userEvent.setup()
   render(
-    <MemoryRouter>
+    <MemoryRouter initialEntries={['/login']}>
       <LoginPage />
+      <CurrentPath />
     </MemoryRouter>,
   )
   await screen.findByRole('heading', { name: 'Welcome back' })
@@ -31,7 +36,10 @@ async function setup(sessionResponse = jsonResponse(401, {})) {
     user,
     email: screen.getByRole('textbox', { name: 'Email address' }),
     password: screen.getByLabelText('Password', { exact: true }),
-    submit: screen.getByRole('button', { name: 'Sign in' }),
+    submit: within(screen.getByRole('form', { name: 'Sign in' })).getByRole(
+      'button',
+      { name: 'Sign in' },
+    ),
   }
 }
 
@@ -57,13 +65,73 @@ describe('LoginPage', () => {
     ).toBeVisible()
     expect(form.email).toHaveAttribute('autocomplete', 'email')
     expect(form.password).toHaveAttribute('autocomplete', 'current-password')
-    expect(
-      screen.getByRole('link', { name: 'Create account' }),
-    ).toHaveAttribute('href', '/register')
     expect(screen.getByRole('link', { name: '6Agents home' })).toHaveAttribute(
       'href',
       '/',
     )
+  })
+
+  it('switches between sign-in and registration inside the same card', async () => {
+    const { user } = await setup()
+
+    await user.click(screen.getByRole('button', { name: 'Create account' }))
+
+    expect(
+      screen.getByRole('heading', { name: 'Create your account' }),
+    ).toBeVisible()
+    expect(screen.getByRole('textbox', { name: 'Display name' })).toBeVisible()
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/login')
+
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(screen.getByRole('heading', { name: 'Welcome back' })).toBeVisible()
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/login')
+  })
+
+  it('can open the unified card directly in registration mode', async () => {
+    fetchMock.mockResolvedValueOnce(jsonResponse(401, {}))
+    render(
+      <MemoryRouter>
+        <LoginPage initialMode="register" />
+      </MemoryRouter>,
+    )
+
+    expect(
+      await screen.findByRole('heading', { name: 'Create your account' }),
+    ).toBeVisible()
+    expect(screen.getByRole('textbox', { name: 'Display name' })).toBeVisible()
+  })
+
+  it('completes registration and returns to sign-in inside the card', async () => {
+    const { user } = await setup()
+    await user.click(screen.getByRole('button', { name: 'Create account' }))
+    fetchMock.mockResolvedValueOnce(jsonResponse(201, account))
+    await user.type(
+      screen.getByRole('textbox', { name: 'Display name' }),
+      'Ada Lovelace',
+    )
+    await user.type(
+      screen.getByRole('textbox', { name: 'Email address' }),
+      'ada@example.com',
+    )
+    await user.type(
+      screen.getByLabelText('Password', { exact: true }),
+      'correct horse 1',
+    )
+    await user.click(
+      within(screen.getByRole('form', { name: 'Create account' })).getByRole(
+        'button',
+        { name: 'Create account' },
+      ),
+    )
+
+    expect(
+      await screen.findByRole('heading', { name: 'Your account is ready' }),
+    ).toHaveFocus()
+    expect(screen.getByText(account.email)).toBeVisible()
+    expect(screen.getByTestId('current-path')).toHaveTextContent('/login')
+
+    await user.click(screen.getByRole('button', { name: 'Sign in' }))
+    expect(screen.getByRole('heading', { name: 'Welcome back' })).toBeVisible()
   })
 
   it('validates input before sending credentials', async () => {

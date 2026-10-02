@@ -40,17 +40,14 @@ answer `GET` and `HEAD http://localhost:5173/health` with the build identity:
 
 The build writes this payload to `dist/health.json`.
 
-The landing page's **Create workspace** links open `/register`. Registration
-validates input in the browser and calls `POST /auth/register`; success shows the
-registered email without signing the user in. Duplicate-email and validation
-errors appear beside their fields.
-
-The landing page's **Sign in** links open `/login`. The login page restores an
+The landing page's **Sign in** and **Create workspace** links open one full-screen
+authentication layout. `/login` selects the sign-in tab and `/register` selects
+the create-account tab; switching tabs replaces only the card content. Registration
+validates input in the browser and calls `POST /auth/register`. Login restores an
 existing session on load, submits credentials without exposing the JWT to
-JavaScript, and can sign out. It follows the login wireframe at desktop sizes and
-keeps the form usable on mobile. Password recovery and Google/Microsoft sign-in
-are shown as unavailable because those providers and endpoints are not part of
-this story.
+JavaScript, and can sign out. Password recovery and Google/Microsoft sign-in are
+shown as unavailable because those providers and endpoints are not part of this
+story.
 
 API requests use `${import.meta.env.VITE_API_BASE_URL ?? ''}/auth/...`.
 Leave `VITE_API_BASE_URL` unset for same-origin requests. Pointing it at another

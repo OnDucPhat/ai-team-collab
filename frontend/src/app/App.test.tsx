@@ -43,7 +43,7 @@ describe('App', () => {
   })
 
   it.each([0, 1, 2])(
-    'opens registration from landing action %i and returns home',
+    'opens registration in the auth card from landing action %i',
     async (index) => {
       const user = userEvent.setup()
       render(
@@ -55,23 +55,25 @@ describe('App', () => {
         screen.getAllByRole('link', { name: 'Create workspace' })[index],
       )
       expect(
-        screen.getByRole('heading', { name: 'Create your account' }),
-      ).toBeVisible()
-      await user.click(screen.getByRole('link', { name: 'Back to home' }))
-      expect(
-        screen.getByRole('heading', { name: 'Your team, moving as one.' }),
+        await screen.findByRole('heading', { name: 'Create your account' }),
       ).toBeVisible()
     },
   )
 
-  it('opens registration directly at /register', () => {
+  it('opens the unified auth card in registration mode at /register', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn<typeof fetch>()
+        .mockResolvedValue(new Response('{}', { status: 401 })),
+    )
     render(
       <MemoryRouter initialEntries={['/register']}>
         <App />
       </MemoryRouter>,
     )
     expect(
-      screen.getByRole('heading', { name: 'Create your account' }),
+      await screen.findByRole('heading', { name: 'Create your account' }),
     ).toBeVisible()
   })
 
