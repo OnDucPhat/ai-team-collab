@@ -128,7 +128,7 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
   }
 
   return (
-    <main className="min-h-screen bg-paper">
+    <main className="min-h-screen animate-auth-page-in bg-paper motion-reduce:animate-none">
       <section className="relative min-h-screen w-full overflow-hidden bg-paper md:grid md:grid-cols-[0.9fr_1.1fr]">
         <span
           className="absolute -top-32 -left-24 size-80 rounded-full bg-periwinkle/60"
@@ -181,13 +181,16 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
         </div>
 
         <div className="relative z-2 flex min-h-screen min-w-0 items-center justify-center px-5 pt-24 pb-10 sm:px-8 md:px-4 md:pt-16">
-          <div className="flex h-[720px] w-full max-w-[580px] min-w-0 flex-col justify-center overflow-y-auto rounded-3xl border border-line bg-paper p-6 shadow-xl sm:p-12">
+          <div className="flex h-[720px] w-full max-w-[580px] min-w-0 animate-auth-card-in flex-col overflow-y-auto rounded-3xl border border-line bg-paper p-6 shadow-xl motion-reduce:animate-none sm:p-12">
             {isCheckingSession ? (
-              <p className="py-20 text-center text-sm text-muted" role="status">
+              <p
+                className="m-auto py-20 text-center text-sm text-muted"
+                role="status"
+              >
                 Checking your session…
               </p>
             ) : user ? (
-              <div className="py-4 text-center">
+              <div className="m-auto w-full animate-auth-panel-in py-4 text-center motion-reduce:animate-none">
                 <span className="mx-auto grid size-16 place-items-center rounded-full bg-periwinkle text-2xl font-bold text-cobalt">
                   {user.display_name.slice(0, 1).toUpperCase()}
                 </span>
@@ -240,7 +243,7 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
             ) : (
               <>
                 {registeredEmail ? (
-                  <div className="py-4 text-center">
+                  <div className="m-auto w-full animate-auth-panel-in py-4 text-center motion-reduce:animate-none">
                     <span className="mx-auto grid size-16 place-items-center rounded-full bg-periwinkle text-cobalt">
                       <Icon name="check" />
                     </span>
@@ -267,19 +270,21 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
                     </Button>
                   </div>
                 ) : (
-                  <>
-                    <h1 className="font-display text-3xl font-bold tracking-tight text-ink sm:text-4xl">
-                      {mode === 'login'
-                        ? 'Welcome back'
-                        : 'Create your account'}
-                    </h1>
-                    <p className="mt-2 text-sm leading-relaxed text-muted">
-                      {mode === 'login'
-                        ? 'Sign in to continue to your workspace.'
-                        : 'Bring your team’s conversations and next steps together.'}
-                    </p>
+                  <div className="flex h-full w-full flex-col">
+                    <div className="min-h-[76px] flex-none" aria-live="polite">
+                      <h1 className="font-display text-3xl font-bold tracking-tight text-ink sm:text-4xl">
+                        {mode === 'login'
+                          ? 'Welcome back'
+                          : 'Create your account'}
+                      </h1>
+                      <p className="mt-2 text-sm leading-relaxed text-muted">
+                        {mode === 'login'
+                          ? 'Sign in to continue to your workspace.'
+                          : 'Bring your team’s conversations and next steps together.'}
+                      </p>
+                    </div>
 
-                    <div className="mt-7 grid grid-cols-2 rounded-xl bg-periwinkle/45 p-1 text-center text-xs font-semibold whitespace-nowrap xs:text-sm">
+                    <div className="mt-6 grid flex-none grid-cols-2 rounded-xl bg-periwinkle/45 p-1 text-center text-xs font-semibold whitespace-nowrap xs:text-sm">
                       {(['login', 'register'] as const).map((tab) => {
                         const active = mode === tab
                         return (
@@ -300,109 +305,112 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
                       })}
                     </div>
 
-                    {mode === 'login' ? (
-                      <>
-                        <form
-                          ref={formRef}
-                          noValidate
-                          onSubmit={submit}
-                          aria-label="Sign in"
-                          aria-busy={isSubmitting}
-                          className="mt-7 space-y-5"
-                        >
-                          <AuthField
-                            name="email"
-                            label="Email address"
-                            type="email"
-                            autoComplete="email"
-                            placeholder="you@company.com"
-                            value={values.email}
-                            readOnly={isSubmitting}
-                            error={errors.email}
-                            onChange={(event) =>
-                              updateField('email', event.target.value)
-                            }
-                          />
-                          <div>
+                    <div
+                      key={mode}
+                      className="mt-6 min-h-0 flex-1 animate-auth-panel-in motion-reduce:animate-none"
+                    >
+                      {mode === 'login' ? (
+                        <>
+                          <form
+                            ref={formRef}
+                            noValidate
+                            onSubmit={submit}
+                            aria-label="Sign in"
+                            aria-busy={isSubmitting}
+                            className="space-y-5"
+                          >
                             <AuthField
-                              name="password"
-                              label="Password"
-                              type="password"
-                              autoComplete="current-password"
-                              value={values.password}
+                              name="email"
+                              label="Email address"
+                              type="email"
+                              autoComplete="email"
+                              placeholder="you@company.com"
+                              value={values.email}
                               readOnly={isSubmitting}
-                              error={errors.password}
+                              error={errors.email}
                               onChange={(event) =>
-                                updateField('password', event.target.value)
+                                updateField('email', event.target.value)
                               }
                             />
-                            <button
-                              type="button"
-                              disabled
-                              title="Password recovery is not available yet"
-                              className="mt-2 ml-auto block text-xs font-semibold text-accent-text disabled:cursor-not-allowed disabled:opacity-70"
+                            <div>
+                              <AuthField
+                                name="password"
+                                label="Password"
+                                type="password"
+                                autoComplete="current-password"
+                                value={values.password}
+                                readOnly={isSubmitting}
+                                error={errors.password}
+                                onChange={(event) =>
+                                  updateField('password', event.target.value)
+                                }
+                              />
+                              <button
+                                type="button"
+                                disabled
+                                title="Password recovery is not available yet"
+                                className="mt-2 ml-auto block text-xs font-semibold text-accent-text disabled:cursor-not-allowed disabled:opacity-70"
+                              >
+                                Forgot password?
+                              </button>
+                            </div>
+                            {message && (
+                              <p
+                                ref={alertRef}
+                                role="alert"
+                                tabIndex={-1}
+                                className="text-sm leading-relaxed text-danger"
+                              >
+                                {message}
+                              </p>
+                            )}
+                            <Button
+                              variant="primary"
+                              type="submit"
+                              disabled={isSubmitting}
+                              className="w-full rounded-xl"
                             >
-                              Forgot password?
-                            </button>
-                          </div>
-                          {message && (
-                            <p
-                              ref={alertRef}
-                              role="alert"
-                              tabIndex={-1}
-                              className="text-sm leading-relaxed text-danger"
-                            >
-                              {message}
-                            </p>
-                          )}
-                          <Button
-                            variant="primary"
-                            type="submit"
-                            disabled={isSubmitting}
-                            className="w-full rounded-xl"
-                          >
-                            {isSubmitting ? 'Signing in…' : 'Sign in'}
-                          </Button>
-                        </form>
+                              {isSubmitting ? 'Signing in…' : 'Sign in'}
+                            </Button>
+                          </form>
 
-                        <div className="my-6 flex items-center gap-3 text-xs text-muted">
-                          <span className="h-px flex-1 bg-line" />
-                          or continue with
-                          <span className="h-px flex-1 bg-line" />
-                        </div>
-                        <div className="grid grid-cols-2 gap-3">
-                          {['Google', 'Microsoft'].map((provider) => (
+                          <div className="my-6 flex items-center gap-3 text-xs text-muted">
+                            <span className="h-px flex-1 bg-line" />
+                            or continue with
+                            <span className="h-px flex-1 bg-line" />
+                          </div>
+                          <div className="grid grid-cols-2 gap-3">
+                            {['Google', 'Microsoft'].map((provider) => (
+                              <button
+                                key={provider}
+                                type="button"
+                                disabled
+                                title={`${provider} sign-in is not available yet`}
+                                className="min-h-11 rounded-xl border border-line text-sm font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-60"
+                              >
+                                {provider}
+                              </button>
+                            ))}
+                          </div>
+                          <p className="mt-6 text-center text-xs text-muted">
+                            New to 6Agents?{' '}
                             <button
-                              key={provider}
                               type="button"
-                              disabled
-                              title={`${provider} sign-in is not available yet`}
-                              className="min-h-11 rounded-xl border border-line text-sm font-semibold text-ink disabled:cursor-not-allowed disabled:opacity-60"
+                              className="font-semibold text-accent-text underline underline-offset-4"
+                              onClick={() => switchMode('register')}
                             >
-                              {provider}
+                              Create an account
                             </button>
-                          ))}
-                        </div>
-                        <p className="mt-6 text-center text-xs text-muted">
-                          New to 6Agents?{' '}
-                          <button
-                            type="button"
-                            className="font-semibold text-accent-text underline underline-offset-4"
-                            onClick={() => switchMode('register')}
-                          >
-                            Create an account
-                          </button>
-                        </p>
-                      </>
-                    ) : (
-                      <div className="mt-7">
+                          </p>
+                        </>
+                      ) : (
                         <RegistrationPage
                           embedded
                           onRegistered={setRegisteredEmail}
                         />
-                      </div>
-                    )}
-                  </>
+                      )}
+                    </div>
+                  </div>
                 )}
               </>
             )}
