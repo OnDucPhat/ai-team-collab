@@ -69,7 +69,11 @@ export default defineConfig({
   },
   server: {
     ...server,
-    proxy: { ...server.proxy, '/users': server.proxy['/auth'] },
+    proxy: {
+      ...server.proxy,
+      // The API compares Origin with the public Host to reject foreign writes.
+      '/users': { target: server.proxy['/auth'], changeOrigin: false },
+    },
   },
   test: {
     include: ['src/**/*.test.{ts,tsx}', 'tests/**/*.test.{ts,tsx}'],

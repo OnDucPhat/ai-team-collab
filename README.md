@@ -145,9 +145,9 @@ fails, the page explains that partial result and keeps the unsaved photo for
 retry. Session expiry offers a sign-in link; loading failures offer retry.
 
 Vite proxies `/users/*` to the backend, alongside `/auth` and `/workspaces`.
-Configure `PROFILE_ALLOWED_ORIGINS` on the backend for your frontend's exact dev
-origin; see `backend/.env.example`. Production hosts must route `/users/*` to
-FastAPI before the SPA fallback, serve `/profile` with `index.html`, preserve
-cookies and public origin, and keep `/health` on the frontend. Cloudinary settings
+The `/users` proxy preserves the browser's public Host, so profile writes need
+no separate origin allowlist. Production hosts must route `/users/*` to FastAPI
+before the SPA fallback, serve `/profile` with `index.html`, preserve cookies and
+the public Host/scheme, and keep `/health` on the frontend. Cloudinary settings
 are server-only and documented in `backend/README.md`; uploads remain unavailable
 until those credentials are provided.
