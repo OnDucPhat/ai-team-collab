@@ -270,3 +270,29 @@ the public Host/scheme or explicitly allow the public frontend origin.
 
 New SCRUM-44 TDD tests are kept outside the repository at the owner's request.
 The existing committed tests remain unchanged.
+
+### Profile avatar storage
+
+Run `alembic upgrade head` to create `user_avatars` (revision 0003). Set the three
+server-only Cloudinary variables from `.env.example` using your Cloudinary
+account. They are optional for startup and name edits. With Docker Compose, pass
+these variables in the shell or a root `.env`; they are forwarded only to backend.
+Never put credentials in a `VITE_*` variable or commit `.env`.
+
+`POST /users/me/avatar` takes exactly one multipart `file`. The server checks
+actual bytes: static JPEG/PNG/WebP, up to 2 MiB, maximum 4096×4096. Filename and
+browser MIME type are not trusted. Images are oriented, center-cropped to 512×512,
+stripped of metadata and uploaded as WebP. Request streams are bounded to 2 MiB
+plus 64 KiB multipart overhead before parsing. Configure the public reverse proxy
+with an equivalent request-body limit. Upload returns the saved profile.
+`DELETE /users/me/avatar` returns the profile with a null avatar; deleting an
+already-empty avatar is safe and requires no Cloudinary configuration.
+
+Both writes require a verified session and trusted Origin. Errors: 413 file size,
+422 invalid image/multipart, 502 provider failure, 503 missing Cloudinary settings.
+A failed replacement preserves the previous database state. Each upload uses a
+new public ID; the API deletes only ownership records it created, never a URL or
+ID supplied by the browser. Cleanup is best effort: see
+[ADR 0004](../docs/adr/0004-profile-avatar-storage.md) for orphan cleanup and public
+asset limitations. A real provider upload requires development credentials and
+is a separate integration check from local tests.
