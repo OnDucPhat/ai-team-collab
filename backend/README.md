@@ -291,7 +291,10 @@ already-empty avatar is safe and requires no Cloudinary configuration.
 
 Both writes require a verified session and matching public Origin. Errors: 413 file size,
 422 invalid image/multipart, 502 provider failure, 503 missing Cloudinary settings.
-A failed replacement preserves the previous database state. Each upload uses a
+A rejected upload or rolled-back write preserves the previous database state.
+A lost commit acknowledgement can mean the new profile was saved; cleanup checks
+ownership on a fresh locked transaction and defers deletion if it cannot verify.
+Each upload uses a
 new public ID; the API deletes only ownership records it created, never a URL or
 ID supplied by the browser. Cleanup is best effort: see
 [ADR 0004](../docs/adr/0004-profile-avatar-storage.md) for orphan cleanup and public

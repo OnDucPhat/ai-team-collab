@@ -1,5 +1,3 @@
-"""Provider ownership metadata, separate from the public profile URL."""
-
 from uuid import UUID
 
 from sqlalchemy import ForeignKey, Text, Uuid

@@ -1,5 +1,3 @@
-"""Small server-only adapter for signed Cloudinary upload and destroy calls."""
-
 import hashlib
 import os
 import re
