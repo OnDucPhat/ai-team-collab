@@ -1,5 +1,3 @@
-"""Bounded decoding and metadata-free avatar normalization."""
-
 import io
 import warnings
 

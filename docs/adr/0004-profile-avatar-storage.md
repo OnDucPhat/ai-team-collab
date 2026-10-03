@@ -20,8 +20,11 @@ and [Upload API](https://cloudinary.com/documentation/image_upload_api_reference
 table stores the asset's public ID for cleanup. RLS denies direct client access;
 the server database role performs the operations, consistent with existing tables.
 All avatar changes lock the user's row, update URL and ownership in one database
-transaction, then clean up the prior asset. Database failure compensates by
-removing the newly uploaded asset. Provider cleanup failures are logged without
+transaction, then clean up the prior asset. After a commit error, a fresh database
+transaction locks the user and verifies that the new asset is unreferenced before
+deleting it. A lost commit acknowledgement may still mean the database saved the
+new asset; if verification is unavailable, cleanup is deferred for reconciliation.
+Provider cleanup failures are logged without
 reporting a committed database change as failed.
 
 ## Consequences
