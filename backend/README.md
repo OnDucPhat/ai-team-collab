@@ -261,12 +261,13 @@ contain control characters. Email and identity cannot be changed here. Both use
 the existing `session` cookie, return 401 without a verified user, and disable
 response caching. No new token or login endpoint is introduced.
 
-Profile writes require an exact matching Origin. Same-origin hosting works
-without configuration; when using the frontend dev proxy, set
-`PROFILE_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173`. List only
-trusted frontend origins (scheme, host, port), separated by commas, without
-trailing slashes. Do not use wildcard origins. The reverse proxy must preserve
-the public Host/scheme or explicitly allow the public frontend origin.
+Profile writes require the browser Origin to match the request's public scheme,
+host and port. This prevents another origin from submitting changes using the
+session cookie. The frontend dev proxy and production reverse proxy must preserve
+the public Host and scheme; no profile-specific origin configuration is needed.
 
-New SCRUM-44 TDD tests are kept outside the repository at the owner's request.
-The existing committed tests remain unchanged.
+The response schema follows the `users` ERD, excluding `password_hash`. Control
+characters such as NUL, tabs and line breaks are rejected: PostgreSQL cannot store
+NUL, and display names are single-line text. `Cache-Control: no-store` prevents
+private profile responses from being cached and reused after logout or an account
+switch, matching the existing auth session response policy.

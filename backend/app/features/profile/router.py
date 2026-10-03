@@ -1,6 +1,3 @@
-"""Profile routes using the existing verified session identity."""
-
-import os
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -17,13 +14,8 @@ DatabaseSession = Annotated[Session, Depends(get_session)]
 
 
 def require_profile_origin(request: Request, user: CurrentUser) -> None:
-    allowed = {
-        origin.strip()
-        for origin in os.environ.get("PROFILE_ALLOWED_ORIGINS", "").split(",")
-        if origin.strip()
-    }
-    allowed.add(str(request.base_url).rstrip("/"))
-    if request.headers.get("origin") not in allowed:
+    # Reject writes submitted by a foreign page using the session cookie.
+    if request.headers.get("origin") != str(request.base_url).rstrip("/"):
         raise HTTPException(403, "This origin cannot change your profile.")
 
 

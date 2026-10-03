@@ -1,5 +1,3 @@
-"""Account operations scoped to the verified request identity."""
-
 from uuid import UUID
 
 from fastapi import HTTPException
