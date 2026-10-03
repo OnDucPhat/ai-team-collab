@@ -32,6 +32,7 @@ def create_app() -> FastAPI:
     async def profile_cache_control(request, call_next):
         response = await call_next(request)
         if request.url.path == "/users/me" or request.url.path.startswith("/users/me/"):
+            # Prevent private data from being cached across logout/account switches.
             response.headers["Cache-Control"] = "no-store"
         return response
 

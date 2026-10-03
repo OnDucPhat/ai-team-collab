@@ -1,5 +1,3 @@
-"""Public profile fields and validated updates."""
-
 import unicodedata
 import uuid
 from datetime import datetime
@@ -29,6 +27,7 @@ class ProfileUpdate(BaseModel):
     @field_validator("display_name", mode="before")
     @classmethod
     def reject_control_characters(cls, value: object) -> object:
+        # PostgreSQL rejects NUL; tabs/newlines are invalid in a single-line name.
         if isinstance(value, str) and any(
             unicodedata.category(character) == "Cc" for character in value
         ):
