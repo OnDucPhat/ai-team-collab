@@ -251,3 +251,22 @@ route is `/app/workspaces`; it requires an authenticated session.
 Future feature routers can be registered in `create_app()`. The WebSocket
 implementation remains a separate backlog item. Database credentials and the
 session secret are server-side environment variables, as required by ADR-0001.
+
+## User profile (SCRUM-44)
+
+`GET /users/me` returns the authenticated user's id, email, display_name,
+avatar_url, created_at and updated_at. `PATCH /users/me` accepts only
+`{"display_name": "Ada"}`; names are trimmed, 1–100 Unicode code points and cannot
+contain control characters. Email and identity cannot be changed here. Both use
+the existing `session` cookie, return 401 without a verified user, and disable
+response caching. No new token or login endpoint is introduced.
+
+Profile writes require an exact matching Origin. Same-origin hosting works
+without configuration; when using the frontend dev proxy, set
+`PROFILE_ALLOWED_ORIGINS=http://localhost:5173,http://127.0.0.1:5173`. List only
+trusted frontend origins (scheme, host, port), separated by commas, without
+trailing slashes. Do not use wildcard origins. The reverse proxy must preserve
+the public Host/scheme or explicitly allow the public frontend origin.
+
+New SCRUM-44 TDD tests are kept outside the repository at the owner's request.
+The existing committed tests remain unchanged.

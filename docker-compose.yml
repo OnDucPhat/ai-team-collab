@@ -25,6 +25,7 @@ services:
       DATABASE_URL: postgresql://postgres:postgres@db:5432/postgres
       SESSION_SECRET: local-compose-only-session-secret-2026
       SESSION_COOKIE_SECURE: "false"
+      PROFILE_ALLOWED_ORIGINS: http://localhost:5173,http://127.0.0.1:5173
       # Bind mounts on Docker Desktop do not emit inotify events.
       WATCHFILES_FORCE_POLLING: "true"
     ports:
