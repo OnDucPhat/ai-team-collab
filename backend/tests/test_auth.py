@@ -1,21 +1,26 @@
 import os
+import uuid
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import bcrypt
+import jwt
 import pytest
 from alembic import command
 from alembic.config import Config
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from app.auth import RegisterRequest, hash_password
-from app.db import get_engine, get_session
+from app.core.database import get_engine, get_session
+from app.features.auth.schemas import RegisterRequest
+from app.features.auth.service import hash_password
 from app.main import create_app
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 
 # These tests migrate the database up and down, so they never use DATABASE_URL.
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+SESSION_SECRET = "test-secret-that-is-at-least-32-bytes"
 requires_database = pytest.mark.skipif(
     not TEST_DATABASE_URL, reason="TEST_DATABASE_URL is not set"
 )
@@ -25,6 +30,8 @@ VALID = {
     "password": "correct horse 1",
     "display_name": "Ada Lovelace",
 }
+INVALID_CREDENTIALS = {"detail": "Incorrect email or password."}
+NOT_AUTHENTICATED = {"detail": "Not authenticated."}
 TOO_LONG_EMAIL = "a" * 64 + "@" + ".".join(["b" * 63] * 3) + ".com"
 
 
@@ -51,6 +58,8 @@ def client_without_database():
 def client(monkeypatch):
     # Set before Alembic runs, or migrations/env.py loads backend/.env instead.
     monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+    monkeypatch.setenv("SESSION_SECRET", SESSION_SECRET)
+    monkeypatch.setenv("SESSION_COOKIE_SECURE", "false")
     config = Config(str(BACKEND_DIR / "alembic.ini"))
     command.upgrade(config, "head")
     try:
@@ -141,6 +150,22 @@ def test_registration_contract_is_published_without_the_password_hash(
     assert set(registered) == {"id", "email", "display_name", "created_at"}
 
 
+def test_login_and_session_contracts_are_published(client_without_database):
+    schema = client_without_database.get("/openapi.json").json()
+
+    login = schema["paths"]["/auth/login"]["post"]
+    assert {"200", "401", "422"} <= set(login["responses"])
+    assert set(schema["components"]["schemas"]["LoginRequest"]["properties"]) == {
+        "email",
+        "password",
+    }
+    assert set(schema["paths"]["/auth/session"]["get"]["responses"]) == {
+        "200",
+        "401",
+    }
+    assert set(schema["paths"]["/auth/logout"]["post"]["responses"]) == {"204"}
+
+
 @requires_database
 def test_valid_registration_stores_the_user(client):
     response = client.post(
@@ -186,3 +211,135 @@ def test_password_of_exactly_72_bytes_is_accepted(client):
     assert response.status_code == 201
     [user] = stored_users()
     assert bcrypt.checkpw(password.encode(), user.password_hash.encode())
+
+
+@requires_database
+def test_login_sets_an_http_only_cookie_and_returns_the_user(client):
+    assert client.post("/auth/register", json=VALID).status_code == 201
+
+    response = client.post(
+        "/auth/login",
+        json={"email": "  ADA@Example.COM ", "password": VALID["password"]},
+    )
+
+    assert response.status_code == 200
+    assert set(response.json()) == {"id", "email", "display_name", "created_at"}
+    assert response.json()["email"] == VALID["email"]
+    assert VALID["password"] not in response.text
+    assert "token" not in response.json()
+    cookie = response.headers["set-cookie"]
+    assert "session=" in cookie
+    assert "HttpOnly" in cookie
+    assert "SameSite=lax" in cookie
+    assert "Path=/" in cookie
+    assert "Max-Age=28800" in cookie
+
+
+@requires_database
+@pytest.mark.parametrize(
+    ("email", "password"),
+    [
+        ("ada@example.com", "wrong password 1"),
+        ("missing@example.com", "wrong password 1"),
+        ("ada@example.com", "a1" * 37),
+    ],
+)
+def test_login_rejects_credentials_with_one_generic_error(client, email, password):
+    assert client.post("/auth/register", json=VALID).status_code == 201
+
+    response = client.post("/auth/login", json={"email": email, "password": password})
+
+    assert response.status_code == 401
+    assert response.json() == INVALID_CREDENTIALS
+    assert "set-cookie" not in response.headers
+
+
+@requires_database
+def test_session_restores_the_authenticated_user(client):
+    registration_response = client.post("/auth/register", json=VALID)
+    assert registration_response.status_code == 201
+    assert (
+        client.post(
+            "/auth/login",
+            json={"email": VALID["email"], "password": VALID["password"]},
+        ).status_code
+        == 200
+    )
+
+    response = client.get("/auth/session")
+
+    assert response.status_code == 200
+    assert response.json() == registration_response.json()
+    assert response.headers["cache-control"] == "no-store"
+
+
+@requires_database
+def test_session_authenticates_protected_workspace_routes(client):
+    assert client.post("/auth/register", json=VALID).status_code == 201
+    assert (
+        client.post(
+            "/auth/login",
+            json={"email": VALID["email"], "password": VALID["password"]},
+        ).status_code
+        == 200
+    )
+
+    assert client.get("/workspaces").json() == []
+    created = client.post("/workspaces", json={"name": "Ada's team"})
+    assert created.status_code == 201
+    assert created.json()["role"] == "owner"
+
+
+@requires_database
+@pytest.mark.parametrize("cookie", [None, "not-a-jwt"])
+def test_session_rejects_a_missing_or_invalid_cookie(client, cookie):
+    if cookie:
+        client.cookies.set("session", cookie)
+
+    response = client.get("/auth/session")
+
+    assert response.status_code == 401
+    assert response.json() == NOT_AUTHENTICATED
+    assert response.headers["cache-control"] == "no-store"
+
+
+@requires_database
+def test_session_rejects_an_expired_cookie(client):
+    user_id = uuid.UUID(client.post("/auth/register", json=VALID).json()["id"])
+    expired = jwt.encode(
+        {
+            "sub": str(user_id),
+            "iat": datetime.now(UTC) - timedelta(hours=2),
+            "exp": datetime.now(UTC) - timedelta(hours=1),
+            "iss": "ai-team-collab",
+        },
+        SESSION_SECRET,
+        algorithm="HS256",
+    )
+    client.cookies.set("session", expired)
+
+    response = client.get("/auth/session")
+
+    assert response.status_code == 401
+    assert response.json() == NOT_AUTHENTICATED
+
+
+@requires_database
+def test_logout_clears_the_session_cookie(client):
+    assert client.post("/auth/register", json=VALID).status_code == 201
+    assert (
+        client.post(
+            "/auth/login",
+            json={"email": VALID["email"], "password": VALID["password"]},
+        ).status_code
+        == 200
+    )
+
+    response = client.post("/auth/logout")
+
+    assert response.status_code == 204
+    assert response.content == b""
+    cookie = response.headers["set-cookie"]
+    assert "session=" in cookie
+    assert "Max-Age=0" in cookie
+    assert client.get("/auth/session").status_code == 401

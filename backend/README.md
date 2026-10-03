@@ -1,7 +1,8 @@
 # Backend
 
 Sprint 1 FastAPI skeleton for SCRUM-29, the database setup for SCRUM-30, and
-user registration for SCRUM-37, following ADR-0001. Requires Python 3.12.
+user registration, login/session, and workspace creation/listing for SCRUM-46,
+following ADR-0001. Requires Python 3.12.
 
 ## Local setup
 
@@ -19,8 +20,9 @@ On Windows, activate with `.venv\Scripts\Activate.ps1` in PowerShell.
 
 The package must be installed before startup. The API starts without environment
 variables, and `GET /health` works without them. Registration and migrations need
-`DATABASE_URL`; see [Database](#database). The API does not read `.env` itself, so
-pass it to uvicorn when you want to register users locally:
+`DATABASE_URL`; login also needs `SESSION_SECRET`. See [Database](#database).
+The API does not read `.env` itself, so pass it to uvicorn when you want to use
+authentication locally:
 
 ```bash
 python -m uvicorn app.main:app --reload --host 127.0.0.1 --port 8000 --env-file .env
@@ -47,7 +49,7 @@ indicate database connectivity or dependency readiness.
 ## Registration
 
 `POST /auth/register` creates an account (Story 1.1). It is public and does not
-log the user in; login and tokens are Story 1.2.
+log the user in.
 
 ```bash
 curl -X POST http://127.0.0.1:8000/auth/register \
@@ -66,6 +68,32 @@ curl -X POST http://127.0.0.1:8000/auth/register \
 | `201` | `{"id", "email", "display_name", "created_at"}`. Never contains the password or its hash. |
 | `409` | `{"detail": "An account with this email already exists."}` |
 | `422` | FastAPI validation errors. Each item in `detail` names the field in `loc`, for example `["body", "password"]`. |
+
+## Login and session
+
+`POST /auth/login` verifies an email and password. On success it returns the
+same public user fields as registration and sets an eight-hour JWT in the
+`session` cookie. The response never exposes the token to JavaScript.
+
+```bash
+curl -i -c cookies.txt -X POST http://127.0.0.1:8000/auth/login \
+  -H "Content-Type: application/json" \
+  -d '{"email":"ada@example.com","password":"correct horse 1"}'
+curl -b cookies.txt http://127.0.0.1:8000/auth/session
+curl -i -b cookies.txt -X POST http://127.0.0.1:8000/auth/logout
+```
+
+- `POST /auth/login`: HTTP 200 on success or HTTP 401 with one generic message
+  for an unknown email or wrong password.
+- `GET /auth/session`: HTTP 200 with the signed-in user, or HTTP 401 when the
+  cookie is missing, invalid, expired, or refers to a deleted user.
+- `POST /auth/logout`: HTTP 204 and expires the cookie.
+
+The cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` by default. Set
+`SESSION_COOKIE_SECURE=false` only for local HTTP development. Set
+`SESSION_SECRET` to at least 32 random bytes; generate one with
+`python -c "import secrets; print(secrets.token_urlsafe(32))"`. Changing the
+secret signs every existing session out.
 
 ## Database
 
@@ -95,7 +123,7 @@ alembic upgrade head --sql  # print the SQL without running it
 
 ### Add a revision
 
-1. Add or change the model in `app/models.py`.
+1. Add or change the model in the relevant feature’s `models.py` (register it in `app/models.py`).
 2. Generate the revision with the next number:
    `alembic revision --autogenerate -m "create workspaces" --rev-id 0002`
 3. Read the generated file. Autogenerate does not write row level security and
@@ -154,25 +182,72 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
 ```
 
 Configure the deployment provider's port if it differs from 8000. Use one worker
-to accommodate the planned in-process WebSocket room manager. Deployment and
-Docker Compose configuration are separate infrastructure work items.
+to accommodate the planned in-process WebSocket room manager. Local Docker Compose
+is documented in the repository README. Staging deploy is a separate work item.
 
-## Structure and scope
+## Backend structure
 
-- `app/main.py`: application factory and ASGI entry point.
-- `app/health.py`: health router and Pydantic response contract.
-- `app/auth.py`: registration router, request and response contracts, and bcrypt
-  hashing.
-- `app/db.py`: declarative `Base` with the constraint naming convention,
-  `database_url()`, and the `get_session()` dependency. The engine is created on
-  the first request that needs it and disposed when the app shuts down.
-- `app/models.py`: ORM models that autogenerate compares against.
-- `migrations/`: Alembic environment and revisions.
-- `tests/test_health.py`: public health behavior and OpenAPI contract checks.
-- `tests/test_auth.py`: registration validation, hashing, and database behavior.
-- `tests/test_db.py`, `tests/test_migrations.py`: connection settings, the engine
-  lifecycle, and the migration round trip.
+```text
+app/
+  main.py                    Application composition and lifecycle
+  core/
+    database.py              Shared database metadata and sessions
+    identity.py              Verified identity dependency
+  features/
+    auth/
+      models.py              User entity
+      schemas.py             Registration and login contracts
+      service.py             Account persistence and credential verification
+      session.py             JWT cookies and verified identity middleware
+      router.py              Registration, login, and session endpoints
+    health/router.py         Liveness endpoint
+    workspaces/
+      models.py              Workspace and membership entities
+      schemas.py             Create/list contracts
+      service.py             Transactions and member-scoped queries
+      router.py              Workspace HTTP endpoints
+  models.py                  Registry of all models for Alembic discovery
+migrations/                  Versioned schema changes
+tests/                       API, service, lifecycle, and migration tests
+```
 
-Future feature routers can be registered in `create_app()`. Login, tokens, and
-the WebSocket implementation remain separate backlog items. Database credentials
-are server-side environment variables, as required by ADR-0001.
+Routers handle HTTP, schemas define contracts, and services own persistence rules.
+Shared infrastructure belongs in `core/`. `main.py` composes routers. The model
+registry imports entities for Alembic; it contains no business behavior.
+The ASGI entry point remains `app.main:app`.
+
+## Create and list workspaces (SCRUM-46)
+
+- `POST /workspaces`: body `{"name": "Design team"}`; returns HTTP 201 with
+  `id`, `name`, `created_by`, `created_at`, `updated_at`, and `role: "owner"`.
+- `GET /workspaces`: returns HTTP 200 with an array of the current user's
+  workspaces, newest first (UUID breaks timestamp ties). An account without
+  memberships receives `[]`. Each item includes the caller's role.
+- Names are trimmed and must contain 1–100 Unicode characters. Unicode control
+  characters (including NUL, tabs, and newlines) are rejected before trimming.
+  Repeated names
+  are allowed; the ERD does not make names unique. Additional create fields
+  are rejected, including caller-supplied owner IDs and roles.
+- Workspace creation and the creator's owner membership commit together.
+  Listing is filtered by membership, not creator, so invited users will also
+  see their workspaces once invitations are implemented.
+- Revision `0002` adds `workspaces` and `workspace_members`, including foreign
+  keys, the membership role constraint, a user lookup index, and RLS.
+  Revision `0001` remains unchanged.
+
+### Authentication integration
+
+The session middleware verifies the signed cookie and confirms that its user
+still exists before setting `request.state.current_user`. Workspace routes use
+`app.core.identity.get_current_user`, so a valid login can create and list
+workspaces without a development bypass or browser-supplied user ID.
+
+### Scope
+
+This slice implements creation and listing only. Workspace update/delete,
+invitations, role management, and channels are separate stories. The frontend
+route is `/app/workspaces`; it requires an authenticated session.
+
+Future feature routers can be registered in `create_app()`. The WebSocket
+implementation remains a separate backlog item. Database credentials and the
+session secret are server-side environment variables, as required by ADR-0001.

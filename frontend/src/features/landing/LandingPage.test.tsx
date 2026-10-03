@@ -1,7 +1,16 @@
-import { render, screen, within } from '@testing-library/react'
+import {
+  render as renderComponent,
+  screen,
+  within,
+} from '@testing-library/react'
+import type { ReactElement } from 'react'
+import { MemoryRouter } from 'react-router'
 import { describe, expect, it } from 'vitest'
 import { LandingPage } from './LandingPage'
 import { productFeatures } from './productFeatures'
+
+const render = (element: ReactElement) =>
+  renderComponent(element, { wrapper: MemoryRouter })
 
 const linksIn = (element: HTMLElement) =>
   within(element)
@@ -37,9 +46,12 @@ describe('LandingPage', () => {
     ).toEqual([
       ['Product', '#product'],
       ['For teams', '#teams'],
+      ['Sign in', '/login'],
+      ['Create workspace', '/register'],
     ])
     for (const link of screen.getAllByRole('link')) {
       const href = link.getAttribute('href')!
+      if (!href.startsWith('#')) continue
       expect(
         document.getElementById(href.slice(1)),
         `target of ${href}`,
@@ -60,25 +72,26 @@ describe('LandingPage', () => {
       ['Product', '#product'],
       ['For teams', '#teams'],
       ['Back to top', '#top'],
+      ['My workspaces', '/app/workspaces'],
     ])
   })
 
-  it('keeps the account actions as buttons that do not navigate', () => {
+  it('links the authentication actions to their routes', () => {
     render(<LandingPage />)
-    const createButtons = screen.getAllByRole('button', {
+    const createLinks = screen.getAllByRole('link', {
       name: 'Create workspace',
     })
-    const signInButtons = screen.getAllByRole('button', {
+    const signInLinks = screen.getAllByRole('link', {
       name: 'Sign in',
       hidden: true,
     })
 
-    expect(createButtons).toHaveLength(3)
-    expect(signInButtons).toHaveLength(2)
-    for (const button of [...createButtons, ...signInButtons]) {
-      expect(button).toHaveAttribute('type', 'button')
-    }
-    expect(screen.queryByRole('link', { name: 'Create workspace' })).toBeNull()
+    expect(createLinks).toHaveLength(3)
+    for (const link of createLinks)
+      expect(link).toHaveAttribute('href', '/register')
+    expect(signInLinks).toHaveLength(2)
+    for (const link of signInLinks)
+      expect(link).toHaveAttribute('href', '/login')
   })
 
   it('describes each product preview as a labelled image below the headline', () => {

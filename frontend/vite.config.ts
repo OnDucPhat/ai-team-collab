@@ -24,6 +24,21 @@ export const rewriteHealth: Connect.NextHandleFunction = (req, res, next) => {
   next()
 }
 
+export const devServer = () => {
+  const proxyTarget = process.env.VITE_DEV_API_PROXY ?? 'http://127.0.0.1:8000'
+  const pollForChanges = process.env.CHOKIDAR_USEPOLLING === 'true'
+
+  return {
+    proxy: { '/auth': proxyTarget, '/workspaces': proxyTarget },
+    ...(pollForChanges
+      ? {
+          watch: { usePolling: true, interval: 300 },
+          hmr: { clientPort: 5173 },
+        }
+      : {}),
+  }
+}
+
 const healthPlugin: Plugin = {
   name: 'frontend-health',
   configureServer(server) {
@@ -50,6 +65,7 @@ export default defineConfig({
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
+  server: devServer(),
   test: {
     include: ['src/**/*.test.{ts,tsx}', 'tests/**/*.test.{ts,tsx}'],
     environment: 'jsdom',

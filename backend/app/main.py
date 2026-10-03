@@ -6,9 +6,11 @@ from importlib.metadata import version
 
 from fastapi import FastAPI
 
-from app.auth import router as auth_router
-from app.db import dispose_engine
-from app.health import router as health_router
+from app.core.database import dispose_engine
+from app.features.auth.router import router as auth_router
+from app.features.auth.session import session_identity_middleware
+from app.features.health.router import router as health_router
+from app.features.workspaces.router import router as workspaces_router
 
 
 @asynccontextmanager
@@ -23,8 +25,10 @@ def create_app() -> FastAPI:
         version=version("ai-team-collab-backend"),
         lifespan=lifespan,
     )
+    application.middleware("http")(session_identity_middleware)
     application.include_router(health_router)
     application.include_router(auth_router)
+    application.include_router(workspaces_router)
     return application
 
 

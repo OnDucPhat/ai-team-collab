@@ -1,5 +1,5 @@
 import { BrandMark } from '@/components/BrandMark'
-import { Button } from '@/components/Button'
+import { ButtonLink } from '@/components/ButtonLink'
 import { PageRibbons } from './PageRibbons'
 import { BrowserPreview } from './preview/BrowserPreview'
 
@@ -18,7 +18,9 @@ export function Hero() {
           <p className="mb-7 max-w-[25ch] text-base tracking-tight text-muted sm:max-w-none sm:text-[clamp(1.05rem,1.6vw,1.38rem)] sm:leading-[normal]">
             Chat, decide, and turn the next step into action with AI.
           </p>
-          <Button variant="primary">Create workspace</Button>
+          <ButtonLink variant="primary" to="/register">
+            Create workspace
+          </ButtonLink>
         </div>
       </div>
       <div className="relative pt-12.5 sm:px-6 sm:pt-17.5">
