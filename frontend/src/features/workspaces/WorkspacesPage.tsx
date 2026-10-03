@@ -93,7 +93,12 @@ export function WorkspacesPage() {
           <a href="/" className="text-xl font-bold tracking-tight">
             6Agents
           </a>
-          <span className="text-sm text-muted">Your team, in one place</span>
+          <a
+            href="/profile"
+            className="min-h-11 content-center text-sm font-semibold text-accent-text"
+          >
+            My profile
+          </a>
         </nav>
       </header>
       <main className="mx-auto max-w-5xl px-6 py-12 sm:py-16">

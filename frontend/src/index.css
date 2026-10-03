@@ -1,6 +1,11 @@
 @import 'tailwindcss';
 
 @theme {
+  --color-profile-surface: #ffffff;
+  --color-profile-subtle: #f0f1ed;
+  --color-profile-danger: #b42318;
+  --color-profile-border: #8992a3;
+  --color-profile-muted: #596579;
   --breakpoint-*: initial;
   --breakpoint-xs: 361px;
   --breakpoint-sm: 561px;
@@ -74,6 +79,11 @@
       --header-height: 72px;
     }
     @variant dark {
+      --color-profile-surface: #191c23;
+      --color-profile-subtle: #20242d;
+      --color-profile-danger: #ffa8a0;
+      --color-profile-border: #717c90;
+      --color-profile-muted: #aeb7c9;
       --color-ink: #f4f4ef;
       --color-muted: #aeb7c9;
       --color-nav: #c8cedb;

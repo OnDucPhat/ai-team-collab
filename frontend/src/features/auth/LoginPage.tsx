@@ -224,6 +224,12 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
                 >
                   Continue to workspaces
                 </ButtonLink>
+                <Link
+                  to="/profile"
+                  className="mt-3 inline-flex min-h-11 items-center text-sm font-semibold text-accent-text underline underline-offset-4"
+                >
+                  My profile
+                </Link>
                 <Button
                   variant="dark"
                   type="button"

@@ -130,3 +130,24 @@ again.
 - `main` is protected. It holds the history that ships to staging.
 - `develop` is protected. It is the integration branch.
 - Cut feature branches from `develop` and merge them back through a pull request.
+
+### Profile and avatar (SCRUM-44)
+
+After signing in, open **My profile** from the account confirmation or workspace
+navigation, or visit `/profile`. Your email is read-only. Edit your display name,
+choose a JPG/PNG/WebP photo up to 2 MB, then **Save changes**; **Cancel** restores
+the saved profile. The layout follows the interactive draft in PR #16. The
+production route uses the authenticated backend API and has no sample profile or
+preview controls.
+
+Name and photo save through separate requests. If the name saves but the photo
+fails, the page explains that partial result and keeps the unsaved photo for
+retry. Session expiry offers a sign-in link; loading failures offer retry.
+
+Vite proxies `/users/*` to the backend, alongside `/auth` and `/workspaces`.
+Configure `PROFILE_ALLOWED_ORIGINS` on the backend for your frontend's exact dev
+origin; see `backend/.env.example`. Production hosts must route `/users/*` to
+FastAPI before the SPA fallback, serve `/profile` with `index.html`, preserve
+cookies and public origin, and keep `/health` on the frontend. Cloudinary settings
+are server-only and documented in `backend/README.md`; uploads remain unavailable
+until those credentials are provided.

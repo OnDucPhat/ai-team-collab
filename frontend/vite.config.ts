@@ -60,12 +60,17 @@ const healthPlugin: Plugin = {
   },
 }
 
+const server = devServer()
+
 export default defineConfig({
   plugins: [react(), tailwindcss(), healthPlugin],
   resolve: {
     alias: { '@': fileURLToPath(new URL('./src', import.meta.url)) },
   },
-  server: devServer(),
+  server: {
+    ...server,
+    proxy: { ...server.proxy, '/users': server.proxy['/auth'] },
+  },
   test: {
     include: ['src/**/*.test.{ts,tsx}', 'tests/**/*.test.{ts,tsx}'],
     environment: 'jsdom',
