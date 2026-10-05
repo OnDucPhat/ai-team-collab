@@ -8,6 +8,7 @@ from datetime import UTC, datetime, timedelta
 
 import jwt
 from jwt import InvalidTokenError
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 from starlette.requests import Request
@@ -43,7 +44,9 @@ def session_secret() -> str:
 def session_cookie_secure() -> bool:
     configured = os.environ.get("SESSION_COOKIE_SECURE", "true").lower()
     if configured not in {"true", "false"}:
-        raise RuntimeError("SESSION_COOKIE_SECURE must be 'true' or 'false'.")
+        raise SessionConfigurationError(
+            "SESSION_COOKIE_SECURE must be 'true' or 'false'."
+        )
     return configured == "true"
 
 
@@ -132,9 +135,17 @@ async def session_identity_middleware(
         except InvalidTokenError:
             pass
         else:
-            identity = await run_in_threadpool(
-                _verified_identity, user_id, session_version
-            )
-            if identity is not None:
-                request.state.current_user = identity
+            try:
+                identity = await run_in_threadpool(
+                    _verified_identity, user_id, session_version
+                )
+            except SQLAlchemyError:
+                logger.warning(
+                    "Could not verify the session because the database is "
+                    "unavailable; treating the request as unauthenticated.",
+                    exc_info=True,
+                )
+            else:
+                if identity is not None:
+                    request.state.current_user = identity
     return await call_next(request)

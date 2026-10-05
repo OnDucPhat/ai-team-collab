@@ -25,9 +25,6 @@ services:
       DATABASE_URL: postgresql://postgres:postgres@db:5432/postgres
       SESSION_SECRET: local-compose-only-session-secret-2026
       SESSION_COOKIE_SECURE: "false"
-      CLOUDINARY_CLOUD_NAME: ${CLOUDINARY_CLOUD_NAME:-}
-      CLOUDINARY_API_KEY: ${CLOUDINARY_API_KEY:-}
-      CLOUDINARY_API_SECRET: ${CLOUDINARY_API_SECRET:-}
       # Bind mounts on Docker Desktop do not emit inotify events.
       WATCHFILES_FORCE_POLLING: "true"
     ports:

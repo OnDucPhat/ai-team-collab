@@ -48,7 +48,8 @@ class RegisterRequest(BaseModel):
 
 class LoginRequest(BaseModel):
     email: EmailStr
-    password: str
+    # Cap the length so an oversized body is rejected before it reaches bcrypt.
+    password: Annotated[str, Field(max_length=1024)]
 
     @field_validator("email")
     @classmethod
