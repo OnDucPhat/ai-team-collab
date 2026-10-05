@@ -257,7 +257,8 @@ session secret are server-side environment variables, as required by ADR-0001.
 `GET /users/me` returns the authenticated user's id, email, display_name,
 avatar_url, created_at and updated_at. `PATCH /users/me` accepts only
 `{"display_name": "Ada"}`; names are trimmed, 1–100 Unicode code points and cannot
-contain control characters, bidi overrides/isolates or zero-width spaces. Email and identity cannot be changed here. Both use
+contain control characters, bidi overrides/isolates or zero-width spaces. Email
+and identity cannot be changed here. Both use
 the existing `session` cookie, return 401 without a verified user, and disable
 response caching. No new token or login endpoint is introduced.
 
@@ -295,7 +296,8 @@ with an equivalent request-body limit. Upload returns the saved profile.
 already-empty avatar is safe. Removal also works without Cloudinary configuration;
 owned assets that cannot be cleaned up are logged for later reconciliation.
 
-Both writes require a verified session and matching public Origin. Errors: 413 file size,
+Both writes require a verified session and matching public Origin. Errors:
+413 file size,
 422 invalid image/multipart, 429 too many uploads, 502 provider failure,
 503 missing Cloudinary settings for uploads. Uploads are limited to 10 attempts
 per user per 15 minutes before reading the body, including invalid files. This
@@ -303,8 +305,7 @@ reuses the single-process auth limiter; use shared state before adding workers.
 A rejected upload or rolled-back write preserves the previous database state.
 A lost commit acknowledgement can mean the new profile was saved; cleanup checks
 ownership on a fresh locked transaction and defers deletion if it cannot verify.
-Each upload uses a
-new public ID; the API deletes only ownership records it created, never a URL or
+Each upload uses a new public ID; the API deletes only ownership records it created, never a URL or
 ID supplied by the browser. Cleanup is best effort: see
 [ADR 0004](../docs/adr/0004-profile-avatar-storage.md) for orphan cleanup and public
 asset limitations. A real provider upload requires development credentials and
