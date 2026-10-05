@@ -46,6 +46,7 @@ describe('LandingPage', () => {
     ).toEqual([
       ['Product', '#product'],
       ['For teams', '#teams'],
+      ['Sign in', '/login'],
       ['Create workspace', '/register'],
     ])
     for (const link of screen.getAllByRole('link')) {
@@ -75,12 +76,12 @@ describe('LandingPage', () => {
     ])
   })
 
-  it('links Create workspace to registration and keeps Sign in as a button', () => {
+  it('links the authentication actions to their routes', () => {
     render(<LandingPage />)
     const createLinks = screen.getAllByRole('link', {
       name: 'Create workspace',
     })
-    const signInButtons = screen.getAllByRole('button', {
+    const signInLinks = screen.getAllByRole('link', {
       name: 'Sign in',
       hidden: true,
     })
@@ -88,11 +89,9 @@ describe('LandingPage', () => {
     expect(createLinks).toHaveLength(3)
     for (const link of createLinks)
       expect(link).toHaveAttribute('href', '/register')
-    expect(signInButtons).toHaveLength(2)
-    for (const button of signInButtons) {
-      expect(button).toHaveAttribute('type', 'button')
-    }
-    expect(screen.queryByRole('link', { name: 'Sign in' })).toBeNull()
+    expect(signInLinks).toHaveLength(2)
+    for (const link of signInLinks)
+      expect(link).toHaveAttribute('href', '/login')
   })
 
   it('describes each product preview as a labelled image below the headline', () => {

@@ -54,7 +54,7 @@ afterEach(() => {
 })
 
 describe('RegistrationPage', () => {
-  it('provides labelled fields, password guidance and a link home', () => {
+  it('provides labelled fields and password guidance for the auth card', () => {
     const form = setup()
     expect(
       screen.getByRole('heading', { level: 1, name: 'Create your account' }),
@@ -65,10 +65,7 @@ describe('RegistrationPage', () => {
     expect(form.password).toHaveAccessibleDescription(
       /8 characters.*letter.*number.*72/i,
     )
-    expect(screen.getByRole('link', { name: 'Back to home' })).toHaveAttribute(
-      'href',
-      '/',
-    )
+    expect(screen.queryByRole('link')).not.toBeInTheDocument()
   })
 
   it('submits normalized values and replaces the form with confirmation from the API', async () => {
@@ -96,10 +93,6 @@ describe('RegistrationPage', () => {
     expect(
       screen.queryByLabelText('Password', { exact: true }),
     ).not.toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Back to home' })).toHaveAttribute(
-      'href',
-      '/',
-    )
     expect(fetchMock).toHaveBeenCalledTimes(1)
   })
 

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import { ButtonLink } from '@/components/ButtonLink'
 import { cn } from '@/lib/cn'
 import { Brand } from './Brand'
@@ -62,9 +63,9 @@ export function SiteHeader() {
             <a className={navLink} href="#teams">
               For teams
             </a>
-            <button className={cn(navLink, 'cursor-pointer')} type="button">
+            <Link className={navLink} to="/login">
               Sign in
-            </button>
+            </Link>
             <ButtonLink
               to="/register"
               variant="dark"
@@ -114,9 +115,9 @@ export function SiteHeader() {
           <a className={menuItem} href="#teams" onClick={closeMenu}>
             For teams
           </a>
-          <button className={menuItem} type="button">
+          <Link className={menuItem} to="/login" onClick={closeMenu}>
             Sign in
-          </button>
+          </Link>
         </nav>
       </header>
     </>

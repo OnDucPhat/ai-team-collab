@@ -1,4 +1,4 @@
-"""Integration boundary for the separately developed authentication middleware."""
+"""Shared verified identity dependency for protected routes."""
 
 from dataclasses import dataclass
 from uuid import UUID
@@ -12,13 +12,12 @@ class AuthenticatedUser:
 
 
 def get_current_user(request: Request) -> AuthenticatedUser:
-    """Read verified server-side identity; fail closed until auth is integrated.
-
-    After verifying the session JWT and user existence, authentication middleware
-    must assign request.state.current_user = AuthenticatedUser(id=user.id).
-    Never populate this value from an unverified cookie, header, or request body.
-    """
+    """Read identity populated after the session JWT and user are verified."""
     user = getattr(request.state, "current_user", None)
     if not isinstance(user, AuthenticatedUser):
-        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Authentication required.")
+        raise HTTPException(
+            status.HTTP_401_UNAUTHORIZED,
+            "Not authenticated.",
+            headers={"Cache-Control": "no-store"},
+        )
     return user

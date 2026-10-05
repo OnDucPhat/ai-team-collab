@@ -7,7 +7,9 @@ from importlib.metadata import version
 from fastapi import FastAPI
 
 from app.core.database import dispose_engine
+from app.features.auth.ratelimit import RateLimiter
 from app.features.auth.router import router as auth_router
+from app.features.auth.session import session_identity_middleware
 from app.features.health.router import router as health_router
 from app.features.workspaces.router import router as workspaces_router
 
@@ -24,6 +26,8 @@ def create_app() -> FastAPI:
         version=version("ai-team-collab-backend"),
         lifespan=lifespan,
     )
+    application.state.auth_limiter = RateLimiter()
+    application.middleware("http")(session_identity_middleware)
     application.include_router(health_router)
     application.include_router(auth_router)
     application.include_router(workspaces_router)

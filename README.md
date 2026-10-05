@@ -27,8 +27,9 @@ npm run dev
 ```
 
 The app is served at `http://localhost:5173`. During `npm run dev`, requests to
-`/auth` are proxied to `http://127.0.0.1:8000`. Set `VITE_DEV_API_PROXY` to send
-them somewhere else. `GET /health` on this port stays the frontend health check.
+`/auth` and `/workspaces` are proxied to `http://127.0.0.1:8000`. Set
+`VITE_DEV_API_PROXY` to send them somewhere else. `GET /health` on this port
+stays the frontend health check.
 
 The development and preview servers
 answer `GET` and `HEAD http://localhost:5173/health` with the build identity:
@@ -39,17 +40,21 @@ answer `GET` and `HEAD http://localhost:5173/health` with the build identity:
 
 The build writes this payload to `dist/health.json`.
 
-The landing page's **Create workspace** links open `/register`. Registration
-validates input in the browser and calls `POST /auth/register`; success shows the
-registered email without signing the user in. Duplicate-email and validation
-errors appear beside their fields.
+The landing page's **Sign in** and **Create workspace** links open one full-screen
+authentication layout. `/login` selects the sign-in tab and `/register` selects
+the create-account tab; switching tabs replaces only the card content. Registration
+validates input in the browser and calls `POST /auth/register`. Login restores an
+existing session on load, submits credentials without exposing the JWT to
+JavaScript, and can sign out. Password recovery and Google/Microsoft sign-in are
+shown as unavailable because those providers and endpoints are not part of this
+story.
 
-API requests use `${import.meta.env.VITE_API_BASE_URL ?? ''}/auth/register`.
+API requests use `${import.meta.env.VITE_API_BASE_URL ?? ''}/auth/...`.
 Leave `VITE_API_BASE_URL` unset for same-origin requests. Pointing it at another
 origin also needs CORS on the API, which the backend does not enable yet, so the
-browser would block every request. Local registration needs
+browser would block every request. Local authentication needs
 the `/auth` Vite proxy supplied by PR #12 (SCRUM-31) and the backend on port 8000;
-this feature does not add its own proxy configuration.
+login and session requests use that same proxy.
 
 Components are styled with Tailwind CSS utility classes. The theme (colors, fonts,
 and breakpoints) is in `frontend/src/index.css`, the only stylesheet. Prettier
@@ -82,12 +87,9 @@ Run the backend on port 8000 and the frontend on port 5173. Vite's shared
 hosting must forward `/workspaces` to the backend and serve the SPA for
 `/app/workspaces`. Requests use same-origin cookies.
 
-**Authentication prerequisite:** login is being implemented separately. Until its
-verified identity is connected to `app.core.identity.get_current_user`, workspace
-requests return 401 and the page asks the user to sign in. See the backend README
-for the integration contract. No user-ID header or browser-side identity bypass
-is provided. The existing landing registration/sign-in actions are unchanged so
-they can be connected by the authentication work.
+Authentication middleware verifies the signed session cookie and the user before
+workspace requests reach `app.core.identity.get_current_user`. No user-ID header
+or browser-side identity bypass is provided.
 
 ## Backend
 
@@ -111,9 +113,9 @@ docker compose up --build
 | Postgres 17 | `db:5432` inside Compose, database `postgres`, user `postgres`, password `postgres` |
 
 The API runs `alembic upgrade head` before it starts. Inside Compose, the Vite
-dev server proxies `/auth` to the API container. `http://localhost:5173/health`
-remains the frontend health check. Register a user against the API with the
-`POST /auth/register` example in the backend README.
+dev server proxies `/auth` to the API container and configures an HTTP-only local
+session cookie. `http://localhost:5173/health` remains the frontend health check.
+Register and sign in against the API with the examples in the backend README.
 
 Postgres is not published on the host, so it does not collide with a local
 database on port 5432 or with the backend test database on port 55432. Open a

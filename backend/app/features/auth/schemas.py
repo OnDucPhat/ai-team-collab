@@ -1,4 +1,4 @@
-"""Registration request validation and public response contracts."""
+"""Authentication request validation and public response contracts."""
 
 import uuid
 from datetime import datetime
@@ -44,6 +44,17 @@ class RegisterRequest(BaseModel):
         ):
             raise ValueError("Password must contain at least one letter and one digit")
         return password
+
+
+class LoginRequest(BaseModel):
+    email: EmailStr
+    # Cap the length so an oversized body is rejected before it reaches bcrypt.
+    password: Annotated[str, Field(max_length=1024)]
+
+    @field_validator("email")
+    @classmethod
+    def lowercase_email(cls, email: str) -> str:
+        return email.lower()
 
 
 class RegisteredUser(BaseModel):
