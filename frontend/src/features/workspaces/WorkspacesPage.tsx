@@ -93,6 +93,9 @@ export function WorkspacesPage() {
           <a href="/" className="text-xl font-bold tracking-tight">
             6Agents
           </a>
+          <span className="hidden text-sm text-muted sm:inline">
+            Your team, in one place
+          </span>
           <a
             href="/profile"
             className="min-h-11 content-center text-sm font-semibold text-accent-text"

@@ -5,6 +5,7 @@ type ProfileAvatarProps = {
   name: string
   src?: string
   large?: boolean
+  preview?: boolean
   onImageError?: () => void
   onImageLoad?: () => void
 }
@@ -13,6 +14,7 @@ export function ProfileAvatar({
   name,
   src,
   large = false,
+  preview = false,
   onImageError,
   onImageLoad,
 }: ProfileAvatarProps) {
@@ -26,7 +28,13 @@ export function ProfileAvatar({
         large ? 'size-24 text-3xl' : 'size-11 text-sm',
       )}
       role="img"
-      aria-label={large && src ? 'Profile photo preview' : `${name}'s avatar`}
+      aria-label={
+        large
+          ? preview
+            ? 'New photo preview'
+            : 'Your profile photo'
+          : `${name}'s avatar`
+      }
     >
       {showImage ? (
         <img

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Link } from 'react-router'
 import { BrandMark } from '@/components/BrandMark'
 import { Button } from '@/components/Button'
 import { Icon } from '@/components/Icon'
@@ -32,6 +33,8 @@ export function ProfilePage() {
   const [photoReady, setPhotoReady] = useState(true)
   const [previewVersion, setPreviewVersion] = useState(0)
   const reader = useRef<FileReader | null>(null)
+  const active = useRef(true)
+  const saveRequest = useRef<AbortController | null>(null)
   const submitting = useRef(false)
   const nameInput = useRef<HTMLInputElement>(null)
   const savedName = profile?.display_name ?? ''
@@ -61,7 +64,14 @@ export function ProfilePage() {
     return () => controller.abort()
   }, [attempt])
 
-  useEffect(() => () => reader.current?.abort(), [])
+  useEffect(() => {
+    active.current = true
+    return () => {
+      active.current = false
+      reader.current?.abort()
+      saveRequest.current?.abort()
+    }
+  }, [])
 
   function retry() {
     setState('loading')
@@ -77,7 +87,7 @@ export function ProfilePage() {
       return
     }
     if (nextFile.size > 2 * 1024 * 1024) {
-      setPhotoError('This photo is too large. Choose an image up to 2 MB.')
+      setPhotoError('This photo is too large. Choose an image up to 2 MiB.')
       return
     }
     reader.current?.abort()
@@ -121,10 +131,7 @@ export function ProfilePage() {
     if (!profile || !dirty || submitting.current || reading || !photoReady)
       return
     const trimmedName = name.trim()
-    const hasControl = Array.from(name).some((character) => {
-      const point = character.codePointAt(0)!
-      return point < 32 || (point >= 127 && point <= 159)
-    })
+    const hasControl = /[\p{Cc}\u200b\u202a-\u202e\u2066-\u2069]/u.test(name)
     if (!trimmedName || Array.from(trimmedName).length > 100 || hasControl) {
       setNameError(
         'Enter a display name between 1 and 100 characters without control characters.',
@@ -138,16 +145,21 @@ export function ProfilePage() {
     submitting.current = true
     setSaving(true)
     let nameSaved = false
+    const controller = new AbortController()
+    saveRequest.current = controller
     try {
       let saved = profile
       if (trimmedName !== savedName) {
-        saved = await updateProfile(trimmedName)
+        saved = await updateProfile(trimmedName, controller.signal)
+        // Navigation can change the session; never start a second write after leaving.
+        if (!active.current) return
         setProfile(saved)
         setName(saved.display_name)
         nameSaved = true
       }
-      if (file) saved = await uploadAvatar(file)
-      else if (removed) saved = await removeAvatar()
+      if (file) saved = await uploadAvatar(file, controller.signal)
+      else if (removed) saved = await removeAvatar(controller.signal)
+      if (!active.current) return
       setProfile(saved)
       setName(saved.display_name)
       setPhoto(saved.avatar_url ?? undefined)
@@ -156,25 +168,36 @@ export function ProfilePage() {
       setPhotoReady(true)
       setNotice('Your profile has been saved.')
     } catch (reason) {
+      if (!active.current) return
       if (reason instanceof ProfileRequestError && reason.status === 401) {
+        setSaveError(
+          nameSaved
+            ? removed
+              ? 'Your name was saved, but your photo removal was not saved. Sign in and remove your photo again.'
+              : 'Your name was saved, but your photo was not saved. Sign in and select your photo again.'
+            : 'Your changes were not saved. Sign in and enter your changes again.',
+        )
         setProfile(undefined)
         setState('unauthorized')
       } else {
         const details =
           reason instanceof ProfileRequestError && reason.status === 413
-            ? 'Choose a photo up to 2 MB.'
-            : reason instanceof ProfileRequestError &&
-                reason.status === 422 &&
-                file
-              ? 'Choose a valid, static JPG, PNG or WebP image up to 4096 pixels per side.'
-              : 'Your unsaved changes are still here. Please try again.'
+            ? 'Choose a photo up to 2 MiB.'
+            : reason instanceof ProfileRequestError && reason.status === 429
+              ? 'Too many photo uploads. Please wait a few minutes before trying again.'
+              : reason instanceof ProfileRequestError &&
+                  reason.status === 422 &&
+                  file
+                ? 'Choose a valid, static JPG, PNG or WebP image up to 4096 pixels per side.'
+                : 'Your unsaved changes are still here. Please try again.'
         setSaveError(
           `${nameSaved ? 'Your name was saved, but we could not save your photo.' : 'We could not save your profile.'} ${details}`,
         )
       }
     } finally {
       submitting.current = false
-      setSaving(false)
+      saveRequest.current = null
+      if (active.current) setSaving(false)
     }
   }
 
@@ -201,14 +224,14 @@ export function ProfilePage() {
       </a>
       <header className="border-b border-line">
         <div className="mx-auto flex min-h-20 max-w-6xl items-center justify-between gap-4 px-5 sm:px-8">
-          <a
-            href="/"
+          <Link
+            to="/"
             aria-label="6Agents home"
             className="flex items-center gap-2.5 font-display text-xl font-bold tracking-tight"
           >
             <BrandMark />
             6Agents
-          </a>
+          </Link>
           <span className="flex max-w-[min(50%,20rem)] min-w-0 items-center gap-3 text-sm font-medium">
             <span className="hidden truncate text-muted sm:block">
               {savedName}
@@ -219,13 +242,13 @@ export function ProfilePage() {
       </header>
       <div className="mx-auto grid max-w-6xl gap-8 px-5 py-8 sm:px-8 sm:py-12 md:grid-cols-[220px_minmax(0,1fr)] md:gap-16">
         <aside>
-          <a
-            href="/app/workspaces"
+          <Link
+            to="/app/workspaces"
             className="inline-flex min-h-11 items-center gap-2 text-sm text-muted hover:text-ink"
           >
             <Icon name="back" />
             Back to workspaces
-          </a>
+          </Link>
           <p className="mt-8 mb-3 hidden text-xs font-semibold tracking-widest text-muted uppercase md:block">
             Account settings
           </p>
@@ -253,12 +276,13 @@ export function ProfilePage() {
               className="mt-8 rounded-xl border border-line bg-profile-subtle p-4 text-sm leading-relaxed text-profile-danger"
             >
               Your session has expired. Sign in again to edit your profile.{' '}
-              <a
-                href="/login"
+              {saveError && <>{saveError} </>}
+              <Link
+                to="/login"
                 className="font-semibold underline underline-offset-4"
               >
                 Sign in
-              </a>
+              </Link>
             </p>
           )}
           {state === 'loading' ? (

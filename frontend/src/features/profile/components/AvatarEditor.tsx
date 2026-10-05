@@ -44,6 +44,7 @@ export function AvatarEditor({
           name={name}
           src={photo}
           large
+          preview={changed && !!photo}
           onImageError={onImageError}
           onImageLoad={onImageLoad}
         />
@@ -83,7 +84,7 @@ export function AvatarEditor({
             }}
           />
           <p className="mt-3 text-xs leading-relaxed text-muted">
-            JPG, PNG or WebP. Up to 2 MB.
+            JPG, PNG or WebP. Up to 2 MiB.
           </p>
           {changed && (
             <p className="mt-1 text-xs leading-relaxed text-muted">

@@ -135,9 +135,9 @@ again.
 
 After signing in, open **My profile** from the account confirmation or workspace
 navigation, or visit `/profile`. Your email is read-only. Edit your display name,
-choose a JPG/PNG/WebP photo up to 2 MB, then **Save changes**; **Cancel** restores
-the saved profile. The layout follows the interactive draft in PR #16. The
-production route uses the authenticated backend API and has no sample profile or
+choose a JPG/PNG/WebP photo up to 2 MiB, then **Save changes**; **Cancel** restores
+the saved profile. The
+profile route uses the authenticated backend API and has no sample profile or
 preview controls.
 
 Name and photo save through separate requests. If the name saves but the photo

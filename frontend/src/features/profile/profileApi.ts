@@ -41,20 +41,21 @@ export function loadProfile(signal: AbortSignal) {
   return requestProfile('/users/me', { signal })
 }
 
-export function updateProfile(displayName: string) {
+export function updateProfile(displayName: string, signal?: AbortSignal) {
   return requestProfile('/users/me', {
     method: 'PATCH',
+    signal,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ display_name: displayName }),
   })
 }
 
-export function uploadAvatar(file: File) {
+export function uploadAvatar(file: File, signal?: AbortSignal) {
   const body = new FormData()
   body.set('file', file)
-  return requestProfile('/users/me/avatar', { method: 'POST', body })
+  return requestProfile('/users/me/avatar', { method: 'POST', body, signal })
 }
 
-export function removeAvatar() {
-  return requestProfile('/users/me/avatar', { method: 'DELETE' })
+export function removeAvatar(signal?: AbortSignal) {
+  return requestProfile('/users/me/avatar', { method: 'DELETE', signal })
 }
