@@ -1,5 +1,6 @@
 """JWT creation, cookie settings, and verified request identity."""
 
+import logging
 import os
 import uuid
 from collections.abc import Awaitable, Callable
@@ -16,17 +17,26 @@ from app.core.database import get_engine
 from app.core.identity import AuthenticatedUser
 from app.features.auth.models import User
 
+logger = logging.getLogger(__name__)
+
 SESSION_COOKIE = "session"
 SESSION_TTL_SECONDS = 8 * 60 * 60
 SESSION_ALGORITHM = "HS256"
 SESSION_ISSUER = "ai-team-collab"
+REQUIRED_CLAIMS = ["exp", "iat", "sub", "iss", "ver"]
 CallNext = Callable[[Request], Awaitable[Response]]
+
+
+class SessionConfigurationError(RuntimeError):
+    """The server lacks the configuration needed to verify or issue sessions."""
 
 
 def session_secret() -> str:
     secret = os.environ.get("SESSION_SECRET", "")
     if len(secret.encode()) < 32:
-        raise RuntimeError("SESSION_SECRET must be set to at least 32 bytes.")
+        raise SessionConfigurationError(
+            "SESSION_SECRET must be set to at least 32 bytes."
+        )
     return secret
 
 
@@ -37,7 +47,7 @@ def session_cookie_secure() -> bool:
     return configured == "true"
 
 
-def create_session_token(user_id: uuid.UUID) -> str:
+def create_session_token(user_id: uuid.UUID, session_version: int) -> str:
     now = datetime.now(UTC)
     return jwt.encode(
         {
@@ -45,32 +55,40 @@ def create_session_token(user_id: uuid.UUID) -> str:
             "iat": now,
             "exp": now + timedelta(seconds=SESSION_TTL_SECONDS),
             "iss": SESSION_ISSUER,
+            "ver": session_version,
         },
         session_secret(),
         algorithm=SESSION_ALGORITHM,
     )
 
 
-def session_user_id(token: str) -> uuid.UUID:
+def session_claims(token: str) -> tuple[uuid.UUID, int]:
     payload = jwt.decode(
         token,
         session_secret(),
         algorithms=[SESSION_ALGORITHM],
         issuer=SESSION_ISSUER,
+        options={"require": REQUIRED_CLAIMS},
     )
     subject = payload.get("sub")
     if not isinstance(subject, str):
         raise InvalidTokenError("Session subject is missing.")
     try:
-        return uuid.UUID(subject)
+        user_id = uuid.UUID(subject)
     except ValueError as error:
         raise InvalidTokenError("Session subject is invalid.") from error
+    version = payload.get("ver")
+    if not isinstance(version, int) or isinstance(version, bool):
+        raise InvalidTokenError("Session version is missing.")
+    return user_id, version
 
 
-def set_session_cookie(response: Response, user_id: uuid.UUID) -> None:
+def set_session_cookie(
+    response: Response, user_id: uuid.UUID, session_version: int
+) -> None:
     response.set_cookie(
         key=SESSION_COOKIE,
-        value=create_session_token(user_id),
+        value=create_session_token(user_id, session_version),
         max_age=SESSION_TTL_SECONDS,
         httponly=True,
         secure=session_cookie_secure(),
@@ -89,9 +107,12 @@ def clear_session_cookie(response: Response) -> None:
     )
 
 
-def _verified_identity(user_id: uuid.UUID) -> AuthenticatedUser | None:
+def _verified_identity(
+    user_id: uuid.UUID, session_version: int
+) -> AuthenticatedUser | None:
     with Session(get_engine()) as session:
-        if session.get(User, user_id) is None:
+        user = session.get(User, user_id)
+        if user is None or user.session_version != session_version:
             return None
     return AuthenticatedUser(id=user_id)
 
@@ -102,11 +123,18 @@ async def session_identity_middleware(
     token = request.cookies.get(SESSION_COOKIE)
     if token:
         try:
-            user_id = session_user_id(token)
+            user_id, session_version = session_claims(token)
+        except SessionConfigurationError:
+            logger.warning(
+                "SESSION_SECRET is not configured; "
+                "treating the request as unauthenticated."
+            )
         except InvalidTokenError:
             pass
         else:
-            identity = await run_in_threadpool(_verified_identity, user_id)
+            identity = await run_in_threadpool(
+                _verified_identity, user_id, session_version
+            )
             if identity is not None:
                 request.state.current_user = identity
     return await call_next(request)
