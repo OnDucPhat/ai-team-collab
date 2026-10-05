@@ -1,10 +1,13 @@
 from uuid import UUID
 
-from fastapi import HTTPException
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
 from app.features.auth.models import User
+
+
+class ProfileNotFound(LookupError):
+    pass
 
 
 def profile_user(session: Session, user_id: UUID, *, lock: bool = False) -> User:
@@ -13,7 +16,7 @@ def profile_user(session: Session, user_id: UUID, *, lock: bool = False) -> User
         query = query.with_for_update()
     user = session.scalar(query)
     if user is None:
-        raise HTTPException(401, "Not authenticated.")
+        raise ProfileNotFound("Profile does not exist.")
     return user
 
 

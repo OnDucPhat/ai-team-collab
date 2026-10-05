@@ -15,7 +15,7 @@ async def read_avatar(request: Request) -> bytes:
     body = bytearray()
     async for chunk in request.stream():
         if len(body) + len(chunk) > MAX_MULTIPART_BYTES:
-            raise HTTPException(413, "Choose an image up to 2 MB.")
+            raise HTTPException(413, "Choose an image up to 2 MiB.")
         body.extend(chunk)
 
     async def receive():
@@ -33,7 +33,7 @@ async def read_avatar(request: Request) -> bytes:
             raise HTTPException(422, "Send one image in the file field.") from None
         raise
     if len(data) > MAX_AVATAR_BYTES:
-        raise HTTPException(413, "Choose an image up to 2 MB.")
+        raise HTTPException(413, "Choose an image up to 2 MiB.")
     return data
 
 

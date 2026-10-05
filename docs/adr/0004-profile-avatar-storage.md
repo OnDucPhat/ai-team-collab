@@ -1,6 +1,6 @@
 # ADR 0004: Cloudinary for profile avatars
 
-- Status: Accepted for SCRUM-44 by the repository owner
+- Status: Proposed; Cloudinary selected by the requester, pending owner approval of public delivery
 - Date: 2026-10-03
 
 ## Decision
@@ -12,15 +12,18 @@ server-side credentials. The frontend never receives storage credentials.
 
 This avatar flow handles files up to 2 MiB and images up to 4096 pixels per side.
 It uses signed REST calls with SHA-256, bounded network timeouts and unique public
-IDs under `ai-team-collab/avatars/<user-id>/<random-id>`, with overwrite disabled.
+IDs under `ai-team-collab/avatars/<random-id>`, with overwrite disabled.
 See [Cloudinary authentication signatures](https://cloudinary.com/documentation/authentication_signatures)
 and [Upload API](https://cloudinary.com/documentation/image_upload_api_reference).
 
 `users.avatar_url` remains the public profile field. A separate `user_avatars`
 table stores the asset's public ID for cleanup. RLS denies direct client access;
 the server database role performs the operations, consistent with existing tables.
-All avatar changes lock the user's row, update URL and ownership in one database
-transaction, then clean up the prior asset. After a commit error, a fresh database
+Uploads finish before locking the user row; URL and ownership are then updated
+in a short serialized database transaction, followed by cleanup of the prior asset.
+Provider failures log only the operation, HTTP status and exception class. Delivery
+URLs must use HTTPS on `res.cloudinary.com`. Removal clears the database reference
+even if storage is unavailable, logging the public ID for later reconciliation. After a commit error, a fresh database
 transaction locks the user and verifies that the new asset is unreferenced before
 deleting it. A lost commit acknowledgement may still mean the database saved the
 new asset; if verification is unavailable, cleanup is deferred for reconciliation.
