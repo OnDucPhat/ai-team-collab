@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 from app.core.database import get_session
 from app.core.identity import AuthenticatedUser, get_current_user
 from app.features.auth.models import User
-from app.features.auth.ratelimit import RateLimiter
+from app.features.auth.ratelimit import RateLimiter, trust_client_ip
 from app.features.auth.schemas import (
     ErrorResponse,
     LoginRequest,
@@ -20,7 +20,11 @@ from app.features.auth.service import (
     authenticate_user,
     register_user,
 )
-from app.features.auth.session import clear_session_cookie, set_session_cookie
+from app.features.auth.session import (
+    SessionConfigurationError,
+    clear_session_cookie,
+    set_session_cookie,
+)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 DatabaseSession = Annotated[Session, Depends(get_session)]
@@ -32,8 +36,14 @@ def _auth_limiter(request: Request) -> RateLimiter:
 
 
 def _throttle_keys(request: Request, scope: str, email: str) -> list[str]:
-    client = request.client.host if request.client else "unknown"
-    return [f"{scope}:ip:{client}", f"{scope}:email:{email}"]
+    # The email key is always first so a successful login can reset only it.
+    # The client IP is unreliable behind a proxy (every caller shares the
+    # proxy's address), so it is used only when the deployment opts in after
+    # configuring uvicorn to trust forwarded headers.
+    keys = [f"{scope}:email:{email}"]
+    if trust_client_ip() and request.client is not None:
+        keys.append(f"{scope}:ip:{request.client.host}")
+    return keys
 
 
 def _reject_when_throttled(limiter: RateLimiter, keys: list[str]) -> None:
@@ -84,6 +94,10 @@ def register(
             "model": ErrorResponse,
             "description": "Too many attempts",
         },
+        status.HTTP_503_SERVICE_UNAVAILABLE: {
+            "model": ErrorResponse,
+            "description": "Authentication is not configured",
+        },
     },
 )
 def login(
@@ -102,8 +116,16 @@ def login(
         raise HTTPException(
             status.HTTP_401_UNAUTHORIZED, "Incorrect email or password."
         )
-    limiter.reset(keys)
-    set_session_cookie(response, user.id, user.session_version)
+    # Reset only the email key; clearing the IP key too would let an attacker
+    # wipe it by logging into their own account between guesses.
+    limiter.reset(keys[:1])
+    try:
+        set_session_cookie(response, user.id, user.session_version)
+    except SessionConfigurationError as error:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "Authentication is not configured.",
+        ) from error
     response.headers["Cache-Control"] = "no-store"
     return RegisteredUser.model_validate(user)
 
