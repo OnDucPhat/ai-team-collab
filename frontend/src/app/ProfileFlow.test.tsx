@@ -417,6 +417,7 @@ it('explains an upload rate limit without discarding the draft', async () => {
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'Too many photo uploads',
   )
+  expect(screen.getByRole('alert')).toHaveTextContent('up to 15 minutes')
   expect(screen.getByRole('button', { name: 'Save changes' })).toBeEnabled()
 })
 it('stops the second write after navigation unmounts a pending save', async () => {

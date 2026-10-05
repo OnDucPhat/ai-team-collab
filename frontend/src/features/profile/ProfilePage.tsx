@@ -184,7 +184,7 @@ export function ProfilePage() {
           reason instanceof ProfileRequestError && reason.status === 413
             ? 'Choose a photo up to 2 MiB.'
             : reason instanceof ProfileRequestError && reason.status === 429
-              ? 'Too many photo uploads. Please wait a few minutes before trying again.'
+              ? 'Too many photo uploads. Please wait up to 15 minutes before trying again.'
               : reason instanceof ProfileRequestError &&
                   reason.status === 422 &&
                   file
