@@ -144,7 +144,8 @@ Rules:
 
 ### Test against a throwaway database
 
-The migration and registration tests run only when `TEST_DATABASE_URL` is set.
+The database integration tests, including registration and profile persistence,
+run only when `TEST_DATABASE_URL` is set.
 They upgrade and downgrade that database, so never point it at Supabase.
 
 ```bash
