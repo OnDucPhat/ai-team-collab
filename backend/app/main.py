@@ -30,14 +30,6 @@ def create_app() -> FastAPI:
     application.state.auth_limiter = RateLimiter()
     application.middleware("http")(session_identity_middleware)
 
-    @application.middleware("http")
-    async def profile_cache_control(request, call_next):
-        response = await call_next(request)
-        if request.url.path == "/users/me" or request.url.path.startswith("/users/me/"):
-            # Prevent private data from being cached across logout/account switches.
-            response.headers["Cache-Control"] = "no-store"
-        return response
-
     application.include_router(health_router)
     application.include_router(auth_router)
     application.include_router(profile_router)
