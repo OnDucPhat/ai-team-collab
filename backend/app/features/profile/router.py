@@ -1,25 +1,55 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.exception_handlers import (
+    http_exception_handler,
+    request_validation_exception_handler,
+)
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse
+from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
 from starlette.concurrency import run_in_threadpool
 
+from app.core.csrf import require_same_origin
 from app.core.database import get_session
 from app.core.identity import AuthenticatedUser, get_current_user
 from app.features.profile.avatars import remove_avatar, upload_avatar
 from app.features.profile.images import read_avatar
 from app.features.profile.schemas import ProfileUpdate, UserProfile
-from app.features.profile.service import profile_user, update_profile
+from app.features.profile.service import ProfileNotFound, profile_user, update_profile
 
-router = APIRouter(prefix="/users/me", tags=["profile"])
+
+class ProfileRoute(APIRoute):
+    def get_route_handler(self):
+        route_handler = super().get_route_handler()
+
+        async def handle(request: Request):
+            try:
+                response = await route_handler(request)
+            except ProfileNotFound:
+                response = JSONResponse(
+                    {"detail": "Not authenticated."}, status_code=401
+                )
+            except HTTPException as error:
+                response = await http_exception_handler(request, error)
+            except RequestValidationError as error:
+                response = await request_validation_exception_handler(request, error)
+            # Keep private data out of caches, including validation/error responses.
+            response.headers["Cache-Control"] = "no-store"
+            return response
+
+        return handle
+
+
+router = APIRouter(
+    prefix="/users/me",
+    tags=["profile"],
+    route_class=ProfileRoute,
+    dependencies=[Depends(get_current_user)],
+)
 CurrentUser = Annotated[AuthenticatedUser, Depends(get_current_user)]
 DatabaseSession = Annotated[Session, Depends(get_session)]
-
-
-def require_profile_origin(request: Request, user: CurrentUser) -> None:
-    # Reject writes submitted by a foreign page using the session cookie.
-    if request.headers.get("origin") != str(request.base_url).rstrip("/"):
-        raise HTTPException(403, "This origin cannot change your profile.")
 
 
 @router.get(
@@ -32,7 +62,7 @@ def read_profile(user: CurrentUser, session: DatabaseSession) -> UserProfile:
 @router.patch(
     "",
     response_model=UserProfile,
-    dependencies=[Depends(require_profile_origin)],
+    dependencies=[Depends(require_same_origin)],
     responses={
         401: {"description": "No session"},
         403: {"description": "Untrusted origin"},

@@ -21,6 +21,8 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 # These tests migrate the database up and down, so they never use DATABASE_URL.
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 SESSION_SECRET = "test-secret-that-is-at-least-32-bytes"
+# Sentinel marking a claim that session_token() should omit entirely.
+DROP = object()
 requires_database = pytest.mark.skipif(
     not TEST_DATABASE_URL, reason="TEST_DATABASE_URL is not set"
 )
@@ -67,6 +69,34 @@ def client(monkeypatch):
             yield client
     finally:
         command.downgrade(config, "base")
+
+
+@pytest.fixture
+def client_without_session_secret(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+    monkeypatch.delenv("SESSION_SECRET", raising=False)
+    monkeypatch.setenv("SESSION_COOKIE_SECURE", "false")
+    config = Config(str(BACKEND_DIR / "alembic.ini"))
+    command.upgrade(config, "head")
+    try:
+        with TestClient(create_app()) as client:
+            yield client
+    finally:
+        command.downgrade(config, "base")
+
+
+def session_token(secret: str = SESSION_SECRET, algorithm: str = "HS256", **claims):
+    """Encode a session token, overriding or dropping (value DROP) claims."""
+    payload = {
+        "sub": str(uuid.uuid4()),
+        "iat": datetime.now(UTC),
+        "exp": datetime.now(UTC) + timedelta(hours=1),
+        "iss": "ai-team-collab",
+        "ver": 1,
+    }
+    payload.update(claims)
+    kept = {name: value for name, value in payload.items() if value is not DROP}
+    return jwt.encode(kept, secret, algorithm=algorithm)
 
 
 def stored_users():
@@ -312,6 +342,7 @@ def test_session_rejects_an_expired_cookie(client):
             "iat": datetime.now(UTC) - timedelta(hours=2),
             "exp": datetime.now(UTC) - timedelta(hours=1),
             "iss": "ai-team-collab",
+            "ver": 1,
         },
         SESSION_SECRET,
         algorithm="HS256",
@@ -327,13 +358,12 @@ def test_session_rejects_an_expired_cookie(client):
 @requires_database
 def test_logout_clears_the_session_cookie(client):
     assert client.post("/auth/register", json=VALID).status_code == 201
-    assert (
-        client.post(
-            "/auth/login",
-            json={"email": VALID["email"], "password": VALID["password"]},
-        ).status_code
-        == 200
+    login_response = client.post(
+        "/auth/login",
+        json={"email": VALID["email"], "password": VALID["password"]},
     )
+    assert login_response.status_code == 200
+    captured_token = login_response.cookies["session"]
 
     response = client.post("/auth/logout")
 
@@ -343,3 +373,119 @@ def test_logout_clears_the_session_cookie(client):
     assert "session=" in cookie
     assert "Max-Age=0" in cookie
     assert client.get("/auth/session").status_code == 401
+
+    client.cookies.set("session", captured_token)
+    assert client.get("/auth/session").status_code == 401
+
+
+def log_in(client, password: str = VALID["password"]):
+    return client.post(
+        "/auth/login", json={"email": VALID["email"], "password": password}
+    )
+
+
+@requires_database
+def test_logging_in_again_after_logout_restores_access(client):
+    assert client.post("/auth/register", json=VALID).status_code == 201
+    assert log_in(client).status_code == 200
+    assert client.post("/auth/logout").status_code == 204
+
+    assert log_in(client).status_code == 200
+    assert client.get("/auth/session").status_code == 200
+
+
+@requires_database
+def test_session_accepts_a_well_formed_signed_token(client):
+    user_id = client.post("/auth/register", json=VALID).json()["id"]
+    client.cookies.set("session", session_token(sub=user_id))
+
+    assert client.get("/auth/session").status_code == 200
+
+
+@requires_database
+@pytest.mark.parametrize("missing", ["exp", "iat", "sub", "iss", "ver"])
+def test_session_requires_each_signed_claim(client, missing):
+    user_id = client.post("/auth/register", json=VALID).json()["id"]
+    client.cookies.set("session", session_token(**{"sub": user_id, missing: DROP}))
+
+    assert client.get("/auth/session").status_code == 401
+
+
+@requires_database
+@pytest.mark.parametrize(
+    "token",
+    [
+        pytest.param(
+            session_token(secret="a-different-but-long-enough-secret-x"), id="wrong-key"
+        ),
+        pytest.param(session_token(iss="someone-else"), id="wrong-issuer"),
+        pytest.param(session_token(sub="not-a-uuid"), id="non-uuid-sub"),
+        pytest.param(session_token(algorithm="none", secret=""), id="alg-none"),
+    ],
+)
+def test_session_rejects_forged_or_malformed_tokens(client, token):
+    client.post("/auth/register", json=VALID)
+    client.cookies.set("session", token)
+
+    assert client.get("/auth/session").status_code == 401
+
+
+@requires_database
+def test_session_rejects_a_token_for_a_deleted_user(client):
+    user_id = client.post("/auth/register", json=VALID).json()["id"]
+    client.cookies.set("session", session_token(sub=user_id))
+    assert client.get("/auth/session").status_code == 200
+
+    with get_engine().begin() as connection:
+        connection.execute(text("DELETE FROM users"))
+
+    assert client.get("/auth/session").status_code == 401
+
+
+@requires_database
+def test_missing_session_secret_keeps_cookie_requests_working(
+    client_without_session_secret,
+):
+    client = client_without_session_secret
+    client.cookies.set("session", "any-cookie-value")
+
+    assert client.get("/health").json() == {"service": "backend", "status": "ok"}
+    assert client.get("/auth/session").status_code == 401
+
+
+@requires_database
+def test_login_is_rate_limited_after_repeated_failures(client):
+    assert client.post("/auth/register", json=VALID).status_code == 201
+
+    for _ in range(5):
+        assert log_in(client, "wrong password 1").status_code == 401
+
+    blocked = log_in(client, "wrong password 1")
+    assert blocked.status_code == 429
+    assert int(blocked.headers["retry-after"]) > 0
+    assert blocked.headers["cache-control"] == "no-store"
+
+
+@requires_database
+def test_a_successful_login_clears_the_login_rate_limit(client):
+    assert client.post("/auth/register", json=VALID).status_code == 201
+
+    for _ in range(4):
+        assert log_in(client, "wrong password 1").status_code == 401
+    assert log_in(client).status_code == 200
+
+    # The reset restarts the window, so a fresh run of failures all return 401.
+    for _ in range(4):
+        assert log_in(client, "wrong password 1").status_code == 401
+
+
+@requires_database
+def test_register_is_rate_limited_on_repeated_conflicts(client):
+    assert client.post("/auth/register", json=VALID).status_code == 201
+
+    for _ in range(5):
+        assert client.post("/auth/register", json=VALID).status_code == 409
+
+    blocked = client.post("/auth/register", json=VALID)
+    assert blocked.status_code == 429
+    assert int(blocked.headers["retry-after"]) > 0

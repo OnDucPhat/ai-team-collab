@@ -7,6 +7,7 @@ from importlib.metadata import version
 from fastapi import FastAPI
 
 from app.core.database import dispose_engine
+from app.features.auth.ratelimit import RateLimiter
 from app.features.auth.router import router as auth_router
 from app.features.auth.session import session_identity_middleware
 from app.features.health.router import router as health_router
@@ -26,15 +27,8 @@ def create_app() -> FastAPI:
         version=version("ai-team-collab-backend"),
         lifespan=lifespan,
     )
+    application.state.auth_limiter = RateLimiter()
     application.middleware("http")(session_identity_middleware)
-
-    @application.middleware("http")
-    async def profile_cache_control(request, call_next):
-        response = await call_next(request)
-        if request.url.path == "/users/me" or request.url.path.startswith("/users/me/"):
-            # Prevent private data from being cached across logout/account switches.
-            response.headers["Cache-Control"] = "no-store"
-        return response
 
     application.include_router(health_router)
     application.include_router(auth_router)

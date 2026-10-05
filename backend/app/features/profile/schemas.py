@@ -27,9 +27,15 @@ class ProfileUpdate(BaseModel):
     @field_validator("display_name", mode="before")
     @classmethod
     def reject_control_characters(cls, value: object) -> object:
-        # PostgreSQL rejects NUL; tabs/newlines are invalid in a single-line name.
+        # Reject name spoofing controls while preserving joiners used in real names.
         if isinstance(value, str) and any(
-            unicodedata.category(character) == "Cc" for character in value
+            unicodedata.category(character) == "Cc"
+            or character == "\u200b"
+            or unicodedata.bidirectional(character)
+            in {"LRE", "RLE", "LRO", "RLO", "PDF", "LRI", "RLI", "FSI", "PDI"}
+            for character in value
         ):
-            raise ValueError("Display name cannot contain control characters.")
+            raise ValueError(
+                "Display name cannot contain control or spoofing format characters."
+            )
         return value

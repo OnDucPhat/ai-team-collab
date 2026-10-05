@@ -69,6 +69,7 @@ def test_users_table_matches_the_erd(migrated_engine):
         "id",
         "email",
         "password_hash",
+        "session_version",
         "display_name",
         "avatar_url",
         "created_at",
