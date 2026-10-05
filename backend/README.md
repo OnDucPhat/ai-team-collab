@@ -163,7 +163,8 @@ Rules:
 
 ### Test against a throwaway database
 
-The migration and registration tests run only when `TEST_DATABASE_URL` is set.
+The database integration tests, including registration and profile persistence,
+run only when `TEST_DATABASE_URL` is set.
 They upgrade and downgrade that database, so never point it at Supabase.
 
 ```bash
@@ -270,3 +271,28 @@ route is `/app/workspaces`; it requires an authenticated session.
 Future feature routers can be registered in `create_app()`. The WebSocket
 implementation remains a separate backlog item. Database credentials and the
 session secret are server-side environment variables, as required by ADR-0001.
+
+## User profile (SCRUM-44)
+
+`GET /users/me` returns the authenticated user's id, email, display_name,
+avatar_url, created_at and updated_at. `PATCH /users/me` accepts only
+`{"display_name": "Ada"}`; names are trimmed, 1–100 Unicode code points and cannot
+contain control characters, bidi overrides/isolates or zero-width spaces. Email and identity cannot be changed here. Both use
+the existing `session` cookie, return 401 without a verified user, and disable
+response caching. No new token or login endpoint is introduced.
+
+Profile writes require the browser Origin to match the request's public scheme,
+host and port. This prevents another origin from submitting changes using the
+session cookie. The frontend dev proxy and production reverse proxy must preserve
+the public Host and scheme; no profile-specific origin configuration is needed.
+For TLS termination, forward `Host` and `X-Forwarded-Proto`, and run uvicorn with
+`--proxy-headers --forwarded-allow-ips=<proxy IP>` (or a list of trusted proxy IPs).
+Trust only your reverse proxy, not arbitrary clients; do not set the allowlist to
+`*` on a publicly reachable backend. The shared guard in `app/core/csrf.py` uses
+uvicorn's verified scheme and does not trust forwarded headers itself.
+
+The response schema follows the `users` ERD, excluding `password_hash`. Control
+characters such as NUL, tabs and line breaks are rejected: PostgreSQL cannot store
+NUL, and display names are single-line text. `Cache-Control: no-store` prevents
+private profile responses from being cached and reused after logout or an account
+switch, matching the existing auth session response policy.

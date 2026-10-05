@@ -11,6 +11,7 @@ from app.features.auth.ratelimit import RateLimiter
 from app.features.auth.router import router as auth_router
 from app.features.auth.session import session_identity_middleware
 from app.features.health.router import router as health_router
+from app.features.profile.router import router as profile_router
 from app.features.workspaces.router import router as workspaces_router
 
 
@@ -28,8 +29,10 @@ def create_app() -> FastAPI:
     )
     application.state.auth_limiter = RateLimiter()
     application.middleware("http")(session_identity_middleware)
+
     application.include_router(health_router)
     application.include_router(auth_router)
+    application.include_router(profile_router)
     application.include_router(workspaces_router)
     return application
 
