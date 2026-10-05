@@ -1,6 +1,7 @@
 import logging
 from uuid import UUID, uuid4
 
+from fastapi import HTTPException
 from sqlalchemy.orm import Session
 
 from app.features.auth.models import User
@@ -37,13 +38,14 @@ def cleanup_failed_commit(
 def upload_avatar(session: Session, user_id: UUID, data: bytes) -> User:
     normalized = normalize_avatar(data)
     store = CloudinaryStore()
-    public_id = f"ai-team-collab/avatars/{user_id}/{uuid4().hex}"
-    user = profile_user(session, user_id, lock=True)
-    previous = session.get(UserAvatar, user_id)
-    old_id = previous.public_id if previous else None
+    public_id = f"ai-team-collab/avatars/{uuid4().hex}"
+    old_id = None
     commit_started = False
     try:
         url = store.upload(public_id, normalized)
+        user = profile_user(session, user_id, lock=True)
+        previous = session.get(UserAvatar, user_id)
+        old_id = previous.public_id if previous else None
         user.avatar_url = url
         if previous is None:
             session.add(UserAvatar(user_id=user_id, public_id=public_id))
@@ -70,7 +72,13 @@ def remove_avatar(session: Session, user_id: UUID) -> User:
     previous = session.get(UserAvatar, user_id)
     public_id = previous.public_id if previous else None
     # Deleting an empty profile is idempotent and needs no storage credentials.
-    store = CloudinaryStore() if public_id else None
+    store = None
+    if public_id:
+        try:
+            store = CloudinaryStore()
+        except HTTPException as error:
+            if error.status_code != 503:
+                raise
     try:
         user.avatar_url = None
         if previous:
@@ -79,7 +87,10 @@ def remove_avatar(session: Session, user_id: UUID) -> User:
     except Exception:
         session.rollback()
         raise
-    if store and public_id:
-        cleanup_avatar(store, public_id)
+    if public_id:
+        if store:
+            cleanup_avatar(store, public_id)
+        else:
+            logger.warning("Avatar cleanup deferred for public_id=%s", public_id)
     session.refresh(user)
     return user

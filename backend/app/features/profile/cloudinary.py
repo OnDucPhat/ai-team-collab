@@ -1,4 +1,5 @@
 import hashlib
+import logging
 import os
 import re
 import time
@@ -6,6 +7,8 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi import HTTPException
+
+logger = logging.getLogger(__name__)
 
 
 class CloudinaryStore:
@@ -46,7 +49,18 @@ class CloudinaryStore:
             if not isinstance(payload, dict):
                 raise ValueError("Invalid storage response.")
             return payload
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, ValueError) as error:
+            status = (
+                error.response.status_code
+                if isinstance(error, httpx.HTTPStatusError)
+                else None
+            )
+            logger.warning(
+                "Cloudinary %s failed: type=%s status=%s",
+                action,
+                type(error).__name__,
+                status,
+            )
             # Provider errors can contain request details; never relay them to users.
             raise HTTPException(
                 502, "Photo storage is unavailable. Please try again."
@@ -59,15 +73,18 @@ class CloudinaryStore:
         url = payload.get("secure_url")
         try:
             parsed = urlsplit(url) if isinstance(url, str) else None
+            port = parsed.port if parsed else None
         except ValueError:
             parsed = None
         if (
             payload.get("public_id") != public_id
             or parsed is None
             or parsed.scheme != "https"
-            or not parsed.hostname
+            or parsed.hostname != "res.cloudinary.com"
+            or port not in {None, 443}
             or parsed.username is not None
         ):
+            logger.warning("Cloudinary upload failed: type=InvalidDeliveryMetadata")
             raise HTTPException(502, "Photo storage returned an invalid image.")
         return url
 

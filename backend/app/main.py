@@ -28,6 +28,7 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
     application.state.auth_limiter = RateLimiter()
+    application.state.avatar_limiter = RateLimiter(attempt_limit=10)
     application.middleware("http")(session_identity_middleware)
 
     application.include_router(health_router)

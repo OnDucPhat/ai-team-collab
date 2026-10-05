@@ -52,6 +52,21 @@ CurrentUser = Annotated[AuthenticatedUser, Depends(get_current_user)]
 DatabaseSession = Annotated[Session, Depends(get_session)]
 
 
+async def require_avatar_budget(request: Request, user: CurrentUser) -> None:
+    limiter = request.app.state.avatar_limiter
+    keys = [f"avatar:user:{user.id}"]
+    # No await between check/record: requests on this worker cannot interleave here.
+    retry_after = limiter.retry_after(keys)
+    if retry_after is not None:
+        raise HTTPException(
+            429,
+            "Too many photo uploads. Please try again later.",
+            headers={"Retry-After": str(retry_after)},
+        )
+    # Count rejected files too, before parsing and decoding spend resources.
+    limiter.record_failure(keys)
+
+
 @router.get(
     "", response_model=UserProfile, responses={401: {"description": "No session"}}
 )
@@ -79,11 +94,12 @@ def edit_profile(
 @router.post(
     "/avatar",
     response_model=UserProfile,
-    dependencies=[Depends(require_profile_origin)],
+    dependencies=[Depends(require_same_origin), Depends(require_avatar_budget)],
     responses={
         401: {"description": "No session"},
         403: {"description": "Untrusted origin"},
         413: {"description": "Image too large"},
+        429: {"description": "Too many uploads"},
         422: {"description": "Invalid image"},
         502: {"description": "Storage failure"},
         503: {"description": "Storage not configured"},
@@ -114,7 +130,7 @@ async def upload_profile_avatar(
 @router.delete(
     "/avatar",
     response_model=UserProfile,
-    dependencies=[Depends(require_profile_origin)],
+    dependencies=[Depends(require_same_origin)],
     responses={
         401: {"description": "No session"},
         403: {"description": "Untrusted origin"},

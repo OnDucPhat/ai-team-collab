@@ -279,7 +279,7 @@ switch, matching the existing auth session response policy.
 
 ### Profile avatar storage
 
-Run `alembic upgrade head` to create `user_avatars` (revision 0003). Set the three
+Run `alembic upgrade head` to create `user_avatars` (revision 0004). Set the three
 server-only Cloudinary variables from `.env.example` using your Cloudinary
 account. They are optional for startup and name edits. With Docker Compose, pass
 these variables in the shell or a root `.env`; they are forwarded only to backend.
@@ -292,10 +292,14 @@ stripped of metadata and uploaded as WebP. Request streams are bounded to 2 MiB
 plus 64 KiB multipart overhead before parsing. Configure the public reverse proxy
 with an equivalent request-body limit. Upload returns the saved profile.
 `DELETE /users/me/avatar` returns the profile with a null avatar; deleting an
-already-empty avatar is safe and requires no Cloudinary configuration.
+already-empty avatar is safe. Removal also works without Cloudinary configuration;
+owned assets that cannot be cleaned up are logged for later reconciliation.
 
 Both writes require a verified session and matching public Origin. Errors: 413 file size,
-422 invalid image/multipart, 502 provider failure, 503 missing Cloudinary settings.
+422 invalid image/multipart, 429 too many uploads, 502 provider failure,
+503 missing Cloudinary settings for uploads. Uploads are limited to 10 attempts
+per user per 15 minutes before reading the body, including invalid files. This
+reuses the single-process auth limiter; use shared state before adding workers.
 A rejected upload or rolled-back write preserves the previous database state.
 A lost commit acknowledgement can mean the new profile was saved; cleanup checks
 ownership on a fresh locked transaction and defers deletion if it cannot verify.
