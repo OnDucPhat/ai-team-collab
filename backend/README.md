@@ -163,7 +163,7 @@ Rules:
 
 ### Test against a throwaway database
 
-The database integration tests, including registration and profile persistence,
+The database integration tests, including registration, profile persistence and avatar storage,
 run only when `TEST_DATABASE_URL` is set.
 They upgrade and downgrade that database, so never point it at Supabase.
 
@@ -277,7 +277,8 @@ session secret are server-side environment variables, as required by ADR-0001.
 `GET /users/me` returns the authenticated user's id, email, display_name,
 avatar_url, created_at and updated_at. `PATCH /users/me` accepts only
 `{"display_name": "Ada"}`; names are trimmed, 1–100 Unicode code points and cannot
-contain control characters, bidi overrides/isolates or zero-width spaces. Email and identity cannot be changed here. Both use
+contain control characters, bidi overrides/isolates or zero-width spaces. Email
+and identity cannot be changed here. Both use
 the existing `session` cookie, return 401 without a verified user, and disable
 response caching. No new token or login endpoint is introduced.
 
@@ -296,3 +297,55 @@ characters such as NUL, tabs and line breaks are rejected: PostgreSQL cannot sto
 NUL, and display names are single-line text. `Cache-Control: no-store` prevents
 private profile responses from being cached and reused after logout or an account
 switch, matching the existing auth session response policy.
+
+### Profile avatar storage
+
+Run `alembic upgrade head` to create `user_avatars` (revision 0004). Set the three
+server-only variables `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` and
+`CLOUDINARY_API_SECRET`. They are optional for startup and name edits.
+
+For local avatar integration, copy `.env.example` to gitignored `backend/.env`,
+set development credentials there, and use the Local setup command with
+`--env-file .env`. The API does not load that file automatically. Local Docker
+Compose leaves avatar storage unconfigured and does not forward Cloudinary
+credentials from the host. Do not put real Cloudinary credentials in Compose.
+
+For deployment, the Cloudinary account holder supplies these variables directly
+to the server process environment before the existing migration/startup command.
+The production command does not use `--env-file`. There is currently no shared
+vault or production credentials in CI; staging's host-specific setup is a separate
+work item. Follow the same server-only policy as `DATABASE_URL` and
+`SESSION_SECRET`; do not put credentials in Git, a `VITE_*` variable, PRs or chat.
+
+The adapter signs upload and destroy requests with SHA-256. Cloudinary documents
+that validation accepts SHA-1 and SHA-256 by default; this adapter uses SHA-256
+regardless of the SDK's default. See
+[authentication signatures](https://cloudinary.com/documentation/authentication_signatures).
+Before deployment, verify upload, replacement and removal with the target
+non-production Cloudinary account. Transport-fake tests do not verify live
+credentials or account access.
+
+`POST /users/me/avatar` takes exactly one multipart `file`. The server checks
+actual bytes: static JPEG/PNG/WebP, up to 2 MiB, maximum 4096×4096. Filename and
+browser MIME type are not trusted. Images are oriented, center-cropped to 512×512,
+stripped of metadata and uploaded as WebP. Request streams are bounded to 2 MiB
+plus 64 KiB multipart overhead before parsing. Configure the public reverse proxy
+with an equivalent request-body limit. Upload returns the saved profile.
+`DELETE /users/me/avatar` returns the profile with a null avatar; deleting an
+already-empty avatar is safe. Removal also works without Cloudinary configuration;
+owned assets that cannot be cleaned up are logged for later reconciliation.
+
+Both writes require a verified session and matching public Origin. Errors:
+413 file size,
+422 invalid image/multipart, 429 too many uploads, 502 provider failure,
+503 missing Cloudinary settings for uploads. Uploads are limited to 10 attempts
+per user per 15 minutes before reading the body, including invalid files. This
+reuses the single-process auth limiter; use shared state before adding workers.
+A rejected upload or rolled-back write preserves the previous database state.
+A lost commit acknowledgement can mean the new profile was saved; cleanup checks
+ownership on a fresh locked transaction and defers deletion if it cannot verify.
+Each upload uses a new public ID; the API deletes only ownership records it created, never a URL or
+ID supplied by the browser. Cleanup is best effort: see
+[ADR 0004](../docs/adr/0004-profile-avatar-storage.md) for orphan cleanup and public
+asset limitations. A real provider upload requires development credentials and
+is a separate integration check from local tests.
