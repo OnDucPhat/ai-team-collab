@@ -7,10 +7,11 @@ describe('devServer', () => {
     vi.unstubAllEnvs()
   })
 
-  it('proxies /auth and /workspaces to the local API and leaves /health on the frontend', () => {
+  it('proxies /auth, /workspaces and /users to the local API and leaves /health on the frontend', () => {
     expect(devServer().proxy).toEqual({
       '/auth': 'http://127.0.0.1:8000',
       '/workspaces': 'http://127.0.0.1:8000',
+      '/users': { target: 'http://127.0.0.1:8000', changeOrigin: false },
     })
   })
 
@@ -20,6 +21,7 @@ describe('devServer', () => {
     expect(devServer().proxy).toEqual({
       '/auth': 'http://backend:8000',
       '/workspaces': 'http://backend:8000',
+      '/users': { target: 'http://backend:8000', changeOrigin: false },
     })
   })
 
