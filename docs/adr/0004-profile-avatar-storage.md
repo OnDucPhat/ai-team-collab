@@ -6,7 +6,7 @@
 ## Decision
 
 Use Cloudinary for profile avatars, following the SCRUM-26 spike recommendation
-and the owner's selection. FastAPI receives files, validates actual image bytes,
+and the requester's selection. FastAPI receives files, validates actual image bytes,
 normalizes static JPEG/PNG/WebP to a metadata-free 512×512 WebP, and uploads using
 server-side credentials. The frontend never receives storage credentials.
 
@@ -23,12 +23,13 @@ Uploads finish before locking the user row; URL and ownership are then updated
 in a short serialized database transaction, followed by cleanup of the prior asset.
 Provider failures log only the operation, HTTP status and exception class. Delivery
 URLs must use HTTPS on `res.cloudinary.com`. Removal clears the database reference
-even if storage is unavailable, logging the public ID for later reconciliation. After a commit error, a fresh database
+even if storage is unavailable, logging the public ID for later reconciliation.
+After a commit error, a fresh database
 transaction locks the user and verifies that the new asset is unreferenced before
 deleting it. A lost commit acknowledgement may still mean the database saved the
 new asset; if verification is unavailable, cleanup is deferred for reconciliation.
-Provider cleanup failures are logged without
-reporting a committed database change as failed.
+Provider cleanup failures are logged without reporting a committed database
+change as failed.
 
 ## Consequences
 
