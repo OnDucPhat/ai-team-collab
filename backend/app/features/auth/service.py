@@ -12,8 +12,13 @@ from app.features.auth.schemas import (
     RegisterRequest,
 )
 
+# Shared so the unknown-email dummy hash and real hashes always cost the same,
+# keeping the timing of an unknown email equal to a wrong password.
+BCRYPT_ROUNDS = 12
 # An unknown email still takes a bcrypt comparison, reducing enumeration signal.
-DUMMY_PASSWORD_HASH = bcrypt.hashpw(b"not a real account password 1", bcrypt.gensalt())
+DUMMY_PASSWORD_HASH = bcrypt.hashpw(
+    b"not a real account password 1", bcrypt.gensalt(BCRYPT_ROUNDS)
+)
 
 
 class DuplicateEmailError(Exception):
@@ -21,7 +26,7 @@ class DuplicateEmailError(Exception):
 
 
 def hash_password(password: str) -> str:
-    return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
+    return bcrypt.hashpw(password.encode(), bcrypt.gensalt(BCRYPT_ROUNDS)).decode()
 
 
 def _violated_constraint(error: IntegrityError) -> str | None:

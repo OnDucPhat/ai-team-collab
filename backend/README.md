@@ -84,16 +84,35 @@ curl -i -b cookies.txt -X POST http://127.0.0.1:8000/auth/logout
 ```
 
 - `POST /auth/login`: HTTP 200 on success or HTTP 401 with one generic message
-  for an unknown email or wrong password.
+  for an unknown email or wrong password. HTTP 429 with `Retry-After` once the
+  rate limit is hit, and HTTP 503 if `SESSION_SECRET` is not configured.
 - `GET /auth/session`: HTTP 200 with the signed-in user, or HTTP 401 when the
   cookie is missing, invalid, expired, or refers to a deleted user.
-- `POST /auth/logout`: HTTP 204 and expires the cookie.
+- `POST /auth/logout`: HTTP 204 and expires the cookie. It also bumps the
+  user's `session_version`, so every outstanding token for that user (on any
+  device) stops verifying, not just the cookie in this browser.
 
 The cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` by default. Set
 `SESSION_COOKIE_SECURE=false` only for local HTTP development. Set
 `SESSION_SECRET` to at least 32 random bytes; generate one with
 `python -c "import secrets; print(secrets.token_urlsafe(32))"`. Changing the
 secret signs every existing session out.
+
+### Rate limiting and known limitations
+
+`/auth/login` and `/auth/register` allow 5 failures per email in a 15-minute
+window, then return 429 with `Retry-After`. Login is checked before bcrypt, so
+guessing cannot also exhaust CPU. Known trade-offs:
+
+- The limiter is in-memory and **per process**: running more workers multiplies
+  the effective limit. Move it to a shared store (Redis) before scaling out.
+- The per-email limit lets anyone lock a known account out for 15 minutes with
+  5 bad passwords. A correct password resets that account's counter.
+- The client IP is only used when `RATE_LIMIT_TRUST_CLIENT_IP=true`. Enable it
+  only when uvicorn trusts forwarded headers (`--proxy-headers
+  --forwarded-allow-ips=<proxy>`); otherwise every caller shares the proxy's
+  address and 5 failures would lock out everyone. The reverse proxy must
+  preserve `Host` and `X-Forwarded-Proto`.
 
 ## Database
 

@@ -12,8 +12,10 @@ from fastapi.testclient import TestClient
 from sqlalchemy import text
 
 from app.core.database import get_engine, get_session
+from app.features.auth import service
 from app.features.auth.schemas import RegisterRequest
 from app.features.auth.service import hash_password
+from app.features.auth.session import SessionConfigurationError, session_cookie_secure
 from app.main import create_app
 
 BACKEND_DIR = Path(__file__).resolve().parents[1]
@@ -76,6 +78,21 @@ def client_without_session_secret(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
     monkeypatch.delenv("SESSION_SECRET", raising=False)
     monkeypatch.setenv("SESSION_COOKIE_SECURE", "false")
+    config = Config(str(BACKEND_DIR / "alembic.ini"))
+    command.upgrade(config, "head")
+    try:
+        with TestClient(create_app()) as client:
+            yield client
+    finally:
+        command.downgrade(config, "base")
+
+
+@pytest.fixture
+def client_with_secure_cookies(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+    monkeypatch.setenv("SESSION_SECRET", SESSION_SECRET)
+    # Leave SESSION_COOKIE_SECURE unset so the production default (true) applies.
+    monkeypatch.delenv("SESSION_COOKIE_SECURE", raising=False)
     config = Config(str(BACKEND_DIR / "alembic.ini"))
     command.upgrade(config, "head")
     try:
@@ -489,3 +506,74 @@ def test_register_is_rate_limited_on_repeated_conflicts(client):
     blocked = client.post("/auth/register", json=VALID)
     assert blocked.status_code == 429
     assert int(blocked.headers["retry-after"]) > 0
+
+
+@requires_database
+def test_rate_limiting_one_email_does_not_block_another_user(client):
+    # Both users share one client address, so this would fail if the limiter
+    # keyed on the proxy IP by default.
+    assert client.post("/auth/register", json=VALID).status_code == 201
+    other = registration(email="grace@example.com", display_name="Grace Hopper")
+    assert client.post("/auth/register", json=other).status_code == 201
+
+    for _ in range(5):
+        assert log_in(client, "wrong password 1").status_code == 401
+    assert log_in(client, "wrong password 1").status_code == 429
+
+    locked_out_user = client.post(
+        "/auth/login", json={"email": other["email"], "password": VALID["password"]}
+    )
+    assert locked_out_user.status_code == 200
+
+
+@requires_database
+def test_login_without_a_session_secret_reports_misconfiguration(
+    client_without_session_secret,
+):
+    client = client_without_session_secret
+    assert client.post("/auth/register", json=VALID).status_code == 201
+
+    response = log_in(client)
+
+    assert response.status_code == 503
+    assert "set-cookie" not in response.headers
+
+
+@requires_database
+def test_login_sets_a_secure_cookie_by_default(client_with_secure_cookies):
+    client = client_with_secure_cookies
+    assert client.post("/auth/register", json=VALID).status_code == 201
+
+    response = log_in(client)
+
+    assert response.status_code == 200
+    assert "Secure" in response.headers["set-cookie"]
+
+
+def test_invalid_session_cookie_secure_is_rejected(monkeypatch):
+    monkeypatch.setenv("SESSION_COOKIE_SECURE", "sometimes")
+
+    with pytest.raises(SessionConfigurationError):
+        session_cookie_secure()
+
+
+@requires_database
+def test_an_unknown_email_still_runs_one_bcrypt_comparison(client, monkeypatch):
+    assert client.post("/auth/register", json=VALID).status_code == 201
+    calls = 0
+    real_checkpw = service.bcrypt.checkpw
+
+    def counting_checkpw(password: bytes, hashed: bytes) -> bool:
+        nonlocal calls
+        calls += 1
+        return real_checkpw(password, hashed)
+
+    monkeypatch.setattr(service.bcrypt, "checkpw", counting_checkpw)
+
+    response = client.post(
+        "/auth/login",
+        json={"email": "missing@example.com", "password": VALID["password"]},
+    )
+
+    assert response.status_code == 401
+    assert calls == 1
