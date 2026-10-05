@@ -144,7 +144,7 @@ Rules:
 
 ### Test against a throwaway database
 
-The database integration tests, including registration and profile persistence,
+The database integration tests, including registration, profile persistence and avatar storage,
 run only when `TEST_DATABASE_URL` is set.
 They upgrade and downgrade that database, so never point it at Supabase.
 
