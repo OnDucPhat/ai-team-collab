@@ -1,6 +1,7 @@
 # ADR 0004: Cloudinary for profile avatars
 
-- Status: Proposed; Cloudinary selected by the requester, pending owner approval of public delivery
+- Status: Accepted; public avatar delivery approved by the repository owner
+- Accepted: 2026-10-05
 - Date: 2026-10-03
 
 ## Decision

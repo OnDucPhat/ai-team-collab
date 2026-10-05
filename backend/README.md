@@ -301,10 +301,29 @@ switch, matching the existing auth session response policy.
 ### Profile avatar storage
 
 Run `alembic upgrade head` to create `user_avatars` (revision 0004). Set the three
-server-only Cloudinary variables from `.env.example` using your Cloudinary
-account. They are optional for startup and name edits. With Docker Compose, pass
-these variables in the shell or a root `.env`; they are forwarded only to backend.
-Never put credentials in a `VITE_*` variable or commit `.env`.
+server-only variables `CLOUDINARY_CLOUD_NAME`, `CLOUDINARY_API_KEY` and
+`CLOUDINARY_API_SECRET`. They are optional for startup and name edits.
+
+For local avatar integration, copy `.env.example` to gitignored `backend/.env`,
+set development credentials there, and use the Local setup command with
+`--env-file .env`. The API does not load that file automatically. Local Docker
+Compose leaves avatar storage unconfigured and does not forward Cloudinary
+credentials from the host. Do not put real Cloudinary credentials in Compose.
+
+For deployment, the Cloudinary account holder supplies these variables directly
+to the server process environment before the existing migration/startup command.
+The production command does not use `--env-file`. There is currently no shared
+vault or production credentials in CI; staging's host-specific setup is a separate
+work item. Follow the same server-only policy as `DATABASE_URL` and
+`SESSION_SECRET`; do not put credentials in Git, a `VITE_*` variable, PRs or chat.
+
+The adapter signs upload and destroy requests with SHA-256. Cloudinary documents
+that validation accepts SHA-1 and SHA-256 by default; this adapter uses SHA-256
+regardless of the SDK's default. See
+[authentication signatures](https://cloudinary.com/documentation/authentication_signatures).
+Before deployment, verify upload, replacement and removal with the target
+non-production Cloudinary account. Transport-fake tests do not verify live
+credentials or account access.
 
 `POST /users/me/avatar` takes exactly one multipart `file`. The server checks
 actual bytes: static JPEG/PNG/WebP, up to 2 MiB, maximum 4096×4096. Filename and
