@@ -29,7 +29,12 @@ export const devServer = () => {
   const pollForChanges = process.env.CHOKIDAR_USEPOLLING === 'true'
 
   return {
-    proxy: { '/auth': proxyTarget, '/workspaces': proxyTarget },
+    proxy: {
+      '/auth': proxyTarget,
+      '/workspaces': proxyTarget,
+      // The API compares Origin with the public Host to reject foreign writes.
+      '/users': { target: proxyTarget, changeOrigin: false },
+    },
     ...(pollForChanges
       ? {
           watch: { usePolling: true, interval: 300 },

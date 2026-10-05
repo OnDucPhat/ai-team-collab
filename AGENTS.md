@@ -27,6 +27,7 @@ repository owner.
 - Write commit messages and PR titles as Conventional Commits:
   `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `ci:`, or `chore:`, then an
   imperative summary. You can add the Jira key, for example `(SCRUM-32)`.
+- Keep Superpowers plans, specs, and execution notes outside Git.
 - Never commit generated or local files: `node_modules/`, `dist/`, `*.tsbuildinfo`,
   editor folders.
 
@@ -113,6 +114,8 @@ frontend/src/
 - ESLint runs the `jsx-a11y` rules. Fix the code, not the rule.
 
 ## Tests
+
+- Commit feature and regression tests with the changes they verify.
 
 - Use Vitest with Testing Library in jsdom. Put a test next to its code as
   `*.test.tsx`. Put build and server tests in `frontend/tests/` with
