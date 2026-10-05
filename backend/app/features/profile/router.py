@@ -134,7 +134,6 @@ async def upload_profile_avatar(
     responses={
         401: {"description": "No session"},
         403: {"description": "Untrusted origin"},
-        503: {"description": "Storage not configured"},
     },
 )
 def delete_profile_avatar(user: CurrentUser, session: DatabaseSession) -> UserProfile:
