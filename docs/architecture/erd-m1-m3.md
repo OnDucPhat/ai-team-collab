@@ -13,6 +13,8 @@ Entity diagram for authentication, workspaces, and channels.
 
 There is no `workspaces.owner_id`. The owner is the `owner` role on `workspace_members`, which is what the last-owner rule checks. A second owner column would drift from that role. Where that role is stored, and which requests may change it, is [ADR-0003](../adr/0003-role-authorization.md).
 
+`workspaces.name` is `varchar(100)`. `length(trim(name)) > 0` rejects a name that is empty or only spaces. Deleting a workspace row cascades to `workspace_members`. Who may delete the workspace, and the last-owner rule, stay in [ADR-0003](../adr/0003-role-authorization.md).
+
 `created_by` and `invited_by` point at `users`. They record who created a workspace or channel, and who sent an invite, after a role change. They are columns on the diagram, not extra lines, so the membership lines stay straight.
 
 An invitation address is not a foreign key. The person may not have an account yet. One pending invite is allowed per workspace and email.
