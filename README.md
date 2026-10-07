@@ -91,6 +91,21 @@ Authentication middleware verifies the signed session cookie and the user before
 workspace requests reach `app.core.identity.get_current_user`. No user-ID header
 or browser-side identity bypass is provided.
 
+### Edit and delete (SCRUM-47)
+
+On `/app/workspaces`, owners and admins can choose **Edit workspace**, enter a
+name, and save or cancel. Only owners see **Delete workspace**; a separate
+confirmation explains that deletion is permanent and removes memberships, not
+user accounts. The API enforces these permissions independently of the UI,
+following ADR-0003. Failed requests leave the card/input available and explain
+whether to correct the name, sign in, or refresh the list.
+
+`PATCH /workspaces/{id}` and `DELETE /workspaces/{id}` use the existing session
+cookie and same-origin protection. The `/workspaces` development proxy preserves
+the public Host; deployment proxies must preserve the public Host and scheme too.
+No database migration is required beyond the existing history. See the
+[backend contract](backend/README.md#edit-and-delete-workspaces-scrum-47).
+
 ## Backend
 
 The Python 3.12 FastAPI skeleton lives in [`backend/`](backend/README.md).

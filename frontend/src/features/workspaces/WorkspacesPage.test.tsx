@@ -16,6 +16,55 @@ const reply = (body: unknown, status = 200) =>
 afterEach(() => vi.unstubAllGlobals())
 
 describe('WorkspacesPage', () => {
+  it('updates a renamed workspace and removes it after confirmed deletion', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(reply([workspace]))
+        .mockResolvedValueOnce(reply({ ...workspace, name: 'Updated team' }))
+        .mockResolvedValueOnce(new Response(null, { status: 204 })),
+    )
+    const user = userEvent.setup()
+    render(<WorkspacesPage />)
+    await screen.findByRole('heading', { name: 'Design team' })
+    await user.click(screen.getByRole('button', { name: 'Edit workspace' }))
+    await user.clear(screen.getByLabelText('New workspace name'))
+    await user.type(screen.getByLabelText('New workspace name'), 'Updated team')
+    await user.click(screen.getByRole('button', { name: 'Save name' }))
+    expect(
+      await screen.findByRole('heading', { name: 'Updated team' }),
+    ).toBeVisible()
+    await user.click(screen.getByRole('button', { name: 'Delete workspace' }))
+    await user.click(screen.getByRole('button', { name: 'Confirm deletion' }))
+    expect(await screen.findByText('No workspaces yet.')).toBeVisible()
+    expect(screen.getByRole('status')).toHaveTextContent(
+      'Updated team deleted.',
+    )
+    expect(screen.getByRole('heading', { name: 'Your teams' })).toHaveFocus()
+  })
+
+  it('removes private workspace data when editing returns 401', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(reply([workspace]))
+        .mockResolvedValueOnce(reply({}, 401)),
+    )
+    const user = userEvent.setup()
+    render(<WorkspacesPage />)
+    await screen.findByRole('heading', { name: 'Design team' })
+    await user.click(screen.getByRole('button', { name: 'Edit workspace' }))
+    await user.click(screen.getByRole('button', { name: 'Save name' }))
+    expect(
+      await screen.findByText('Sign in to view your workspaces.'),
+    ).toBeVisible()
+    expect(
+      screen.queryByRole('heading', { name: 'Design team' }),
+    ).not.toBeInTheDocument()
+  })
+
   it('preserves the name and shows validation feedback after a server 422', async () => {
     const fetch = vi
       .fn()

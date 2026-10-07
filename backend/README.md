@@ -223,7 +223,8 @@ app/
     health/router.py         Liveness endpoint
     workspaces/
       models.py              Workspace and membership entities
-      schemas.py             Create/list contracts
+      schemas.py             Create/update/list contracts
+      authorization.py       Shared locked membership-role check (ADR-0003)
       service.py             Transactions and member-scoped queries
       router.py              Workspace HTTP endpoints
   models.py                  Registry of all models for Alembic discovery
@@ -255,6 +256,35 @@ The ASGI entry point remains `app.main:app`.
   keys, the membership role constraint, a user lookup index, and RLS.
   Revision `0001` remains unchanged.
 
+### Edit and delete workspaces (SCRUM-47)
+
+- `PATCH /workspaces/{workspace_id}` accepts `{"name":"New team name"}` and
+  returns 200 with the updated workspace and the caller's role. Owners and admins
+  may rename; names use the same trimming, 1–100-character limit, and rejection
+  of control characters as creation. Extra fields are rejected. `created_by`
+  and `created_at` remain unchanged; changing the name updates `updated_at`.
+- `DELETE /workspaces/{workspace_id}` requires the owner role and returns 204
+  with no body. The database cascades deletion to memberships, not user accounts.
+  Deleting the whole workspace is allowed even when it has only one owner;
+  ADR-0003's last-owner rule applies to membership removal/demotion/leave.
+- Both routes use verified session identity and the existing same-origin check.
+  Send `Origin` matching the public request origin; missing/foreign origins are
+  rejected with 403. Proxies must preserve the public Host and scheme.
+- Unauthenticated requests return 401. Missing workspaces and non-members both
+  return 404; members below the required role receive 403. Invalid input is 422.
+  Workspace responses (including these errors) use `Cache-Control: no-store`.
+- `authorization.require_workspace_role` reads membership, never `created_by`,
+  to authorize. It locks the workspace first and the caller's membership second,
+  holding locks until the mutation commits or rolls back. Future membership
+  mutations must use a consistent lock order when they also lock the workspace.
+- No migration is added: revision `0002` already supplies the name column,
+  timestamps, and membership delete cascade. Future channel/invitation tables
+  need their own deletion policy when those features ship.
+
+The UI offers inline editing to owners/admins and a separate confirmation before
+owner deletion. It updates the list only after a successful server response,
+retains input on failure, and clears private workspace data on 401.
+
 ### Authentication integration
 
 The session middleware verifies the signed cookie and confirms that its user
@@ -264,8 +294,8 @@ workspaces without a development bypass or browser-supplied user ID.
 
 ### Scope
 
-This slice implements creation and listing only. Workspace update/delete,
-invitations, role management, and channels are separate stories. The frontend
+Workspace creation, listing, renaming, and deletion are implemented. Invitations,
+role management, and channels are separate stories. The frontend
 route is `/app/workspaces`; it requires an authenticated session.
 
 Future feature routers can be registered in `create_app()`. The WebSocket

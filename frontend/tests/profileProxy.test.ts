@@ -47,6 +47,8 @@ afterAll(async () => {
 })
 
 it.each([
+  ['/workspaces/team-id', 'PATCH', '{"name":"New name"}'],
+  ['/workspaces/team-id', 'DELETE', undefined],
   ['/users/me', 'PATCH', '{}'],
   ['/users/me/avatar', 'POST', 'multipart-placeholder'],
   ['/users/me/avatar', 'DELETE', undefined],
