@@ -45,9 +45,8 @@ authentication layout. `/login` selects the sign-in tab and `/register` selects
 the create-account tab; switching tabs replaces only the card content. Registration
 validates input in the browser and calls `POST /auth/register`. Login restores an
 existing session on load, submits credentials without exposing the JWT to
-JavaScript, and can sign out. Password recovery and Google/Microsoft sign-in are
-shown as unavailable because those providers and endpoints are not part of this
-story.
+JavaScript, and can sign out. **Forgot password?** opens the email recovery flow.
+Google/Microsoft sign-in remains unavailable.
 
 API requests use `${import.meta.env.VITE_API_BASE_URL ?? ''}/auth/...`.
 Leave `VITE_API_BASE_URL` unset for same-origin requests. Pointing it at another
@@ -124,6 +123,31 @@ shell with `docker compose exec db psql -U postgres`.
 Stop the stack with `docker compose down`. `docker compose down -v` also deletes
 the local database volume. After a dependency change, run `docker compose up --build`
 again.
+
+## Password reset
+
+Open **Forgot password?** on `/login`, enter your email, then follow the emailed
+link to `/reset-password` and enter/confirm a new password. The confirmation is
+identical whether the email is registered or unknown. Links expire after 30
+minutes, can be used once, and are replaced by a newer request. Resetting signs
+out all previous sessions; sign in with the new password afterward.
+
+Local Compose captures email in [Mailpit](http://localhost:8025). It does not send
+mail to real inboxes. Start the stack with `docker compose up --build`, register
+an account, request a reset, and open the captured message at that address.
+Mailpit's UI and SMTP ports bind only to localhost. The image and default ports
+follow the [Mailpit Docker documentation](https://mailpit.axllent.org/docs/install/docker/).
+
+For a host-run backend, use `SMTP_HOST=localhost`, `SMTP_PORT=1025`,
+`SMTP_SECURITY=none`, `SMTP_FROM=accounts@example.com`, and
+`FRONTEND_URL=http://localhost:5173` while Mailpit is running. Deployment requires
+real SMTP settings; see [backend email configuration](backend/README.md#password-reset-and-email).
+Follow the [real email setup guide](docs/guides/password-reset-email.md) to
+configure a provider and verify delivery to a real inbox.
+Production must route `/auth/*` to the API before the SPA fallback, preserve the
+public Host/scheme for same-origin validation, and serve `/forgot-password` and
+`/reset-password` with `index.html`.
+The `/auth` Vite proxy also preserves the browser's public Host for these checks.
 
 ## Branches
 

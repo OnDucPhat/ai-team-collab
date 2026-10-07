@@ -66,5 +66,26 @@ class RegisteredUser(BaseModel):
     created_at: datetime
 
 
+class ForgotPasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    email: EmailStr
+
+    @field_validator("email")
+    @classmethod
+    def lowercase_email(cls, email: str) -> str:
+        return email.lower()
+
+
+class ResetPasswordRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    token: Annotated[str, Field(pattern=r"^[A-Za-z0-9_-]{43}$", max_length=43)]
+    new_password: Annotated[str, Field(min_length=PASSWORD_MIN_LENGTH)]
+
+    @field_validator("new_password")
+    @classmethod
+    def validate_new_password(cls, password: str) -> str:
+        return RegisterRequest.require_letter_digit_and_bcrypt_length(password)
+
+
 class ErrorResponse(BaseModel):
     detail: str

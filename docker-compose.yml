@@ -25,6 +25,11 @@ services:
       DATABASE_URL: postgresql://postgres:postgres@db:5432/postgres
       SESSION_SECRET: local-compose-only-session-secret-2026
       SESSION_COOKIE_SECURE: "false"
+      SMTP_HOST: mailpit
+      SMTP_PORT: "1025"
+      SMTP_SECURITY: none
+      SMTP_FROM: accounts@example.com
+      FRONTEND_URL: http://localhost:5173
       # Bind mounts on Docker Desktop do not emit inotify events.
       WATCHFILES_FORCE_POLLING: "true"
     ports:
@@ -36,6 +41,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
+      mailpit:
+        condition: service_started
     healthcheck:
       test:
         [
@@ -49,6 +56,12 @@ services:
       retries: 12
       start_period: 25s
     init: true
+
+  mailpit:
+    image: axllent/mailpit:v1.27.4
+    ports:
+      - "127.0.0.1:8025:8025"
+      - "127.0.0.1:1025:1025"
 
   frontend:
     build:

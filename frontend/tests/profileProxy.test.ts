@@ -47,6 +47,8 @@ afterAll(async () => {
 })
 
 it.each([
+  ['/auth/forgot-password', 'POST', '{}'],
+  ['/auth/reset-password', 'POST', '{}'],
   ['/users/me', 'PATCH', '{}'],
   ['/users/me/avatar', 'POST', 'multipart-placeholder'],
   ['/users/me/avatar', 'DELETE', undefined],
