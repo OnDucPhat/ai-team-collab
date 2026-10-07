@@ -1,57 +1,58 @@
 # Send password reset emails to real inboxes
 
-The backend already supports SMTP. Mailpit captures local test messages; to send
-real emails, configure a transactional email provider on the backend. No frontend
-key, provider SDK, or Supabase Auth setup is needed.
+The backend sends email over SMTP. Local development and production use
+different SMTP servers:
 
-## 1. Prepare your email provider
+| Environment | SMTP server | Where the settings live |
+|---|---|---|
+| Local Docker Compose | Mailpit | Fixed in `docker-compose.yml` |
+| Local host-run backend | Mailpit | `backend/.env`, copied from `.env.example` |
+| Production | Brevo | The deployment platform's secret settings |
 
-Use your provider's SMTP hostname, port, credentials, and authorized sender.
-This guide uses Resend as one example; other SMTP providers work with the same
-settings.
+Mailpit captures messages at <http://localhost:8025> and never sends them to a
+real inbox. No frontend key, provider SDK, or Supabase Auth setup is needed.
 
-For Resend:
+## 1. Prepare Brevo
 
-1. Add a domain you own in the provider dashboard and add its required DNS
-   records. Wait for verification before sending. Choose a sender on that domain,
-   for example `accounts@mail.your-domain.com` if `mail.your-domain.com` is verified.
-   Follow [Resend's domain instructions](https://resend.com/docs/dashboard/domains/introduction).
-2. Create an API key for this app with sending access, optionally restricted to
-   that domain. Keep the key in your server's secret settings. See
-   [API key management](https://resend.com/docs/dashboard/api-keys/introduction).
-3. Use the [official SMTP settings](https://resend.com/docs/send-with-smtp):
-   `smtp.resend.com`, username `resend`, and the API key as the password.
-   Port 465 uses implicit TLS; port 587 uses STARTTLS.
-4. Keep click tracking disabled for password recovery emails so the provider
-   does not rewrite the reset link or its token fragment.
+1. Add a domain you own under **Senders, Domains & Dedicated IPs → Domains** and
+   add the DNS records that Brevo shows. Wait for authentication before sending.
+   Choose a sender on that domain, for example `accounts@mail.your-domain.com`.
+   Brevo rejects mail from a sender that it has not verified.
+2. Open **SMTP & API → SMTP**. Copy the SMTP login (it looks like
+   `9a1b2c001@smtp-brevo.com`) and generate an SMTP key for this app. The SMTP
+   key starts with `xsmtpsib-`. The REST API key (`xkeysib-`) does not work for
+   SMTP. Keep the key in your server's secret settings. See
+   [Brevo's SMTP documentation](https://developers.brevo.com/docs/smtp-integration).
+3. Turn off click tracking for transactional email. Tracking rewrites links and
+   can drop the reset link's `#token=` fragment.
 
-## 2. Configure the backend
+## 2. Configure the production backend
 
 Set the following in your deployment platform's backend environment/secret
 settings. Replace every placeholder with your own values:
 
 ```dotenv
-SMTP_HOST=smtp.resend.com
-SMTP_PORT=465
-SMTP_SECURITY=tls
-SMTP_USERNAME=resend
-SMTP_PASSWORD=replace_with_your_provider_api_key
+SMTP_HOST=smtp-relay.brevo.com
+SMTP_PORT=587
+SMTP_SECURITY=starttls
+SMTP_USERNAME=replace_with_your_brevo_smtp_login
+SMTP_PASSWORD=replace_with_your_brevo_smtp_key
 SMTP_FROM=accounts@mail.your-domain.com
 FRONTEND_URL=https://app.your-domain.com
 SESSION_COOKIE_SECURE=true
 ```
 
-For port 587, use `SMTP_SECURITY=starttls`. Never use `none` with a real provider.
+For port 465, use `SMTP_SECURITY=tls`. Never use `none` with Brevo.
 `FRONTEND_URL` is the public frontend origin, without a path, query, or fragment.
 The sender must be an email address, without a display-name prefix.
 
 Keep these alongside the existing `DATABASE_URL` and `SESSION_SECRET`. Never
 put real credentials in `.env.example`, Git, a `VITE_*` variable, or a PR.
 
-### Backend running directly on the host
+### Test Brevo from a host-run backend
 
-For local testing, put these values in the gitignored `backend/.env`, together
-with your existing database and session settings. Use
+To test real delivery locally, put these values in the gitignored `backend/.env`,
+together with your existing database and session settings. Use
 `FRONTEND_URL=http://localhost:5173` and `SESSION_COOKIE_SECURE=false` for local
 HTTP only. From `backend/`, with its Python environment active:
 
@@ -65,7 +66,7 @@ command after updating the server environment. Production uses HTTPS and secure
 cookies. The reverse proxy must preserve the public Host/scheme and route
 `/auth/*` to the API, with the recovery screens served by the SPA.
 
-### Existing local Docker stack
+### Test Brevo from the local Docker stack
 
 The default Compose file explicitly points at Mailpit; editing `backend/.env`
 alone will not change a running Compose backend.

@@ -138,12 +138,11 @@ an account, request a reset, and open the captured message at that address.
 Mailpit's UI and SMTP ports bind only to localhost. The image and default ports
 follow the [Mailpit Docker documentation](https://mailpit.axllent.org/docs/install/docker/).
 
-For a host-run backend, use `SMTP_HOST=localhost`, `SMTP_PORT=1025`,
-`SMTP_SECURITY=none`, `SMTP_FROM=accounts@example.com`, and
-`FRONTEND_URL=http://localhost:5173` while Mailpit is running. Deployment requires
-real SMTP settings; see [backend email configuration](backend/README.md#password-reset-and-email).
+For a host-run backend, `backend/.env.example` already points at Mailpit on
+`localhost:1025`; start it with `docker compose up -d mailpit`. Production sends
+through Brevo SMTP; see [backend email configuration](backend/README.md#password-reset-and-email).
 Follow the [real email setup guide](docs/guides/password-reset-email.md) to
-configure a provider and verify delivery to a real inbox.
+configure Brevo and verify delivery to a real inbox.
 Production must route `/auth/*` to the API before the SPA fallback, preserve the
 public Host/scheme for same-origin validation, and serve `/forgot-password` and
 `/reset-password` with `index.html`.
