@@ -1,6 +1,10 @@
 name: Deploy staging (GitHub Pages)
 
 on:
+  pull_request:
+    paths:
+      - frontend/**
+      - .github/workflows/deploy-staging.yml
   push:
     branches:
       - develop
@@ -33,9 +37,6 @@ jobs:
       - id: pages
         uses: actions/configure-pages@v5
       - name: Build
-        env:
-          # Public API origin of the staging backend. Leave unset to build without one.
-          VITE_API_BASE_URL: ${{ vars.STAGING_API_BASE_URL }}
         run: npm run build -- --base="${{ steps.pages.outputs.base_path }}/"
       - name: Verify frontend health-check artifact
         run: grep -q '"status":"ok"' dist/health.json
@@ -49,6 +50,7 @@ jobs:
   deploy:
     name: Deploy to GitHub Pages
     needs: build
+    if: ${{ github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     environment:
       name: staging
