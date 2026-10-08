@@ -264,13 +264,46 @@ workspaces without a development bypass or browser-supplied user ID.
 
 ### Scope
 
-This slice implements creation and listing only. Workspace update/delete,
-invitations, role management, and channels are separate stories. The frontend
+This slice implements creation and listing. Member roles are documented below;
+workspace update/delete, invitations, and channels are separate stories. The frontend
 route is `/app/workspaces`; it requires an authenticated session.
 
 Future feature routers can be registered in `create_app()`. The WebSocket
 implementation remains a separate backlog item. Database credentials and the
 session secret are server-side environment variables, as required by ADR-0001.
+
+## Workspace members and roles (SCRUM-49)
+
+All member endpoints use the verified session and current database membership,
+following ADR-0003. They return `Cache-Control: no-store`; writes require a matching
+browser Origin. The `/workspaces` proxy preserves the public Host.
+
+- `GET /workspaces/{id}/members`: any member may read. Returns
+  `{workspace: {id, name}, current_user_id, members: [...]}`. Each member has
+  `user_id`, `display_name`, `role`, and `joined_at`, ordered by `joined_at` then
+  `user_id`. Private account fields are excluded.
+- `PATCH /workspaces/{id}/members/{userId}`: owner-only, with exactly
+  `{"role": "owner" | "admin" | "member"}`. Returns the updated member (200).
+  A caller cannot change their own role or create a membership this way.
+- Missing/revoked session returns 401; insufficient permissions or a foreign/missing
+  Origin returns 403; a non-member or missing workspace/target returns 404; an
+  invalid payload returns 422. Last-owner violations return 409.
+
+Role changes lock the workspace first, then its membership rows in one transaction.
+`created_by` is never authority and is preserved. No migration is needed.
+
+### Integration with SCRUM-47/48
+
+- The shared `authorization.py` helper is taken from SCRUM-47 at `af98314`, with
+  the same function contract and workspace-before-membership lock order. When #23
+  lands, preserve one helper and the explicit public-Host workspace proxy.
+- SCRUM-49 supplies the member-list API and page. SCRUM-48 remains responsible for
+  invitation creation/acceptance. Its accepted invitations must create `member`
+  memberships, and any membership mutation must follow the same lock order.
+- Until SCRUM-48 is available, automated tests populate memberships in a throwaway
+  PostgreSQL database. There is no production invite bypass or browser mock.
+- Self role changes are rejected. Jira acceptance criteria were unavailable;
+  reconcile these contracts with SCRUM-43/48 before full invitation-flow acceptance.
 
 ## User profile (SCRUM-44)
 

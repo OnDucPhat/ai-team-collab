@@ -186,6 +186,13 @@ export function WorkspacesPage() {
                       <p className="mt-3 text-sm text-muted">
                         {roleLabels[workspace.role]}
                       </p>
+                      <a
+                        href={`/app/workspaces/${encodeURIComponent(workspace.id)}/members`}
+                        className="mt-4 inline-flex min-h-11 items-center font-semibold text-accent-text"
+                      >
+                        View members
+                        <span className="sr-only"> of {workspace.name}</span>
+                      </a>
                     </li>
                   ))}
                 </ul>
