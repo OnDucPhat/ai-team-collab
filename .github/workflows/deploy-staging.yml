@@ -34,10 +34,8 @@ jobs:
           cache: npm
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
-      - id: pages
-        uses: actions/configure-pages@v5
       - name: Build
-        run: npm run build -- --base="${{ steps.pages.outputs.base_path }}/"
+        run: npm run build -- --base="/${{ github.event.repository.name }}/"
       - name: Verify frontend health-check artifact
         run: grep -q '"status":"ok"' dist/health.json
       # Pages has no rewrite rules: serve index.html for deep links such as /login.
@@ -56,5 +54,6 @@ jobs:
       name: staging
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - uses: actions/configure-pages@v5
       - id: deployment
         uses: actions/deploy-pages@v4
