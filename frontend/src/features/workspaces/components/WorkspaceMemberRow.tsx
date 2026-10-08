@@ -8,6 +8,8 @@ export type WorkspaceMemberRowProps = {
   canManage: boolean
   pending: boolean
   onRoleChange: (member: WorkspaceMember, role: WorkspaceRole) => void
+  canRemove: boolean
+  onRemove: (member: WorkspaceMember, trigger: HTMLButtonElement) => void
 }
 
 export function WorkspaceMemberRow({
@@ -16,6 +18,8 @@ export function WorkspaceMemberRow({
   canManage,
   pending,
   onRoleChange,
+  canRemove,
+  onRemove,
 }: WorkspaceMemberRowProps) {
   const [role, setRole] = useState(member.role)
   return (
@@ -41,10 +45,11 @@ export function WorkspaceMemberRow({
                 htmlFor={`role-${member.user_id}`}
                 className="block text-sm font-medium"
               >
-                Role for {member.display_name}
+                Role
               </label>
               <select
                 id={`role-${member.user_id}`}
+                aria-label={`Role for ${member.display_name}`}
                 value={role}
                 disabled={pending}
                 onChange={(event) =>
@@ -66,6 +71,17 @@ export function WorkspaceMemberRow({
               Save role
             </Button>
           </form>
+        )}
+        {canRemove && (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={(event) => onRemove(member, event.currentTarget)}
+            aria-label={`Remove ${member.display_name}`}
+            className="min-h-11 rounded-full border border-muted px-5 text-sm font-semibold disabled:opacity-70"
+          >
+            Remove
+          </button>
         )}
       </div>
     </li>

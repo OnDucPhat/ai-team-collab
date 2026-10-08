@@ -1,7 +1,10 @@
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier, Event, local
 
 import pytest
 from fastapi.testclient import TestClient
+from sqlalchemy import event, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_engine
@@ -212,3 +215,230 @@ def test_revoked_session_cannot_read_members(team):
     client, workspace_id, _ = team
     assert client.post("/auth/logout").status_code == 204
     assert client.get(path(workspace_id)).status_code == 401
+
+
+@pytest.mark.parametrize(
+    "actor,target,expected",
+    [
+        ("owner", "member", 204),
+        ("owner", "admin", 204),
+        ("admin", "member", 204),
+        ("admin", "owner", 403),
+        ("admin", "admin", 403),
+        ("member", "admin", 403),
+        ("outside", "member", 404),
+        ("owner", "outside", 404),
+        ("owner", "owner", 403),
+    ],
+)
+def test_remove_permission_matrix_preserves_accounts(team, actor, target, expected):
+    client, workspace_id, people = team
+    as_user(client, people[actor])
+    response = client.delete(path(workspace_id, people[target]), headers=ORIGIN)
+    assert response.status_code == expected
+    assert response.headers["cache-control"] == "no-store"
+    with Session(get_engine()) as session:
+        assert session.get(User, people[target]) is not None
+        membership = session.get(WorkspaceMember, (workspace_id, people[target]))
+        assert (membership is None) == (expected == 204 or target == "outside")
+        assert session.get(Workspace, workspace_id) is not None
+
+
+@pytest.mark.parametrize(
+    "actor,expected",
+    [("owner", 409), ("admin", 204), ("member", 204), ("outside", 404)],
+)
+def test_leave_uses_identity_and_keeps_session(team, actor, expected):
+    client, workspace_id, people = team
+    as_user(client, people[actor])
+    response = client.delete(path(workspace_id, "me"), headers=ORIGIN)
+    assert response.status_code == expected
+    assert client.get("/auth/session").status_code == 200
+    if expected == 204:
+        assert response.content == b""
+        assert client.get(path(workspace_id)).status_code == 404
+        assert client.get("/workspaces").json() == []
+
+
+def test_promote_then_leave_preserves_creator_and_other_workspaces(team):
+    client, workspace_id, people = team
+    other = client.post("/workspaces", json={"name": "Keep this"}).json()
+    assert (
+        client.patch(
+            path(workspace_id, people["admin"]), json={"role": "owner"}, headers=ORIGIN
+        ).status_code
+        == 200
+    )
+    assert (
+        client.delete(path(workspace_id, people["admin"]), headers=ORIGIN).status_code
+        == 403
+    )
+    assert client.delete(path(workspace_id, "me"), headers=ORIGIN).status_code == 204
+    assert [row["id"] for row in client.get("/workspaces").json()] == [other["id"]]
+    with Session(get_engine()) as session:
+        assert session.get(Workspace, workspace_id).created_by == people["owner"]
+        assert (
+            session.get(WorkspaceMember, (workspace_id, people["admin"])).role
+            == "owner"
+        )
+
+
+@pytest.mark.parametrize("target", ["me", "member"])
+@pytest.mark.parametrize("origin", [None, "https://foreign.invalid"])
+def test_removal_requires_trusted_origin(team, target, origin):
+    client, workspace_id, people = team
+    target_id = people[target] if target != "me" else "me"
+    assert (
+        client.delete(
+            path(workspace_id, target_id), headers={"Origin": origin} if origin else {}
+        ).status_code
+        == 403
+    )
+
+
+@pytest.mark.parametrize("target", ["me", str(uuid.uuid4())])
+def test_removal_requires_session(target):
+    with TestClient(create_app()) as client:
+        response = client.delete(path(uuid.uuid4(), target), headers=ORIGIN)
+    assert response.status_code == 401
+    assert response.headers["cache-control"] == "no-store"
+
+
+def concurrent_requests(client, requests):
+    # Both requests reach the workspace lock before either can finish its mutation.
+    barrier, worker = Barrier(2), local()
+
+    def synchronize(connection, cursor, statement, parameters, context, many):
+        if (
+            "FROM workspaces" in statement
+            and "FOR UPDATE" in statement
+            and not getattr(worker, "ready", False)
+        ):
+            worker.ready = True
+            barrier.wait(timeout=10)
+
+    engine = get_engine()
+    event.listen(engine, "before_cursor_execute", synchronize)
+    try:
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(request) for request in requests]
+            return [future.result(timeout=15) for future in futures]
+    finally:
+        event.remove(engine, "before_cursor_execute", synchronize)
+
+
+def test_two_owners_cannot_both_leave_concurrently(team):
+    client, workspace_id, people = team
+    assert (
+        client.patch(
+            path(workspace_id, people["admin"]), json={"role": "owner"}, headers=ORIGIN
+        ).status_code
+        == 200
+    )
+    other = TestClient(client.app)
+    try:
+        as_user(other, people["admin"])
+        responses = concurrent_requests(
+            client,
+            [
+                lambda: client.delete(path(workspace_id, "me"), headers=ORIGIN),
+                lambda: other.delete(path(workspace_id, "me"), headers=ORIGIN),
+            ],
+        )
+        assert sorted(response.status_code for response in responses) == [204, 409]
+        with Session(get_engine()) as session:
+            owners = list(
+                session.scalars(
+                    select(WorkspaceMember).where(
+                        WorkspaceMember.workspace_id == workspace_id,
+                        WorkspaceMember.role == "owner",
+                    )
+                )
+            )
+            assert len(owners) == 1
+    finally:
+        other.close()
+
+
+def test_concurrent_promotion_and_removal_cannot_remove_an_owner_or_recreate_a_member(
+    team,
+):
+    client, workspace_id, people = team
+    other = TestClient(client.app)
+    try:
+        as_user(other, people["admin"])
+        responses = concurrent_requests(
+            client,
+            [
+                lambda: client.patch(
+                    path(workspace_id, people["member"]),
+                    json={"role": "owner"},
+                    headers=ORIGIN,
+                ),
+                lambda: other.delete(
+                    path(workspace_id, people["member"]), headers=ORIGIN
+                ),
+            ],
+        )
+        statuses = tuple(response.status_code for response in responses)
+        assert statuses in {(200, 403), (404, 204)}
+        with Session(get_engine()) as session:
+            member = session.get(WorkspaceMember, (workspace_id, people["member"]))
+            assert (
+                (member is None) if statuses == (404, 204) else (member.role == "owner")
+            )
+    finally:
+        other.close()
+
+
+def test_waiting_admin_cannot_remove_after_being_demoted(team):
+    client, workspace_id, people = team
+    other = TestClient(client.app)
+    as_user(other, people["admin"])
+    attempted = Event()
+    engine = get_engine()
+
+    def detect_lock(connection, cursor, statement, parameters, context, many):
+        if "FROM workspaces" in statement and "FOR UPDATE" in statement:
+            attempted.set()
+
+    try:
+        with Session(engine) as session, ThreadPoolExecutor(max_workers=1) as pool:
+            session.scalar(
+                select(Workspace).where(Workspace.id == workspace_id).with_for_update()
+            )
+            session.get(
+                WorkspaceMember, (workspace_id, people["admin"])
+            ).role = "member"
+            session.flush()
+            event.listen(engine, "before_cursor_execute", detect_lock)
+            future = pool.submit(
+                other.delete, path(workspace_id, people["member"]), headers=ORIGIN
+            )
+            try:
+                assert attempted.wait(timeout=10)
+            finally:
+                session.commit()
+            assert future.result(timeout=10).status_code == 403
+    finally:
+        event.remove(engine, "before_cursor_execute", detect_lock)
+        other.close()
+
+
+def test_removal_rolls_back_on_commit_failure(team, monkeypatch):
+    from app.features.workspaces.members_service import remove_member
+
+    _, workspace_id, people = team
+    with Session(get_engine()) as session:
+
+        def fail_commit():
+            raise RuntimeError("Commit unavailable")
+
+        monkeypatch.setattr(session, "commit", fail_commit)
+        with pytest.raises(RuntimeError, match="Commit unavailable"):
+            remove_member(session, workspace_id, people["owner"], people["member"])
+        assert not session.in_transaction()
+    with Session(get_engine()) as session:
+        assert (
+            session.get(WorkspaceMember, (workspace_id, people["member"])) is not None
+        )

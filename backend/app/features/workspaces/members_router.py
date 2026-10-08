@@ -1,7 +1,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from fastapi.exception_handlers import (
     http_exception_handler,
     request_validation_exception_handler,
@@ -72,6 +72,33 @@ def list_members(
     workspace_id: UUID, user: CurrentUser, session: DatabaseSession
 ) -> MembersResponse:
     return members_service.list_members(session, workspace_id, user.id)
+
+
+@router.delete(
+    "/me",
+    status_code=204,
+    response_class=Response,
+    dependencies=[Depends(require_same_origin)],
+    responses={409: {"description": "The last owner cannot leave"}},
+)
+def leave_workspace(
+    workspace_id: UUID, user: CurrentUser, session: DatabaseSession
+) -> Response:
+    members_service.leave_workspace(session, workspace_id, user.id)
+    return Response(status_code=204)
+
+
+@router.delete(
+    "/{user_id}",
+    status_code=204,
+    response_class=Response,
+    dependencies=[Depends(require_same_origin)],
+)
+def remove_member(
+    workspace_id: UUID, user_id: UUID, user: CurrentUser, session: DatabaseSession
+) -> Response:
+    members_service.remove_member(session, workspace_id, user.id, user_id)
+    return Response(status_code=204)
 
 
 @router.patch(

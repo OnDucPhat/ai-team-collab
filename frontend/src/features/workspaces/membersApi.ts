@@ -90,3 +90,23 @@ export async function changeMemberRole(
     throw new Error('Invalid member response')
   return result
 }
+
+export async function removeMember(
+  workspaceId: string,
+  userId: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const response = await request(
+    workspaceId,
+    `/${encodeURIComponent(userId)}`,
+    { method: 'DELETE', signal },
+  )
+  if (response.status !== 204) throw new Error('Invalid removal response')
+}
+
+export async function leaveWorkspace(
+  workspaceId: string,
+  signal: AbortSignal,
+): Promise<void> {
+  await removeMember(workspaceId, 'me', signal)
+}

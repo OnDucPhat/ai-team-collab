@@ -105,3 +105,38 @@ def change_role(
     except Exception:
         session.rollback()
         raise
+
+
+def remove_member(
+    session: Session, workspace_id: UUID, user_id: UUID, target_id: UUID
+) -> None:
+    try:
+        _, actor_role = require_workspace_role(session, workspace_id, user_id, "admin")
+        if target_id == user_id:
+            raise WorkspaceForbidden
+        members = locked_members(session, workspace_id)
+        target = find_member(members, target_id)
+        # Until the owner-removal AC is confirmed, demote another owner first.
+        if target.role == "owner" or (target.role == "admin" and actor_role != "owner"):
+            raise WorkspaceForbidden
+        protect_last_owner(members, target)
+        session.delete(target)
+        session.flush()
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+
+
+def leave_workspace(session: Session, workspace_id: UUID, user_id: UUID) -> None:
+    try:
+        require_workspace_role(session, workspace_id, user_id, "member")
+        members = locked_members(session, workspace_id)
+        target = find_member(members, user_id)
+        protect_last_owner(members, target)
+        session.delete(target)
+        session.flush()
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise

@@ -1,7 +1,14 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { MemoryRouter } from 'react-router'
-import { afterEach, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import { App } from '@/app/App'
 import { memberPageFixture as page } from '@/features/workspaces/membersFixtures'
 
@@ -17,6 +24,36 @@ function renderPage() {
 }
 
 afterEach(() => vi.unstubAllGlobals())
+
+const originalDialogMethods = Object.getOwnPropertyDescriptors(
+  HTMLDialogElement.prototype,
+)
+beforeEach(() => {
+  // jsdom does not implement the native dialog lifecycle; browsers are checked separately.
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: {
+      configurable: true,
+      value: function (this: HTMLDialogElement) {
+        this.open = true
+      },
+    },
+    close: {
+      configurable: true,
+      value: function (this: HTMLDialogElement) {
+        this.open = false
+      },
+    },
+  })
+})
+
+afterEach(() => {
+  for (const key of ['showModal', 'close'] as const) {
+    const original = originalDialogMethods[key]
+    if (original)
+      Object.defineProperty(HTMLDialogElement.prototype, key, original)
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, key)
+  }
+})
 
 it('shows real members, the current user and owner role controls', async () => {
   vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(page)))
@@ -183,4 +220,137 @@ it('prevents duplicate saves and aborts work on unmount', async () => {
   expect(signal.aborted).toBe(true)
   await act(async () => resolve(reply({ ...page.members[2], role: 'admin' })))
   expect(fetch).toHaveBeenCalledTimes(2)
+})
+
+it('cancels removal with Escape and restores keyboard focus', async () => {
+  const fetch = vi.fn().mockResolvedValue(reply(page))
+  vi.stubGlobal('fetch', fetch)
+  const user = userEvent.setup()
+  renderPage()
+  const remove = await screen.findByRole('button', { name: 'Remove Carol' })
+  await user.click(remove)
+  const dialog = screen.getByRole('alertdialog', { name: 'Remove Carol?' })
+  expect(within(dialog).getByRole('button', { name: 'Cancel' })).toHaveFocus()
+  fireEvent(dialog, new Event('cancel', { cancelable: true }))
+  expect(screen.queryByRole('alertdialog')).not.toBeInTheDocument()
+  expect(remove).toHaveFocus()
+  expect(fetch).toHaveBeenCalledTimes(1)
+})
+
+it('removes a member only after confirmation and reloads the list', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(reply(page))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(
+      reply({
+        ...page,
+        members: page.members.filter((member) => member.user_id !== 'carol'),
+      }),
+    )
+  vi.stubGlobal('fetch', fetch)
+  const user = userEvent.setup()
+  renderPage()
+  await user.click(await screen.findByRole('button', { name: 'Remove Carol' }))
+  expect(fetch).toHaveBeenCalledTimes(1)
+  await user.click(
+    within(screen.getByRole('alertdialog')).getByRole('button', {
+      name: 'Remove member',
+    }),
+  )
+  await waitFor(() =>
+    expect(screen.getByRole('status')).toHaveTextContent('Member removed'),
+  )
+  expect(screen.queryByText('Carol')).not.toBeInTheDocument()
+  expect(fetch).toHaveBeenNthCalledWith(
+    2,
+    '/workspaces/team/members/carol',
+    expect.objectContaining({ method: 'DELETE', credentials: 'same-origin' }),
+  )
+})
+
+it('allows an admin to remove members but not owners or themselves', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(reply({ ...page, current_user_id: 'bob' })),
+  )
+  renderPage()
+  expect(
+    await screen.findByRole('button', { name: 'Remove Carol' }),
+  ).toBeEnabled()
+  expect(
+    screen.queryByRole('button', { name: 'Remove Alice' }),
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Remove Bob' }),
+  ).not.toBeInTheDocument()
+})
+
+it('guides the last owner to promote someone before leaving', async () => {
+  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(page)))
+  renderPage()
+  expect(
+    await screen.findByRole('button', { name: 'Leave workspace' }),
+  ).toBeDisabled()
+  expect(
+    screen.getByText(/Make another member an owner before leaving/),
+  ).toBeVisible()
+})
+
+it('leaves as the current user then returns to the workspace list', async () => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(reply({ ...page, current_user_id: 'carol' }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+    .mockResolvedValueOnce(reply([]))
+  vi.stubGlobal('fetch', fetch)
+  const user = userEvent.setup()
+  renderPage()
+  await user.click(
+    await screen.findByRole('button', { name: 'Leave workspace' }),
+  )
+  await user.click(
+    within(screen.getByRole('alertdialog')).getByRole('button', {
+      name: 'Leave workspace',
+    }),
+  )
+  expect(
+    await screen.findByRole('heading', { name: 'Your workspaces' }),
+  ).toBeVisible()
+  expect(fetch).toHaveBeenNthCalledWith(
+    2,
+    '/workspaces/team/members/me',
+    expect.objectContaining({ method: 'DELETE' }),
+  )
+})
+
+it('handles a concurrent last-owner conflict without claiming success', async () => {
+  const multipleOwners = {
+    ...page,
+    members: page.members.map((member) =>
+      member.user_id === 'bob' ? { ...member, role: 'owner' } : member,
+    ),
+  }
+  vi.stubGlobal(
+    'fetch',
+    vi
+      .fn()
+      .mockResolvedValueOnce(reply(multipleOwners))
+      .mockResolvedValueOnce(reply({}, 409))
+      .mockResolvedValueOnce(reply(page)),
+  )
+  const user = userEvent.setup()
+  renderPage()
+  await user.click(
+    await screen.findByRole('button', { name: 'Leave workspace' }),
+  )
+  await user.click(
+    within(screen.getByRole('alertdialog')).getByRole('button', {
+      name: 'Leave workspace',
+    }),
+  )
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'at least one owner',
+  )
+  expect(screen.getByRole('button', { name: 'Leave workspace' })).toBeDisabled()
 })

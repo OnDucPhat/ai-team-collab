@@ -272,7 +272,7 @@ Future feature routers can be registered in `create_app()`. The WebSocket
 implementation remains a separate backlog item. Database credentials and the
 session secret are server-side environment variables, as required by ADR-0001.
 
-## Workspace members and roles (SCRUM-49)
+## Workspace members and roles (SCRUM-49/50)
 
 All member endpoints use the verified session and current database membership,
 following ADR-0003. They return `Cache-Control: no-store`; writes require a matching
@@ -285,11 +285,18 @@ browser Origin. The `/workspaces` proxy preserves the public Host.
 - `PATCH /workspaces/{id}/members/{userId}`: owner-only, with exactly
   `{"role": "owner" | "admin" | "member"}`. Returns the updated member (200).
   A caller cannot change their own role or create a membership this way.
+- `DELETE /workspaces/{id}/members/{userId}`: an admin may remove a member;
+  an owner may remove an admin or member. Returns empty 204. Self-removal uses
+  the dedicated `/me` route. Accounts and other workspaces are preserved.
+- `DELETE /workspaces/{id}/members/me`: leave as the authenticated user, returning
+  empty 204. The last owner receives 409 and must promote another member first.
+  Leaving does not log the user out; subsequent workspace requests return 404.
 - Missing/revoked session returns 401; insufficient permissions or a foreign/missing
   Origin returns 403; a non-member or missing workspace/target returns 404; an
   invalid payload returns 422. Last-owner violations return 409.
 
-Role changes lock the workspace first, then its membership rows in one transaction.
+Role changes, removal and leave lock the workspace first, then its membership rows
+in one transaction. Concurrent changes cannot remove the last owner.
 `created_by` is never authority and is preserved. No migration is needed.
 
 ### Integration with SCRUM-47/48
@@ -302,8 +309,24 @@ Role changes lock the workspace first, then its membership rows in one transacti
   memberships, and any membership mutation must follow the same lock order.
 - Until SCRUM-48 is available, automated tests populate memberships in a throwaway
   PostgreSQL database. There is no production invite bypass or browser mock.
-- Self role changes are rejected. Jira acceptance criteria were unavailable;
+- Self role changes and direct removal of another owner are rejected with 403.
+  To remove another owner, first change their role to admin/member. This conservative
+  rule is provisional until the owner-removal acceptance criteria are confirmed.
+  Jira acceptance criteria were unavailable;
   reconcile these contracts with SCRUM-43/48 before full invitation-flow acceptance.
+- The members page owns its confirmation dialogs and API adapter, separate from
+  SCRUM-47's workspace rename/delete UI. When SCRUM-48 lands, reconcile the member
+  list contract/navigation and exercise invite -> accept -> role -> remove/leave.
+
+Files to review when integrating those stories (paths from the repository root):
+
+| Integration point | Files |
+|---|---|
+| Shared authorization and transaction lock order (47/48) | `backend/app/features/workspaces/authorization.py`, `members_service.py` in the same folder |
+| Member HTTP contract (48) | `backend/app/features/workspaces/members_router.py`, `members_schemas.py` in the same folder |
+| Public Host preservation (47) | `frontend/vite.config.ts`, `frontend/tests/profileProxy.test.ts` |
+| Member list, invitation entry point and navigation (48) | `frontend/src/features/workspaces/WorkspaceMembersPage.tsx`, `WorkspacesPage.tsx`, `membersApi.ts` in the same folder; `frontend/src/app/App.tsx` |
+| Permission, concurrency and interface regression coverage | `backend/tests/test_workspace_members.py`, `frontend/src/app/WorkspaceMembersFlow.test.tsx` |
 
 ## User profile (SCRUM-44)
 

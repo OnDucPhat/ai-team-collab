@@ -1,9 +1,4 @@
-type FixtureMember = {
-  user_id: string
-  display_name: string
-  role: 'owner' | 'admin' | 'member'
-  joined_at: string
-}
+import type { WorkspaceMember, WorkspaceMembers } from './membersApi'
 
 export const memberFixtures = [
   {
@@ -24,10 +19,10 @@ export const memberFixtures = [
     role: 'member',
     joined_at: '2026-10-03T00:00:00Z',
   },
-] as const satisfies readonly FixtureMember[]
+] as const satisfies readonly WorkspaceMember[]
 
 export const memberPageFixture = {
   workspace: { id: 'team', name: 'Design team' },
   current_user_id: 'alice',
-  members: memberFixtures,
-} as const
+  members: [...memberFixtures],
+} satisfies WorkspaceMembers
