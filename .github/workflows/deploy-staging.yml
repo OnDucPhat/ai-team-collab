@@ -38,7 +38,9 @@ jobs:
         run: npm run build -- --base="/${{ github.event.repository.name }}/"
       - name: Verify frontend health-check artifact
         run: grep -q '"status":"ok"' dist/health.json
-      # Pages has no rewrite rules: serve index.html for deep links such as /login.
+      # Pages has no rewrite rules, so a reload on a client route would 404 without this.
+      # Only the landing page is supported here: some links and API calls use root-absolute
+      # paths that ignore the /<repo>/ base, and there is no staging API yet.
       - name: Add SPA fallback
         run: cp dist/index.html dist/404.html
       - uses: actions/upload-pages-artifact@v3
