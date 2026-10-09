@@ -47,6 +47,7 @@ afterAll(async () => {
 })
 
 it.each([
+  ['/auth/login', 'POST', '{}'],
   ['/workspaces/team-id', 'PATCH', '{"name":"New name"}'],
   ['/workspaces/team-id', 'DELETE', undefined],
   ['/users/me', 'PATCH', '{}'],
@@ -71,18 +72,21 @@ it.each([
   },
 )
 
-it('forwards a foreign Origin unchanged so the API can reject the write', async () => {
-  const response = await fetch(`${origin}/users/me`, {
-    method: 'PATCH',
-    headers: {
-      Origin: 'https://attacker.invalid',
-      Cookie: 'session=proxy-test-only',
-    },
-    body: '{}',
-  })
-  expect(response.status).toBe(403)
-  expect(await response.json()).toMatchObject({
-    host: new URL(origin).host,
-    origin: 'https://attacker.invalid',
-  })
-})
+it.each(['/auth/login', '/workspaces/team-id', '/users/me'])(
+  'forwards a foreign Origin unchanged for %s so the API can reject the write',
+  async (path) => {
+    const response = await fetch(`${origin}${path}`, {
+      method: 'PATCH',
+      headers: {
+        Origin: 'https://attacker.invalid',
+        Cookie: 'session=proxy-test-only',
+      },
+      body: '{}',
+    })
+    expect(response.status).toBe(403)
+    expect(await response.json()).toMatchObject({
+      host: new URL(origin).host,
+      origin: 'https://attacker.invalid',
+    })
+  },
+)
