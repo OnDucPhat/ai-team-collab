@@ -9,7 +9,7 @@ describe('devServer', () => {
 
   it('proxies /auth, /workspaces and /users to the local API and leaves /health on the frontend', () => {
     expect(devServer().proxy).toEqual({
-      '/auth': 'http://127.0.0.1:8000',
+      '/auth': { target: 'http://127.0.0.1:8000', changeOrigin: false },
       '/workspaces': { target: 'http://127.0.0.1:8000', changeOrigin: false },
       '/users': { target: 'http://127.0.0.1:8000', changeOrigin: false },
     })
@@ -19,7 +19,7 @@ describe('devServer', () => {
     vi.stubEnv('VITE_DEV_API_PROXY', 'http://backend:8000')
 
     expect(devServer().proxy).toEqual({
-      '/auth': 'http://backend:8000',
+      '/auth': { target: 'http://backend:8000', changeOrigin: false },
       '/workspaces': { target: 'http://backend:8000', changeOrigin: false },
       '/users': { target: 'http://backend:8000', changeOrigin: false },
     })
