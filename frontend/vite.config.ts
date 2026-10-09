@@ -30,7 +30,7 @@ export const devServer = () => {
 
   return {
     proxy: {
-      // Preserve public Host on every API proxy for same-origin write checks.
+      // The API compares Origin with the public Host to reject foreign writes.
       '/auth': { target: proxyTarget, changeOrigin: false },
       '/workspaces': { target: proxyTarget, changeOrigin: false },
       '/users': { target: proxyTarget, changeOrigin: false },

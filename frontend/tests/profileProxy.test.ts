@@ -53,6 +53,9 @@ it.each([
   ['/users/me', 'PATCH', '{}'],
   ['/users/me/avatar', 'POST', 'multipart-placeholder'],
   ['/users/me/avatar', 'DELETE', undefined],
+  ['/workspaces/team/members/user', 'PATCH', '{"role":"admin"}'],
+  ['/workspaces/team/members/user', 'DELETE', undefined],
+  ['/workspaces/team/members/me', 'DELETE', undefined],
 ])(
   'preserves public identity headers through the real proxy for %s %s',
   async (path, method, body) => {

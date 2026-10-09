@@ -3,6 +3,7 @@ import { LoginPage } from '@/features/auth/LoginPage'
 import { ProfilePage } from '@/features/profile/ProfilePage'
 import { LandingPage } from '@/features/landing/LandingPage'
 import { WorkspacesPage } from '@/features/workspaces/WorkspacesPage'
+import { WorkspaceMembersPage } from '@/features/workspaces/WorkspaceMembersPage'
 
 export function App() {
   return (
@@ -12,6 +13,10 @@ export function App() {
       <Route path="/login" element={<LoginPage />} />
       <Route path="/register" element={<LoginPage initialMode="register" />} />
       <Route path="/app/workspaces" element={<WorkspacesPage />} />
+      <Route
+        path="/app/workspaces/:workspaceId/members"
+        element={<WorkspaceMembersPage />}
+      />
     </Routes>
   )
 }
