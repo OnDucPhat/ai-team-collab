@@ -13,12 +13,19 @@ export class WorkspaceRequestError extends Error {
   }
 }
 
-async function request(init: RequestInit): Promise<unknown> {
-  const response = await fetch('/workspaces', {
+async function request(
+  init: RequestInit,
+  path = '/workspaces',
+): Promise<unknown> {
+  const response = await fetch(path, {
     ...init,
     credentials: 'same-origin',
   })
   if (!response.ok) throw new WorkspaceRequestError(response.status)
+  if (init.method === 'DELETE') {
+    if (response.status !== 204) throw new Error('Invalid deletion response')
+    return undefined
+  }
   return response.json()
 }
 
@@ -49,4 +56,33 @@ export async function createWorkspace(name: string): Promise<Workspace> {
   })
   if (!isWorkspace(result)) throw new Error('Invalid workspace response')
   return result
+}
+
+export async function updateWorkspace(
+  id: string,
+  name: string,
+  signal?: AbortSignal,
+): Promise<Workspace> {
+  const result = await request(
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ name }),
+      signal,
+    },
+    `/workspaces/${encodeURIComponent(id)}`,
+  )
+  if (!isWorkspace(result) || result.id !== id)
+    throw new Error('Invalid workspace response')
+  return result
+}
+
+export async function deleteWorkspace(
+  id: string,
+  signal?: AbortSignal,
+): Promise<void> {
+  await request(
+    { method: 'DELETE', signal },
+    `/workspaces/${encodeURIComponent(id)}`,
+  )
 }

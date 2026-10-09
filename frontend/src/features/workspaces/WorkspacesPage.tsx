@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button } from '@/components/Button'
 import { buttonStyles } from '@/components/buttonStyles'
+import { WorkspaceActions } from './WorkspaceActions'
 import {
   createWorkspace,
   listWorkspaces,
@@ -20,6 +21,7 @@ export function WorkspacesPage() {
   const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
+  const listTitleRef = useRef<HTMLHeadingElement>(null)
   const submitting = useRef(false)
 
   useEffect(() => {
@@ -154,7 +156,12 @@ export function WorkspacesPage() {
           <div className="mt-10 grid gap-10 md:grid-cols-[1fr_340px]">
             <section aria-labelledby="workspace-list-title" className="min-w-0">
               <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
-                <h2 id="workspace-list-title" className="text-xl font-semibold">
+                <h2
+                  id="workspace-list-title"
+                  ref={listTitleRef}
+                  tabIndex={-1}
+                  className="text-xl font-semibold"
+                >
                   Your teams
                 </h2>
                 <button
@@ -193,6 +200,28 @@ export function WorkspacesPage() {
                         View members
                         <span className="sr-only"> of {workspace.name}</span>
                       </a>
+                      <WorkspaceActions
+                        workspace={workspace}
+                        onUpdated={(updated) => {
+                          setWorkspaces((items) =>
+                            items.map((item) =>
+                              item.id === updated.id ? updated : item,
+                            ),
+                          )
+                          setNotice(`Workspace renamed to ${updated.name}.`)
+                        }}
+                        onDeleted={(id) => {
+                          setWorkspaces((items) =>
+                            items.filter((item) => item.id !== id),
+                          )
+                          setNotice(`${workspace.name} deleted.`)
+                          listTitleRef.current?.focus()
+                        }}
+                        onUnauthorized={() => {
+                          setWorkspaces([])
+                          setState('unauthorized')
+                        }}
+                      />
                     </li>
                   ))}
                 </ul>

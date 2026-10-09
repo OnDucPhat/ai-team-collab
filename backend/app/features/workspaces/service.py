@@ -1,10 +1,11 @@
-"""Atomic creation and membership-filtered workspace queries."""
+"""Atomic workspace mutations and membership-filtered queries."""
 
 import uuid
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.features.workspaces.authorization import require_workspace_role
 from app.features.workspaces.models import Workspace, WorkspaceMember
 from app.features.workspaces.schemas import WorkspaceResponse
 
@@ -47,3 +48,33 @@ def list_workspaces(session: Session, user_id: uuid.UUID) -> list[WorkspaceRespo
         .order_by(Workspace.created_at.desc(), Workspace.id.desc())
     )
     return [workspace_response(workspace, role) for workspace, role in rows]
+
+
+def update_workspace(
+    session: Session, workspace_id: uuid.UUID, user_id: uuid.UUID, name: str
+) -> WorkspaceResponse:
+    try:
+        workspace, role = require_workspace_role(
+            session, workspace_id, user_id, "admin"
+        )
+        workspace.name = name
+        session.flush()
+        result = workspace_response(workspace, role)
+        session.commit()
+        return result
+    except Exception:
+        session.rollback()
+        raise
+
+
+def delete_workspace(
+    session: Session, workspace_id: uuid.UUID, user_id: uuid.UUID
+) -> None:
+    try:
+        workspace, _ = require_workspace_role(session, workspace_id, user_id, "owner")
+        # Migration 0002 removes memberships through the database FK cascade.
+        session.delete(workspace)
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise

@@ -8,7 +8,7 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
 
 
-class CreateWorkspaceRequest(BaseModel):
+class WorkspaceNameRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: Annotated[
@@ -24,6 +24,14 @@ class CreateWorkspaceRequest(BaseModel):
         ):
             raise ValueError("Workspace names must not contain control characters")
         return value
+
+
+class CreateWorkspaceRequest(WorkspaceNameRequest):
+    pass
+
+
+class UpdateWorkspaceRequest(WorkspaceNameRequest):
+    pass
 
 
 class WorkspaceResponse(BaseModel):

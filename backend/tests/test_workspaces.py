@@ -14,7 +14,11 @@ from app.core.database import dispose_engine, get_engine, get_session
 from app.core.identity import AuthenticatedUser, get_current_user
 from app.features.auth.models import User
 from app.features.workspaces.models import Workspace, WorkspaceMember
-from app.features.workspaces.service import create_workspace
+from app.features.workspaces.service import (
+    create_workspace,
+    delete_workspace,
+    update_workspace,
+)
 from app.main import create_app
 
 TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
@@ -326,3 +330,244 @@ def test_database_cascades_memberships_when_workspace_is_deleted(workspace_clien
         )
         assert connection.scalar(text("SELECT count(*) FROM workspace_members")) == 0
         assert connection.scalar(text("SELECT count(*) FROM users")) == 2
+
+
+@requires_database
+@pytest.mark.parametrize(
+    "method,allowed", [("patch", {"owner", "admin"}), ("delete", {"owner"})]
+)
+@pytest.mark.parametrize("role", ["owner", "admin", "member", None])
+def test_workspace_mutation_permissions(workspace_client, method, allowed, role):
+    client, app, _, bob_id = workspace_client
+    workspace = client.post("/workspaces", json={"name": "Original"}).json()
+    workspace_id = uuid.UUID(workspace["id"])
+    if role:
+        with Session(get_engine()) as session:
+            session.add(
+                WorkspaceMember(workspace_id=workspace_id, user_id=bob_id, role=role)
+            )
+            session.commit()
+    # Bob is never the creator: permission comes from membership, not created_by.
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(bob_id)
+    response = client.request(
+        method,
+        f"/workspaces/{workspace_id}",
+        json={"name": "Renamed"},
+        headers={"Origin": "http://testserver"},
+    )
+    expected = (
+        (200 if method == "patch" else 204)
+        if role in allowed
+        else (404 if role is None else 403)
+    )
+    assert response.status_code == expected
+    assert response.headers["cache-control"] == "no-store"
+    with Session(get_engine()) as session:
+        stored = session.get(Workspace, workspace_id)
+        if expected == 204:
+            assert response.content == b""
+            assert stored is None
+            assert session.scalar(select(WorkspaceMember.workspace_id)) is None
+            assert len(session.scalars(select(User)).all()) == 2
+        else:
+            assert stored.name == ("Renamed" if expected == 200 else "Original")
+            if expected == 200:
+                assert response.json()["role"] == role
+                assert response.json()["created_by"] == workspace["created_by"]
+                assert response.json()["created_at"] == workspace["created_at"]
+                assert response.json()["updated_at"] > workspace["updated_at"]
+                assert client.get("/workspaces").json()[0]["name"] == "Renamed"
+
+
+@requires_database
+@pytest.mark.parametrize("name", ["  New team  ", "x" * 100, "😀" * 100])
+def test_workspace_rename_boundaries(workspace_client, name):
+    client, _, _, _ = workspace_client
+    workspace = client.post("/workspaces", json={"name": "Original"}).json()
+    response = client.patch(
+        f"/workspaces/{workspace['id']}",
+        json={"name": name},
+        headers={"Origin": "http://testserver"},
+    )
+    assert response.status_code == 200
+    assert response.json()["name"] == name.strip()
+    with Session(get_engine()) as session:
+        assert session.get(Workspace, uuid.UUID(workspace["id"])).name == name.strip()
+
+
+@requires_database
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"name": ""},
+        {"name": "  "},
+        {"name": "a\u0000b"},
+        {"name": "a\nb"},
+        {"name": "x" * 101},
+        {"name": "😀" * 101},
+        {"name": None},
+        {"name": 12},
+        {"name": "New", "role": "owner"},
+    ],
+)
+def test_invalid_rename_leaves_workspace_unchanged(workspace_client, body):
+    client, _, _, _ = workspace_client
+    workspace = client.post("/workspaces", json={"name": "Original"}).json()
+    response = client.patch(
+        f"/workspaces/{workspace['id']}",
+        json=body,
+        headers={"Origin": "http://testserver"},
+    )
+    assert response.status_code == 422
+    assert client.get("/workspaces").json() == [workspace]
+
+
+@requires_database
+@pytest.mark.parametrize("method", ["patch", "delete"])
+def test_missing_workspace_returns_404(workspace_client, method):
+    client, _, _, _ = workspace_client
+    response = client.request(
+        method,
+        f"/workspaces/{uuid.uuid4()}",
+        json={"name": "New"},
+        headers={"Origin": "http://testserver"},
+    )
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize("method", ["patch", "delete"])
+def test_workspace_mutations_require_identity_before_database(method):
+    app = create_app()
+
+    def unexpected_session():
+        pytest.fail("Unauthenticated mutation accessed database")
+
+    app.dependency_overrides[get_session] = unexpected_session
+    with TestClient(app) as client:
+        assert (
+            client.request(
+                method,
+                f"/workspaces/{uuid.uuid4()}",
+                json={"name": "New"},
+                headers={"Origin": "http://testserver"},
+            ).status_code
+            == 401
+        )
+
+
+@pytest.mark.parametrize("method", ["patch", "delete"])
+@pytest.mark.parametrize("origin", [None, "https://foreign.invalid", "null"])
+def test_workspace_mutations_reject_untrusted_origin(method, origin):
+    app = create_app()
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(uuid.uuid4())
+
+    def unexpected_session():
+        pytest.fail("Foreign mutation accessed database")
+
+    app.dependency_overrides[get_session] = unexpected_session
+    with TestClient(app) as client:
+        response = client.request(
+            method,
+            f"/workspaces/{uuid.uuid4()}",
+            json={"name": "New"},
+            headers={} if origin is None else {"Origin": origin},
+        )
+    assert response.status_code == 403
+
+
+def test_workspace_edit_delete_with_real_session(profile_client):
+    client = profile_client
+    created = client.post("/workspaces", json={"name": "Session team"}).json()
+    url = f"/workspaces/{created['id']}"
+    assert (
+        client.patch(
+            url, json={"name": "Updated team"}, headers={"Origin": "http://testserver"}
+        ).status_code
+        == 200
+    )
+    assert (
+        client.delete(url, headers={"Origin": "http://testserver"}).status_code == 204
+    )
+    assert client.get("/workspaces").json() == []
+    assert (
+        client.delete(url, headers={"Origin": "http://testserver"}).status_code == 404
+    )
+
+
+@requires_database
+@pytest.mark.parametrize("operation", ["rename", "delete"])
+def test_workspace_mutation_rolls_back_on_commit_failure(workspace_client, operation):
+    client, _, alice_id, _ = workspace_client
+    created = client.post("/workspaces", json={"name": "Keep this team"}).json()
+    workspace_id = uuid.UUID(created["id"])
+    with Session(get_engine()) as session:
+
+        def fail_commit(_session):
+            raise RuntimeError("Simulated commit failure")
+
+        event.listen(session, "before_commit", fail_commit)
+        with pytest.raises(RuntimeError, match="Simulated commit failure"):
+            if operation == "rename":
+                update_workspace(session, workspace_id, alice_id, "Must roll back")
+            else:
+                delete_workspace(session, workspace_id, alice_id)
+        event.remove(session, "before_commit", fail_commit)
+        assert session.get(Workspace, workspace_id).name == "Keep this team"
+        assert session.get(WorkspaceMember, (workspace_id, alice_id)).role == "owner"
+
+
+@requires_database
+def test_deletion_does_not_affect_other_workspaces(workspace_client):
+    client, _, alice_id, _ = workspace_client
+    first = client.post("/workspaces", json={"name": "Remove"}).json()
+    second = client.post("/workspaces", json={"name": "Keep"}).json()
+    assert (
+        client.delete(
+            f"/workspaces/{first['id']}", headers={"Origin": "http://testserver"}
+        ).status_code
+        == 204
+    )
+    assert client.get("/workspaces").json() == [second]
+    with Session(get_engine()) as session:
+        assert (
+            session.get(WorkspaceMember, (uuid.UUID(second["id"]), alice_id)).role
+            == "owner"
+        )
+
+
+@requires_database
+@pytest.mark.parametrize("method", ["patch", "delete"])
+def test_former_creator_cannot_mutate_without_membership(workspace_client, method):
+    client, _, alice_id, _ = workspace_client
+    created = client.post("/workspaces", json={"name": "Original"}).json()
+    with Session(get_engine()) as session:
+        session.delete(
+            session.get(WorkspaceMember, (uuid.UUID(created["id"]), alice_id))
+        )
+        session.commit()
+    response = client.request(
+        method,
+        f"/workspaces/{created['id']}",
+        json={"name": "Changed"},
+        headers={"Origin": "http://testserver"},
+    )
+    assert response.status_code == 404
+
+
+@pytest.mark.parametrize("method", ["patch", "delete"])
+def test_revoked_session_cannot_mutate_workspace(profile_client, method):
+    client = profile_client
+    created = client.post("/workspaces", json={"name": "Keep"}).json()
+    old_token = client.cookies.get("session")
+    assert client.post("/auth/logout").status_code == 204
+    client.cookies.set("session", old_token)
+    response = client.request(
+        method,
+        f"/workspaces/{created['id']}",
+        json={"name": "Changed"},
+        headers={"Origin": "http://testserver"},
+    )
+    assert response.status_code == 401
+    with Session(get_engine()) as session:
+        assert session.get(Workspace, uuid.UUID(created["id"])).name == "Keep"
