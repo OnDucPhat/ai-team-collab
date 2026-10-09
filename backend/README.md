@@ -203,7 +203,32 @@ python -m uvicorn app.main:app --host 0.0.0.0 --port 8000 --workers 1
 
 Configure the deployment provider's port if it differs from 8000. Use one worker
 to accommodate the planned in-process WebSocket room manager. Local Docker Compose
-is documented in the repository README. Staging deploy is a separate work item.
+is documented in the repository README and starts through `docker-entrypoint.sh`
+(`--reload` on port 8000). That entrypoint is not the staging command.
+
+### Staging on Render
+
+[`render.yaml`](../render.yaml) defines one free web service, `ai-team-collab-api`,
+in Singapore. It follows `develop` and deploys after GitHub checks pass. `main`
+does not contain this API yet, so the service does not follow `main`. The build
+runs from `backend/` with `pip install .`. Each deploy runs `alembic upgrade head`
+before `scripts/render-start.sh`, which listens on Render's `PORT` with one worker.
+
+Create the service once: in the Render dashboard choose **New → Blueprint**, grant
+Render access to this private repository, and use `render.yaml`. When prompted,
+set `DATABASE_URL` to the Supabase **Session pooler** URI (port 5432) with
+`?sslmode=require`. The placeholder in `.env.example` is not a connection string.
+Render generates `SESSION_SECRET`. Keep both out of git. Add the Brevo and
+Cloudinary variables in the service environment when staging should send mail or
+store avatars. `FRONTEND_URL` must be an HTTPS origin with no path.
+
+`GET /health` does not open the database. The free instance is a single process.
+It sleeps after 15 minutes without traffic and takes about a minute to wake.
+
+Render's proxy is the only client of the container port, so `render-start.sh`
+trusts that proxy's `X-Forwarded-Proto`. `RATE_LIMIT_TRUST_CLIENT_IP` stays
+`false`. The GitHub Pages site is a different origin, so browser writes from
+that site stay rejected until the SPA is served by this same host.
 
 ## Backend structure
 

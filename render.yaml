@@ -1,0 +1,33 @@
+# Staging API on Render's free web service.
+# Supabase stays the database. Set DATABASE_URL in the Render dashboard when
+# prompted; do not commit it. Render generates SESSION_SECRET.
+# develop is the branch that contains this API. main is still the Sprint 1 baseline.
+
+services:
+  - type: web
+    name: ai-team-collab-api
+    runtime: python
+    plan: free
+    region: singapore
+    branch: develop
+    rootDir: backend
+    buildCommand: pip install .
+    preDeployCommand: alembic upgrade head
+    startCommand: sh scripts/render-start.sh
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths:
+        - backend/**
+        - render.yaml
+    envVars:
+      - key: PYTHON_VERSION
+        value: "3.12.11"
+      - key: DATABASE_URL
+        sync: false
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: SESSION_COOKIE_SECURE
+        value: "true"
+      - key: RATE_LIMIT_TRUST_CLIENT_IP
+        value: "false"
