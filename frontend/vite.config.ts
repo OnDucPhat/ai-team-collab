@@ -31,7 +31,7 @@ export const devServer = () => {
   return {
     proxy: {
       '/auth': proxyTarget,
-      '/workspaces': proxyTarget,
+      '/workspaces': { target: proxyTarget, changeOrigin: false },
       // The API compares Origin with the public Host to reject foreign writes.
       '/users': { target: proxyTarget, changeOrigin: false },
     },

@@ -93,6 +93,13 @@ or browser-side identity bypass is provided.
 
 ## Backend
 
+Workspace members are available at `/app/workspaces/:workspaceId/members`, linked
+from each workspace card. Members can view the team, and owners can change other
+members' roles. Authorized users can remove members, and members can leave after
+confirmation; the last owner must appoint another owner first. The page uses the
+backend API and refreshes permissions after changes. See the backend README for
+the API, provisional owner-removal rule and SCRUM-47/48 integration boundaries.
+
 The Python 3.12 FastAPI skeleton lives in [`backend/`](backend/README.md).
 See its README for installation, startup, health checks, and verification commands.
 
