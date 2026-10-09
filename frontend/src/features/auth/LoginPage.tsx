@@ -351,14 +351,12 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
                                   updateField('password', event.target.value)
                                 }
                               />
-                              <button
-                                type="button"
-                                disabled
-                                title="Password recovery is not available yet"
-                                className="mt-2 ml-auto block text-xs font-semibold text-accent-text disabled:cursor-not-allowed disabled:opacity-70"
+                              <Link
+                                to="/forgot-password"
+                                className="mt-2 ml-auto flex min-h-11 w-fit items-center text-xs font-semibold text-accent-text"
                               >
                                 Forgot password?
-                              </button>
+                              </Link>
                             </div>
                             {message && (
                               <p

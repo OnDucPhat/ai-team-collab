@@ -37,14 +37,8 @@ export function validateRegistration(
     errors.email = fieldErrors.email
   }
 
-  if ([...password].length < 8) {
-    errors.password = 'Use at least 8 characters.'
-  } else if (new TextEncoder().encode(password).length > 72) {
-    errors.password =
-      'Use at most 72 bytes in UTF-8. Some characters use more than one byte.'
-  } else if (!/\p{L}/u.test(password) || !/\p{Nd}/u.test(password)) {
-    errors.password = 'Include at least one letter and one digit.'
-  }
+  const passwordError = validatePassword(password)
+  if (passwordError) errors.password = passwordError
 
   const nameLength = [...display_name].length
   if (nameLength < 1 || nameLength > 100) {
@@ -52,4 +46,14 @@ export function validateRegistration(
   }
 
   return errors
+}
+
+export function validatePassword(password: string): string | undefined {
+  if ([...password].length < 8) return 'Use at least 8 characters.'
+  if (new TextEncoder().encode(password).length > 72) {
+    return 'Use at most 72 bytes in UTF-8. Some characters use more than one byte.'
+  }
+  if (!/\p{L}/u.test(password) || !/\p{Nd}/u.test(password)) {
+    return 'Include at least one letter and one digit.'
+  }
 }

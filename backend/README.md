@@ -302,6 +302,69 @@ Future feature routers can be registered in `create_app()`. The WebSocket
 implementation remains a separate backlog item. Database credentials and the
 session secret are server-side environment variables, as required by ADR-0001.
 
+## Password reset and email
+
+For provider setup, production environment values, Docker overrides, and a
+delivery check, follow [the real email setup guide](../docs/guides/password-reset-email.md).
+
+Apply `alembic upgrade head` for revision `0005`, which creates the RLS-protected
+`password_reset_tokens` table. It holds one SHA-256 token hash and expiry per
+user; raw tokens are sent only by email. Requests serialize on the user row, and
+token consumption, bcrypt password replacement, and session-version increment
+commit together. Concurrent use succeeds once. Deleting a user removes its link.
+
+- `POST /auth/forgot-password`: `{"email":"ada@example.com"}` returns 202 with
+  the same generic message for existing and unknown accounts. Existing accounts
+  receive a cryptographically random 256-bit reset link expiring in 30 minutes.
+  Each new request replaces the previous link.
+- `POST /auth/reset-password`: `{"token":"<email token>","new_password":"fresh password 2"}`
+  returns 204, revokes all existing sessions, and clears the caller's cookie.
+  No automatic sign-in occurs. Invalid, used or expired tokens return 400.
+  Password rules match registration: at least 8 Unicode characters, at least one
+  letter and one decimal digit, at most 72 UTF-8 bytes.
+- Both endpoints require `Origin` to match the public request origin, set
+  `Cache-Control: no-store` even on errors, and omit submitted secrets from
+  validation responses. Invalid input returns 422, untrusted Origin 403,
+  throttled attempts 429 with `Retry-After`, and invalid server configuration 503.
+
+Set these server-only variables in the process environment (or the gitignored
+local `.env` loaded through `uvicorn --env-file .env`):
+
+| Variable | Meaning |
+|---|---|
+| `SMTP_HOST` | SMTP server hostname; required for recovery |
+| `SMTP_PORT` | Port 1–65535; defaults to 587, or 465 with `tls` |
+| `SMTP_SECURITY` | `starttls` (default), `tls` for implicit TLS, or `none` for local Mailpit |
+| `SMTP_USERNAME`, `SMTP_PASSWORD` | Optional paired credentials; required together for authenticated SMTP |
+| `SMTP_FROM` | Sender email address; required |
+| `FRONTEND_URL` | Public frontend origin, e.g. `https://app.example.com`; no path/query/fragment |
+
+TLS modes verify the SMTP server certificate. Use `none` only for local Mailpit.
+`FRONTEND_URL` requires HTTPS except for localhost/loopback development. Reset
+links are built from this configured origin, never a request Host header. Tokens
+are in the URL fragment so they are absent from HTTP logs and Referer headers.
+The reset page stores the token in `sessionStorage` for that tab, then removes
+the fragment. A refresh on the same tab can still submit it. The stored token
+is deleted after a successful reset or a rejected link.
+
+SMTP is optional for API startup, registration, and login. Missing/invalid mail
+settings return the same 503 for all recovery addresses. Delivery runs as an
+in-process background task after the generic response, with a 10-second SMTP
+timeout. A delivery error is logged without an address, token, credentials or
+provider reply. A 202 confirms acceptance, not delivery; retry later or check the
+mail provider if no message arrives. This implementation has no durable email
+queue or automatic delivery retry; configure a real provider and verify delivery
+before deployment.
+
+Recovery requests are limited to 5 per normalized email per 15 minutes, counting
+known and unknown addresses equally. Token submissions are limited to 5 per
+token hash per 15 minutes. With `RATE_LIMIT_TRUST_CLIENT_IP=true`, both also
+limit by verified client IP. Enable that only after configuring a trusted proxy
+as described above. Limits are in-process and require the documented single
+worker; use shared rate-limit state before scaling. Invalid random tokens do not
+run bcrypt. Expired rows are replaced on the next recovery request, so storage
+is bounded to one row per account.
+
 ## Workspace members and roles (SCRUM-49/50)
 
 All member endpoints use the verified session and current database membership,

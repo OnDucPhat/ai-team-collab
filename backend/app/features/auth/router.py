@@ -3,6 +3,7 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from sqlalchemy import update
 from sqlalchemy.orm import Session
 
 from app.core.database import get_session
@@ -159,9 +160,13 @@ def logout(request: Request, response: Response, session: DatabaseSession) -> No
     # Bump session_version so any copy of the current token stops verifying.
     identity = getattr(request.state, "current_user", None)
     if isinstance(identity, AuthenticatedUser):
-        user = session.get(User, identity.id)
-        if user is not None:
-            user.session_version += 1
-            session.commit()
+        # Increment the persisted value so a delayed logout cannot overwrite
+        # session revocations committed by a concurrent password reset.
+        session.execute(
+            update(User)
+            .where(User.id == identity.id)
+            .values(session_version=User.session_version + 1)
+        )
+        session.commit()
     clear_session_cookie(response)
     response.headers["Cache-Control"] = "no-store"

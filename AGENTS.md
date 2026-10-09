@@ -15,6 +15,8 @@ repository owner.
 - The frontend never reads or writes Supabase tables, and never ships a Supabase key.
   All persistence goes through the backend HTTP API.
 - The frontend shares no code with the backend. The only contract is the HTTP API.
+- Preserve the public Host in the `/auth` and `/users` development proxies so
+  the backend can validate same-origin writes.
 - Never commit a `.env` file.
 - Record a new frontend stack decision as a new ADR in `docs/adr/`.
 
@@ -80,8 +82,9 @@ frontend/src/
 - Put a type next to the code that uses it. Move it to a shared file only when a
   second folder needs it.
 - Every `<button>` states its `type`. "Create workspace" links to `/register`.
-- "Sign in" links to `/login`. Password recovery and Google/Microsoft sign-in
-  stay unavailable until a task adds their backend contracts.
+- "Sign in" links to `/login`. Password recovery uses `/forgot-password` and
+  `/reset-password` through the backend API. Google/Microsoft sign-in stays
+  unavailable until a task adds its backend contracts.
 
 ## Styling (Tailwind CSS v4)
 

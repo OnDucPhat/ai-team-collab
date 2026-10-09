@@ -1,5 +1,6 @@
 import { Route, Routes } from 'react-router'
 import { LoginPage } from '@/features/auth/LoginPage'
+import { PasswordResetPage } from '@/features/auth/PasswordResetPage'
 import { ProfilePage } from '@/features/profile/ProfilePage'
 import { LandingPage } from '@/features/landing/LandingPage'
 import { WorkspacesPage } from '@/features/workspaces/WorkspacesPage'
@@ -11,6 +12,14 @@ export function App() {
       <Route path="/" element={<LandingPage />} />
       <Route path="/profile" element={<ProfilePage />} />
       <Route path="/login" element={<LoginPage />} />
+      <Route
+        path="/forgot-password"
+        element={<PasswordResetPage key="request" mode="request" />}
+      />
+      <Route
+        path="/reset-password"
+        element={<PasswordResetPage key="reset" mode="reset" />}
+      />
       <Route path="/register" element={<LoginPage initialMode="register" />} />
       <Route path="/app/workspaces" element={<WorkspacesPage />} />
       <Route

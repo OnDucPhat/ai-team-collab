@@ -48,6 +48,8 @@ afterAll(async () => {
 
 it.each([
   ['/auth/login', 'POST', '{}'],
+  ['/auth/forgot-password', 'POST', '{}'],
+  ['/auth/reset-password', 'POST', '{}'],
   ['/workspaces/team-id', 'PATCH', '{"name":"New name"}'],
   ['/workspaces/team-id', 'DELETE', undefined],
   ['/users/me', 'PATCH', '{}'],
