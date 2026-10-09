@@ -312,9 +312,10 @@ local `.env` loaded through `uvicorn --env-file .env`):
 TLS modes verify the SMTP server certificate. Use `none` only for local Mailpit.
 `FRONTEND_URL` requires HTTPS except for localhost/loopback development. Reset
 links are built from this configured origin, never a request Host header. Tokens
-are in the URL fragment so they are absent from HTTP logs and Referer headers;
-the frontend removes the fragment after reading it. Reloading that cleaned URL
-requires reopening the link from the email.
+are in the URL fragment so they are absent from HTTP logs and Referer headers.
+The reset page stores the token in `sessionStorage` for that tab, then removes
+the fragment. A refresh on the same tab can still submit it. The stored token
+is deleted after a successful reset or a rejected link.
 
 SMTP is optional for API startup, registration, and login. Missing/invalid mail
 settings return the same 503 for all recovery addresses. Delivery runs as an

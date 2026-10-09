@@ -4,7 +4,10 @@ import { MemoryRouter } from 'react-router'
 import { afterEach, expect, it, vi } from 'vitest'
 import { App } from '@/app/App'
 
-afterEach(() => vi.unstubAllGlobals())
+afterEach(() => {
+  vi.unstubAllGlobals()
+  sessionStorage.clear()
+})
 
 it('requests a reset email and shows a generic confirmation', async () => {
   vi.stubGlobal(
@@ -79,6 +82,42 @@ it('offers a new link when the token is missing or rejected', async () => {
   expect(
     screen.getByRole('link', { name: 'Request a new link' }),
   ).toHaveAttribute('href', '/forgot-password')
+})
+
+it('submits the same token after the fragment is cleared and the page opens again', async () => {
+  const token = 'A'.repeat(43)
+  const fetcher = vi.fn().mockResolvedValue(new Response(null, { status: 204 }))
+  vi.stubGlobal('fetch', fetcher)
+  const user = userEvent.setup()
+  const first = render(
+    <MemoryRouter initialEntries={[`/reset-password#token=${token}`]}>
+      <App />
+    </MemoryRouter>,
+  )
+  expect(screen.getByLabelText('New password', { exact: true })).toBeVisible()
+  first.unmount()
+
+  render(
+    <MemoryRouter initialEntries={['/reset-password']}>
+      <App />
+    </MemoryRouter>,
+  )
+  await user.type(
+    screen.getByLabelText('New password', { exact: true }),
+    'new password 2',
+  )
+  await user.type(
+    screen.getByLabelText('Confirm new password'),
+    'new password 2',
+  )
+  await user.click(screen.getByRole('button', { name: 'Reset password' }))
+  expect(fetcher).toHaveBeenCalledWith(
+    expect.stringContaining('/auth/reset-password'),
+    expect.objectContaining({
+      body: JSON.stringify({ token, new_password: 'new password 2' }),
+    }),
+  )
+  expect(sessionStorage.getItem('password-reset-token')).toBeNull()
 })
 
 it('keeps the request form available after a network error', async () => {

@@ -7,17 +7,34 @@ import { validateLogin } from './login'
 import { validatePassword } from './registration'
 import { submitPasswordReset } from './passwordResetApi'
 
+const RESET_TOKEN_KEY = 'password-reset-token'
+const TOKEN_PATTERN = /^[A-Za-z0-9_-]{43}$/u
+
+function readResetToken(hash: string): string {
+  const fromHash = new URLSearchParams(hash.slice(1)).get('token')
+  if (fromHash !== null) {
+    if (TOKEN_PATTERN.test(fromHash)) {
+      sessionStorage.setItem(RESET_TOKEN_KEY, fromHash)
+      return fromHash
+    }
+    sessionStorage.removeItem(RESET_TOKEN_KEY)
+    return ''
+  }
+  const stored = sessionStorage.getItem(RESET_TOKEN_KEY) ?? ''
+  return TOKEN_PATTERN.test(stored) ? stored : ''
+}
+
 type PasswordResetPageProps = { mode: 'request' | 'reset' }
 type FormErrors = { email?: string; password?: string; confirmation?: string }
 
 export function PasswordResetPage({ mode }: PasswordResetPageProps) {
   const location = useLocation()
   const navigate = useNavigate()
-  const [token] = useState(
-    () => new URLSearchParams(location.hash.slice(1)).get('token') ?? '',
+  const [token] = useState(() =>
+    mode === 'reset' ? readResetToken(location.hash) : '',
   )
   const [invalid, setInvalid] = useState(
-    mode === 'reset' && !/^[A-Za-z0-9_-]{43}$/u.test(token),
+    mode === 'reset' && !TOKEN_PATTERN.test(token),
   )
   const [email, setEmail] = useState('')
   const [password, setPassword] = useState('')
@@ -77,10 +94,12 @@ export function PasswordResetPage({ mode }: PasswordResetPageProps) {
     request.current = null
     setBusy(false)
     if (result.ok) {
+      if (mode === 'reset') sessionStorage.removeItem(RESET_TOKEN_KEY)
       setPassword('')
       setConfirmation('')
       setComplete(true)
     } else if (mode === 'reset' && result.status === 400) {
+      sessionStorage.removeItem(RESET_TOKEN_KEY)
       setPassword('')
       setConfirmation('')
       setInvalid(true)
