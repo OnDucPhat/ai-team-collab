@@ -264,8 +264,8 @@ workspaces without a development bypass or browser-supplied user ID.
 
 ### Scope
 
-This slice implements creation and listing only. Workspace update/delete,
-invitations, role management, and channels are separate stories. The frontend
+This slice implements creation and listing. Member roles are documented below;
+workspace update/delete, invitations, and channels are separate stories. The frontend
 route is `/app/workspaces`; it requires an authenticated session.
 
 Future feature routers can be registered in `create_app()`. The WebSocket
@@ -333,6 +333,62 @@ as described above. Limits are in-process and require the documented single
 worker; use shared rate-limit state before scaling. Invalid random tokens do not
 run bcrypt. Expired rows are replaced on the next recovery request, so storage
 is bounded to one row per account.
+
+## Workspace members and roles (SCRUM-49/50)
+
+All member endpoints use the verified session and current database membership,
+following ADR-0003. They return `Cache-Control: no-store`; writes require a matching
+browser Origin. The `/workspaces` proxy preserves the public Host.
+
+- `GET /workspaces/{id}/members`: any member may read. Returns
+  `{workspace: {id, name}, current_user_id, members: [...]}`. Each member has
+  `user_id`, `display_name`, `role`, and `joined_at`, ordered by `joined_at` then
+  `user_id`. Private account fields are excluded.
+- `PATCH /workspaces/{id}/members/{userId}`: owner-only, with exactly
+  `{"role": "owner" | "admin" | "member"}`. Returns the updated member (200).
+  A caller cannot change their own role or create a membership this way.
+- `DELETE /workspaces/{id}/members/{userId}`: an admin may remove a member;
+  an owner may remove an admin or member. Returns empty 204. Self-removal uses
+  the dedicated `/me` route. Accounts and other workspaces are preserved.
+- `DELETE /workspaces/{id}/members/me`: leave as the authenticated user, returning
+  empty 204. The last owner receives 409 and must promote another member first.
+  Leaving does not log the user out; subsequent workspace requests return 404.
+- Missing/revoked session returns 401; insufficient permissions or a foreign/missing
+  Origin returns 403; a non-member or missing workspace/target returns 404; an
+  invalid payload returns 422. Last-owner violations return 409.
+
+Role changes, removal and leave lock the workspace first, then its membership rows
+in one transaction. Concurrent changes cannot remove the last owner.
+`created_by` is never authority and is preserved. No migration is needed.
+
+### Integration with SCRUM-47/48
+
+- The shared `authorization.py` helper is taken from SCRUM-47 at `af98314`, with
+  the same function contract and workspace-before-membership lock order. When #23
+  lands, preserve one helper and the explicit public-Host workspace proxy.
+- SCRUM-49 supplies the member-list API and page. SCRUM-48 remains responsible for
+  invitation creation/acceptance. Its accepted invitations must create `member`
+  memberships, and any membership mutation must follow the same lock order.
+- Until SCRUM-48 is available, automated tests populate memberships in a throwaway
+  PostgreSQL database. There is no production invite bypass or browser mock.
+- Self role changes and direct removal of another owner are rejected with 403.
+  To remove another owner, first change their role to admin/member. This conservative
+  rule is provisional until the owner-removal acceptance criteria are confirmed.
+  Jira acceptance criteria were unavailable;
+  reconcile these contracts with SCRUM-43/48 before full invitation-flow acceptance.
+- The members page owns its confirmation dialogs and API adapter, separate from
+  SCRUM-47's workspace rename/delete UI. When SCRUM-48 lands, reconcile the member
+  list contract/navigation and exercise invite -> accept -> role -> remove/leave.
+
+Files to review when integrating those stories (paths from the repository root):
+
+| Integration point | Files |
+|---|---|
+| Shared authorization and transaction lock order (47/48) | `backend/app/features/workspaces/authorization.py`, `members_service.py` in the same folder |
+| Member HTTP contract (48) | `backend/app/features/workspaces/members_router.py`, `members_schemas.py` in the same folder |
+| Public Host preservation (47) | `frontend/vite.config.ts`, `frontend/tests/profileProxy.test.ts` |
+| Member list, invitation entry point and navigation (48) | `frontend/src/features/workspaces/WorkspaceMembersPage.tsx`, `WorkspacesPage.tsx`, `membersApi.ts` in the same folder; `frontend/src/app/App.tsx` |
+| Permission, concurrency and interface regression coverage | `backend/tests/test_workspace_members.py`, `frontend/src/app/WorkspaceMembersFlow.test.tsx` |
 
 ## User profile (SCRUM-44)
 

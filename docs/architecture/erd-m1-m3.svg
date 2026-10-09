@@ -50,11 +50,12 @@
   <text class="h" x="730" y="104">workspaces</text>
   <text class="mod" x="928" y="104" text-anchor="end">M2</text>
   <text class="f" x="730" y="144">id</text><text class="tag" x="928" y="144" text-anchor="end">PK uuid</text>
-  <text class="f" x="730" y="168">name</text>
+  <text class="f" x="730" y="168">name</text><text class="tag" x="928" y="168" text-anchor="end">varchar(100)</text>
   <text class="f" x="730" y="192">created_by</text><text class="tag" x="928" y="192" text-anchor="end">FK</text>
   <text class="f" x="730" y="216">created_at</text>
   <text class="f" x="730" y="240">updated_at</text>
-  <text class="note" x="730" y="280">No owner_id. Owner is a role.</text>
+  <text class="note" x="730" y="276">No owner_id. Owner is a role.</text>
+  <text class="note" x="730" y="296">Name is not blank or spaces.</text>
 
   <rect x="1034" y="80" width="200" height="248" rx="12" fill="#f8fafc" stroke="#4338ca"/>
   <rect x="1034" y="80" width="200" height="36" rx="12" fill="#4338ca"/>
@@ -109,8 +110,8 @@
   <line class="line" x1="628" y1="168" x2="704" y2="168"/>
   <line class="line" x1="714" y1="162" x2="714" y2="174"/>
   <line class="line" x1="704" y1="168" x2="714" y2="168"/>
-  <rect x="636" y="132" width="52" height="16" fill="#ffffff"/>
-  <text class="rel" x="662" y="144" text-anchor="middle">of</text>
+  <rect x="628" y="148" width="76" height="16" fill="#ffffff"/>
+  <text class="rel" x="666" y="160" text-anchor="middle">cascades</text>
 
   <line class="line" x1="944" y1="168" x2="954" y2="168"/>
   <line class="line" x1="944" y1="162" x2="944" y2="174"/>
