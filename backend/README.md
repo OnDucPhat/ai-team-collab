@@ -1,5 +1,66 @@
 # Backend
 
+## Workspace invitations (SCRUM-48)
+
+Apply `alembic upgrade head` before running the API. Revision `0006` follows
+password-reset revision `0005`; it creates `invitations` with RLS enabled and no
+Data API policies. Only token hashes are persisted, never the emailed secret.
+Workspace deletion cascades invitations as well as memberships.
+
+- `POST /workspaces/{id}/invitations` accepts `{"email":"person@example.com"}`.
+  The current owner/admin membership is checked with the shared authorization
+  helper. Returns **202** when queued, **409** for an existing member or an active
+  pending invitation. Addresses are normalized like registration. New recipients
+  do not need an account yet.
+- An explicit `"resend":true` on that same request replaces a pending link,
+  invalidating the old token and renewing its seven-day lifetime. This also lets
+  administrators retry after failed email delivery. It cannot invite an existing
+  member. Expired invites can be replaced with a normal request.
+- `POST /workspaces/invitations/accept` accepts `{"token":"<emailed token>"}`.
+  Requires a current authenticated account with the invited email. Returns the
+  workspace using the existing workspace response contract. Joins as **member**;
+  a pre-existing higher role is never overwritten. Membership creation and token
+  consumption commit together. Replays, expired tokens, and deleted workspaces
+  return **400**; a different account returns **403** without consuming the invite.
+- Both endpoints require the normal same-origin/session checks. Missing identity
+  returns **401**, insufficient invitation permission **403**, and an invisible
+  workspace **404**. Validation errors do not echo tokens. Every response is
+  `Cache-Control: no-store`. Each endpoint allows five attempts per account per
+  15-minute window, plus the existing trusted-IP limit when configured. The
+  existing limiter is process-local; use one API worker until a shared limiter is
+  introduced.
+
+All invitation/membership mutations lock the workspace before child rows, matching
+SCRUM-47/49/50. A partial unique index enforces one pending invite per workspace
+and email. Concurrent issuance/acceptance, rollback, cascade, role checks, expiry,
+replay and subsequent member-list/leave access have database-backed tests.
+
+### Email and local verification
+
+Uses the password-reset SMTP settings and transport (`SMTP_HOST`, `SMTP_PORT`,
+`SMTP_SECURITY`, `SMTP_FROM`, optional username/password, and `FRONTEND_URL`). See
+[email setup](../docs/guides/password-reset-email.md). `FRONTEND_URL` must be a
+trusted origin serving both the SPA and API; the separate GitHub Pages staging
+origin does not yet support authenticated flows. No CORS/security bypass is added.
+
+Delivery currently uses the existing in-process background task, not a durable
+queue: 202 confirms queuing, **not delivery**. Provider failures log a generic
+message without recipient/token/SMTP details. Configure a real provider for
+deployment; local Compose captures mail at `http://localhost:8025`.
+
+1. Sign in as owner/admin, open **View members**, and enter an invitee email.
+2. Open the invitation in Mailpit. Links use `/accept-invitation#token=...` so the
+   secret stays out of HTTP access logs and Referer headers.
+3. Sign in/register with the matching email in the provided new tab, then return
+   to the invitation and explicitly accept. No GET request creates membership.
+4. Verify the workspace appears and its member list is available. The owner can
+   now manage the new member through the existing role/removal controls.
+
+Integration: synced from `develop` at `0e79284`, including #22–#25. Member listing
+and management stay owned by the merged SCRUM-49/50 code; invitations add a form
+to that page rather than a competing member API. Pending #26 is deployment-only;
+its migration startup command will pick up revision 0006 without another script.
+
 Sprint 1 FastAPI skeleton for SCRUM-29, the database setup for SCRUM-30, and
 user registration, login/session, and workspace creation/listing for SCRUM-46,
 following ADR-0001. Requires Python 3.12.

@@ -79,6 +79,11 @@ def send_reset_mail(settings: MailSettings, recipient: str, token: str) -> None:
         "Only the most recently requested link works.\n"
         "If you did not request this, you can ignore this email.\n"
     )
+    send_mail(settings, message)
+
+
+def send_mail(settings: MailSettings, message: EmailMessage) -> None:
+    """Use the same SMTP transport for recovery and workspace invitations."""
     try:
         if settings.security == "tls":
             server = smtplib.SMTP_SSL(
@@ -98,4 +103,4 @@ def send_reset_mail(settings: MailSettings, recipient: str, token: str) -> None:
     except (OSError, smtplib.SMTPException):
         # Delivery runs after the generic response. Never log tokens, addresses,
         # SMTP replies, or credentials; a transport error must not reveal users.
-        logger.error("Password reset email delivery failed.")
+        logger.error("Email delivery failed.")

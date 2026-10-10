@@ -62,6 +62,7 @@ it('shows real members, the current user and owner role controls', async () => {
     await screen.findByRole('heading', { name: 'Design team members' }),
   ).toBeVisible()
   expect(screen.getByText('Alice (you)')).toBeVisible()
+  expect(screen.getByRole('button', { name: 'Send invitation' })).toBeVisible()
   expect(screen.getByRole('combobox', { name: 'Role for Bob' })).toHaveValue(
     'admin',
   )
@@ -92,7 +93,9 @@ it('saves a role through the API then refreshes the membership list', async () =
   )
   await user.click(screen.getByRole('button', { name: 'Save role for Carol' }))
   await waitFor(() =>
-    expect(screen.getByRole('status')).toHaveTextContent('Role updated'),
+    expect(
+      screen.getByRole('status', { name: 'Member updates' }),
+    ).toHaveTextContent('Role updated'),
   )
   expect(fetch).toHaveBeenNthCalledWith(
     2,
@@ -114,6 +117,19 @@ it('does not show role controls to an admin', async () => {
   renderPage()
   await screen.findByRole('heading', { name: 'Design team members' })
   expect(screen.queryByRole('combobox')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Send invitation' })).toBeVisible()
+})
+
+it('does not offer invitations to a regular member', async () => {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn().mockResolvedValue(reply({ ...page, current_user_id: 'carol' })),
+  )
+  renderPage()
+  await screen.findByRole('heading', { name: 'Design team members' })
+  expect(
+    screen.queryByRole('button', { name: 'Send invitation' }),
+  ).not.toBeInTheDocument()
 })
 
 it.each([401, 404])(
@@ -259,7 +275,9 @@ it('removes a member only after confirmation and reloads the list', async () => 
     }),
   )
   await waitFor(() =>
-    expect(screen.getByRole('status')).toHaveTextContent('Member removed'),
+    expect(
+      screen.getByRole('status', { name: 'Member updates' }),
+    ).toHaveTextContent('Member removed'),
   )
   expect(screen.queryByText('Carol')).not.toBeInTheDocument()
   expect(fetch).toHaveBeenNthCalledWith(
