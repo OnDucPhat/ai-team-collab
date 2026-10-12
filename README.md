@@ -182,9 +182,23 @@ public Host/scheme for same-origin validation, and serve `/forgot-password` and
 `/reset-password` with `index.html`.
 The `/auth` Vite proxy also preserves the browser's public Host for these checks.
 
+## VPS staging (SCRUM-74)
+
+Frontend and backend run at https://qldapm-aiteamcollab.duckdns.org, with Supabase
+as the external PostgreSQL database. GitHub CI builds release artifacts and
+deploys develop only after frontend/backend, Docker and production smoke checks
+pass. PRs do not deploy. Manual CI dispatch can deploy the current develop commit
+with deploy_develop=true. The server uses Caddy HTTPS, static frontend files and
+a production API container; the local development Compose stack is not used.
+
+See [the VPS runbook](docs/guides/vps-deployment.md) for bootstrap, server-only
+secrets, restricted SSH, verification and application rollback. The workflow
+replaces GitHub Pages deployment. [ADR-0006](docs/adr/0006-vps-hosting.md) records
+the hosting decision.
+
 ## Branches
 
-- `main` is protected. It holds the history that ships to staging.
+- `main` is protected. It holds release history.
 - `develop` is protected. It is the integration branch.
 - Cut feature branches from `develop` and merge them back through a pull request.
 
@@ -205,6 +219,7 @@ Vite proxies `/users/*` to the backend, alongside `/auth` and `/workspaces`.
 The `/users` proxy preserves the browser's public Host, so profile writes need
 no separate origin allowlist. Production hosts must route `/users/*` to FastAPI
 before the SPA fallback, serve `/profile` with `index.html`, preserve cookies and
-the public Host/scheme, and keep `/health` on the frontend. Cloudinary settings
+the public Host/scheme. On the VPS, `/health` checks the backend and `/health.json`
+checks the frontend artifact. Cloudinary settings
 are server-only and documented in `backend/README.md`; uploads remain unavailable
 until those credentials are provided.

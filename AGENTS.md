@@ -52,6 +52,20 @@ grep -q '"status":"ok"' dist/health.json
 If you change a command, a script, or a CI step, update `README.md` and this file in
 the same pull request.
 
+## VPS deployment checks (SCRUM-74)
+
+- Deployment is authorized for the VPS; frontend/backend share HTTPS and the
+  database stays on Supabase. Follow docs/guides/vps-deployment.md.
+- CI runs `python -m unittest discover -s deployment/tests`,
+  `ruff check --isolated --select E,F,I,UP deployment`, and
+  `ruff format --check deployment`. It builds deployment/Dockerfile.backend and
+  runs `bash deployment/tests/smoke.sh IMAGE` with disposable PostgreSQL and a
+  built frontend in bundle/frontend. Never run these database tests on Supabase.
+- Auto-deploy only develop after all CI jobs pass. Manual deployment always
+  builds the current develop commit. Do not deploy PR/fork application code.
+- Keep credentials on the VPS or in encrypted GitHub secrets; pin SSH host keys.
+  Update the root-owned receiver separately from application release bundles.
+
 ## Frontend structure
 
 ```
