@@ -208,9 +208,10 @@ jobs:
           set -euo pipefail
           umask 077
           install -d -m 700 "$HOME/.ssh"
-          printf '%s\n' "$VPS_SSH_KEY" > "$HOME/.ssh/qldapm_deploy"
-          printf '%s\n' "$VPS_KNOWN_HOSTS" > "$HOME/.ssh/known_hosts"
+          printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' > "$HOME/.ssh/qldapm_deploy"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
           trap 'rm -f "$HOME/.ssh/qldapm_deploy"' EXIT
+          ssh-keygen -y -f "$HOME/.ssh/qldapm_deploy" > /dev/null
           ssh -o BatchMode=yes -o StrictHostKeyChecking=yes \
             -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
             -i "$HOME/.ssh/qldapm_deploy" -p "$VPS_PORT" \

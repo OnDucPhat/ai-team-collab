@@ -85,6 +85,8 @@ GitHub staging environment secrets: VPS_HOST, VPS_PORT, VPS_USER, VPS_SSH_KEY an
 VPS_KNOWN_HOSTS. Pin the SSH host key observed during administrator bootstrap.
 Do not use ssh-keyscan on each run or disable host-key verification. Database,
 session and optional service secrets remain on the VPS, outside GitHub artifacts.
+The workflow normalizes Windows CRLF line endings and validates private-key
+format without printing key material before connecting.
 
 The staging environment permits only develop. During initial verification, the
 setup branch is allowed temporarily for the manual bootstrap; remove that rule
