@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { Button } from '@/components/Button'
 import { WorkspaceMemberRow } from './components/WorkspaceMemberRow'
 import { MembershipConfirmation } from './components/MembershipConfirmation'
+import { InviteMembers } from './InviteMembers'
 import {
   changeMemberRole,
   listMembers,
@@ -188,7 +189,11 @@ function MembersContent({ workspaceId }: { workspaceId: string }) {
         >
           {data ? `${data.workspace.name} members` : 'Workspace members'}
         </h1>
-        <p role="status" className="mt-4 text-sm text-muted">
+        <p
+          role="status"
+          aria-label="Member updates"
+          className="mt-4 text-sm text-muted"
+        >
           {state === 'loading' ? 'Loading members…' : notice}
         </p>
         {error && (
@@ -219,6 +224,19 @@ function MembersContent({ workspaceId }: { workspaceId: string }) {
         )}
         {state === 'ready' && data && (
           <>
+            {(currentRole === 'owner' || currentRole === 'admin') && (
+              <InviteMembers
+                workspaceId={workspaceId}
+                onAccessError={(status) => {
+                  if (!showAccessError(new MemberRequestError(status))) {
+                    void refresh(
+                      '',
+                      'Your permissions may have changed. Review the updated member list.',
+                    )
+                  }
+                }}
+              />
+            )}
             <div className="mt-8 flex flex-wrap items-center justify-between gap-4">
               <p className="text-sm text-muted">
                 {data.members.length} members · Your role: {currentRole}

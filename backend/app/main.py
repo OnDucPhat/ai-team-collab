@@ -13,6 +13,7 @@ from app.features.auth.router import router as auth_router
 from app.features.auth.session import session_identity_middleware
 from app.features.health.router import router as health_router
 from app.features.profile.router import router as profile_router
+from app.features.workspaces.invitations_router import router as invitations_router
 from app.features.workspaces.members_router import router as members_router
 from app.features.workspaces.router import router as workspaces_router
 
@@ -38,6 +39,7 @@ def create_app() -> FastAPI:
     application.include_router(reset_router)
     application.include_router(profile_router)
     application.include_router(workspaces_router)
+    application.include_router(invitations_router)
     application.include_router(members_router)
     return application
 

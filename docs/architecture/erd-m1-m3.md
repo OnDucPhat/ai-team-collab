@@ -19,4 +19,10 @@ There is no `workspaces.owner_id`. The owner is the `owner` role on `workspace_m
 
 An invitation address is not a foreign key. The person may not have an account yet. One pending invite is allowed per workspace and email.
 
+Revision `0006` implements the diagram's invitation `token` as a unique SHA-256
+`token_hash`, not a plaintext secret. Status is `pending`, `accepted`, or `expired`;
+replaced links are expired. Links expire after seven days and acceptance is bound
+to the authenticated user's normalized email. Deleting a workspace cascades its
+invitations. The pending-email unique index applies only to `status = 'pending'`.
+
 `role`, `visibility`, and invitation `status` are check constraints. The sets are closed, so a lookup table adds a join and no new fact. `archived_at` null means the channel is active. Primary keys are `uuid`.

@@ -105,6 +105,18 @@ the public Host; deployment proxies must preserve the public Host and scheme too
 No database migration is required beyond the existing history. See the
 [backend contract](backend/README.md#edit-and-delete-workspaces-scrum-47).
 
+### Invite members (SCRUM-48)
+
+Open **View members** from a workspace card. Owners/admins can send an email
+invitation; the recipient signs in or registers with the matching email, then
+accepts at `/accept-invitation`. Acceptance joins as a member and works with the
+existing member-list, role-change, removal and leave controls. Links expire after
+seven days and can be used once. Explicit resend replaces the previous link.
+
+Apply migration `0006` and configure the existing SMTP settings. Local email is
+captured in Mailpit; no external provider is needed for local testing. See the
+[invitation contract and walkthrough](backend/README.md#workspace-invitations-scrum-48).
+
 ## Backend
 
 Workspace members are available at `/app/workspaces/:workspaceId/members`, linked
