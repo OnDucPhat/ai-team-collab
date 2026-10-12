@@ -49,11 +49,11 @@ import urllib.request
 base='http://127.0.0.1:8080'
 jar=http.cookiejar.CookieJar()
 client=urllib.request.build_opener(urllib.request.HTTPCookieProcessor(jar))
-def request(path,body=None,origin=None,extra_headers=None):
+def request(path,body=None,origin=None,extra_headers=None,method=None):
     headers={'Content-Type':'application/json'}
     if origin: headers['Origin']=origin
     if extra_headers: headers.update(extra_headers)
-    return client.open(urllib.request.Request(base+path,data=json.dumps(body).encode() if body is not None else None,headers=headers))
+    return client.open(urllib.request.Request(base+path,data=json.dumps(body).encode() if body is not None else None,headers=headers,method=method))
 for path in ['/','/login','/register','/profile','/forgot-password','/reset-password']:
     assert b'<html' in request(path).read()
 assert json.load(request('/health'))=={'service':'backend','status':'ok'}
@@ -64,11 +64,12 @@ assert request('/auth/register',user).status==201
 assert request('/auth/login',{'email':user['email'],'password':user['password']}).status==200
 assert json.load(request('/auth/session'))['email']==user['email']
 # Exercise same-origin writes through the real proxy, including spoofed scheme.
-assert request('/workspaces',{'name':'Deployment check'},base).status==201
-assert request('/workspaces',{'name':'Forwarded headers check'},base,
-               {'X-Forwarded-Proto':'https','X-Forwarded-Host':'attacker.example'}).status==201
+workspace=json.load(request('/workspaces',{'name':'Deployment check'},base))
+path='/workspaces/'+workspace['id']
+assert request(path,{'name':'Forwarded headers check'},base,
+               {'X-Forwarded-Proto':'https','X-Forwarded-Host':'attacker.example'},'PATCH').status==200
 try:
-    request('/workspaces',{'name':'Must fail'},'https://attacker.example')
+    request(path,{'name':'Must fail'},'https://attacker.example',method='PATCH')
 except urllib.error.HTTPError as error:
     assert error.code==403
 else:
