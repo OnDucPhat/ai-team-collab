@@ -1,5 +1,7 @@
 #!/bin/bash
 set -euo pipefail
+script_dir=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+python3 "$script_dir/configure_firewall.py" --check
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
 apt-get install -y -qq ca-certificates curl gnupg ufw python3
@@ -25,10 +27,7 @@ id qldapm-deploy >/dev/null 2>&1 || useradd --create-home --shell /bin/bash qlda
 install -d -m 700 -o qldapm-deploy -g qldapm-deploy /home/qldapm-deploy/.ssh
 install -d -m 755 /opt/qldapm /opt/qldapm/releases
 install -d -m 700 /opt/qldapm/secrets /opt/qldapm/backups
-ufw allow 24700/tcp
-ufw allow 80/tcp
-ufw allow 443/tcp
-ufw --force enable
+python3 "$script_dir/configure_firewall.py"
 printf '\nBOOTSTRAP OK\n'
 docker --version
 caddy version

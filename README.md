@@ -195,6 +195,9 @@ See [the VPS runbook](docs/guides/vps-deployment.md) for bootstrap, server-only
 secrets, restricted SSH, verification and application rollback. The workflow
 replaces GitHub Pages deployment. [ADR-0006](docs/adr/0006-vps-hosting.md) records
 the hosting decision.
+Provisioning preserves verified SSH listener ports before enabling the firewall.
+Auto-deployed migrations must remain compatible with the serving and previous
+retained app; incompatible changes require a separate maintenance plan.
 
 ## Branches
 

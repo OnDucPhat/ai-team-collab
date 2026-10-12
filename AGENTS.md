@@ -65,6 +65,15 @@ the same pull request.
   builds the current develop commit. Do not deploy PR/fork application code.
 - Keep credentials on the VPS or in encrypted GitHub secrets; pin SSH host keys.
   Update the root-owned receiver separately from application release bundles.
+- Provisioning must confirm and allow every active SSH listening port before
+  enabling UFW. Do not assume a fresh VPS listens on port 24700. Abort if the
+  current SSH connection port cannot be confirmed or an allow rule fails.
+- Every migration in an automatic deployment must remain compatible with the
+  currently serving app and the previous retained app used for rollback. Include
+  compatibility evidence in the migration PR. Use expand/contract across releases;
+  destructive or incompatible changes require a separate maintenance plan and
+  must not enter this automatic deployment path. Backup is not proof of rollback
+  compatibility; application rollback never automatically downgrades the database.
 
 ## Frontend structure
 

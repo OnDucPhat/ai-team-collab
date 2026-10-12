@@ -29,9 +29,18 @@ The old GitHub Pages workflow is removed. Render is not used.
 
 ## VPS bootstrap
 
-Run deployment/provision.sh as root on a fresh Ubuntu VPS. It installs official
-Docker and Caddy packages, a 2 GiB swap file, and firewall rules for SSH port 24700
-and HTTP/HTTPS. It keeps the SSH administrator login available. Caddy runs through
+Keep deployment/provision.sh and configure_firewall.py together and run the
+provision script as root on a fresh Ubuntu VPS. A read-only preflight checks the
+running SSH listeners and current connection before any provisioning changes.
+It installs official Docker and Caddy packages, a 2 GiB swap file, and firewall
+rules for every confirmed SSH port and HTTP/HTTPS. Before enabling UFW it checks
+SSH again and installs all allow rules; an unknown listener, disconnected current
+port or failed allow rule stops provisioning before enable. A fresh port-22 VPS
+keeps port 22; the current project VPS keeps port 24700. This script does not
+change sshd ports. Set VPS_PORT to the server's actual port and verify a second
+SSH connection before deliberately closing an old port.
+
+Caddy runs through
 systemd; the API container restarts unless stopped. Backend ports 8111/8112 bind
 only to 127.0.0.1. The public API is accessible through Caddy, which preserves Host,
 overwrites forwarded scheme/client headers and supports WebSockets.
@@ -93,6 +102,17 @@ setup branch is allowed temporarily for the manual bootstrap; remove that rule
 after the first successful deployment. Other branches cannot access these secrets.
 
 ## Activation and rollback
+
+Every automatically deployed Alembic migration must support the app that is
+still serving during migration and the previous retained app that can be rolled
+back afterward. Each migration PR must state how reads/writes from those versions
+remain valid and include compatibility test evidence on a disposable database.
+Use expand/contract: add optional/defaulted fields first, deploy consumers, and
+remove old fields only in a later separately planned release after the rollback
+window closes. Renames, drops, new mandatory fields without defaults and tighter
+constraints can break an old app; incompatible changes are excluded from this
+automatic pipeline and require a reviewed maintenance/recovery plan. A successful
+backup or migration test alone does not prove old-app compatibility.
 
 The receiver takes a deployment lock, loads the tagged image, checks its commit
 label, saves a private database backup, applies alembic upgrade head, and starts
