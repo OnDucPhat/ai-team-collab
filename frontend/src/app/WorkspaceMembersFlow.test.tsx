@@ -372,3 +372,10 @@ it('handles a concurrent last-owner conflict without claiming success', async ()
   )
   expect(screen.getByRole('button', { name: 'Leave workspace' })).toBeDisabled()
 })
+
+vi.mock('@/features/workspaces/workspacePreferences', () => ({
+  getDefaultWorkspace: async () => null,
+  setDefaultWorkspace: async (id: string | null) => id,
+  workspacePath: (id: string) =>
+    `/app/workspaces/${encodeURIComponent(id)}/members`,
+}))

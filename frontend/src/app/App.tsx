@@ -1,3 +1,4 @@
+import { WorkspaceLoginRoute } from './WorkspaceLoginRoute'
 import { Route, Routes } from 'react-router'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { PasswordResetPage } from '@/features/auth/PasswordResetPage'
@@ -12,7 +13,7 @@ export function App() {
     <Routes>
       <Route path="/" element={<LandingPage />} />
       <Route path="/profile" element={<ProfilePage />} />
-      <Route path="/login" element={<LoginPage />} />
+      <Route path="/login" element={<WorkspaceLoginRoute />} />
       <Route
         path="/forgot-password"
         element={<PasswordResetPage key="request" mode="request" />}

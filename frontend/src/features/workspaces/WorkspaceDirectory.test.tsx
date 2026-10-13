@@ -16,22 +16,20 @@ it('shows metadata, filters Unicode names and sorts the visible directory', asyn
   }
   vi.stubGlobal(
     'fetch',
-    vi
-      .fn()
-      .mockResolvedValue(
-        new Response(
-          JSON.stringify([
-            workspace,
-            {
-              ...workspace,
-              id: '2',
-              name: 'Đội Alpha',
-              role: 'member',
-              updated_at: '2026-10-03T00:00:00Z',
-            },
-          ]),
-        ),
+    vi.fn().mockResolvedValue(
+      new Response(
+        JSON.stringify([
+          workspace,
+          {
+            ...workspace,
+            id: '2',
+            name: 'Đội Alpha',
+            role: 'member',
+            updated_at: '2026-10-03T00:00:00Z',
+          },
+        ]),
       ),
+    ),
   )
   const user = userEvent.setup()
   render(<WorkspacesPage />)
@@ -56,3 +54,10 @@ it('shows metadata, filters Unicode names and sorts the visible directory', asyn
   await user.click(screen.getByRole('button', { name: 'Clear search' }))
   expect(screen.getByRole('heading', { name: 'Zebra' })).toBeVisible()
 })
+
+vi.mock('@/features/workspaces/workspacePreferences', () => ({
+  getDefaultWorkspace: async () => null,
+  setDefaultWorkspace: async (id: string | null) => id,
+  workspacePath: (id: string) =>
+    `/app/workspaces/${encodeURIComponent(id)}/members`,
+}))

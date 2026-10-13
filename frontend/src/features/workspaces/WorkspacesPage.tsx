@@ -1,6 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button } from '@/components/Button'
 import { buttonStyles } from '@/components/buttonStyles'
+import { useWorkspaceDefault } from './useWorkspaceDefault'
+import { WorkspaceSwitcher } from './WorkspaceSwitcher'
 import { WorkspaceDirectory } from './WorkspaceDirectory'
 import { WorkspaceActions } from './WorkspaceActions'
 import {
@@ -23,9 +25,25 @@ export function WorkspacesPage() {
   const inputRef = useRef<HTMLInputElement>(null)
   const listTitleRef = useRef<HTMLHeadingElement>(null)
   const submitting = useRef(false)
+  const loadController = useRef<AbortController | null>(null)
+
+  const onUnauthorized = useCallback(() => {
+    loadController.current?.abort()
+    setWorkspaces([])
+    setState('unauthorized')
+  }, [])
+
+  const {
+    defaultId,
+    disabled,
+    error: defaultError,
+    retry: retryDefault,
+    select,
+  } = useWorkspaceDefault(onUnauthorized)
 
   useEffect(() => {
     const controller = new AbortController()
+    loadController.current = controller
     listWorkspaces(controller.signal).then(
       (items) => {
         if (controller.signal.aborted) return
@@ -45,6 +63,7 @@ export function WorkspacesPage() {
   }, [attempt])
 
   function retry() {
+    retryDefault()
     setState('loading')
     setAttempt((value) => value + 1)
   }
@@ -90,11 +109,14 @@ export function WorkspacesPage() {
       <header className="border-b border-line px-6 py-5">
         <nav
           aria-label="Workspace navigation"
-          className="mx-auto flex max-w-7xl items-center justify-between gap-4"
+          className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4"
         >
           <a href="/" className="text-xl font-bold tracking-tight">
             6Agents
           </a>
+          {state === 'ready' && (
+            <WorkspaceSwitcher onUnauthorized={onUnauthorized} />
+          )}
           <span className="hidden text-sm text-muted sm:inline">
             Your team, in one place
           </span>
@@ -153,7 +175,7 @@ export function WorkspacesPage() {
           </section>
         )}
         {state === 'ready' && (
-          <div className="xl:grid-cols-[minmax(0,1fr)_300px] mt-10 grid gap-10">
+          <div className="mt-10 grid gap-10">
             <section aria-labelledby="workspace-list-title" className="min-w-0">
               <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
                 <h2
@@ -172,36 +194,70 @@ export function WorkspacesPage() {
                   Refresh list
                 </button>
               </div>
+              {defaultError && (
+                <div className="mb-4 rounded-lg border border-line p-4">
+                  <p role="alert">{defaultError}</p>
+                  <button
+                    type="button"
+                    onClick={retryDefault}
+                    className="mt-2 min-h-11 font-semibold text-accent-text"
+                  >
+                    Reload default workspace
+                  </button>
+                </div>
+              )}
+
               <WorkspaceDirectory
                 workspaces={workspaces}
                 renderActions={(workspace) => (
-                  <WorkspaceActions
-                    workspace={workspace}
-                    onUpdated={(updated) => {
-                      setWorkspaces((items) =>
-                        items.map((item) =>
-                          item.id === updated.id ? updated : item,
-                        ),
-                      )
-                      setNotice(`Workspace renamed to ${updated.name}.`)
-                    }}
-                    onDeleted={(id) => {
-                      setWorkspaces((items) =>
-                        items.filter((item) => item.id !== id),
-                      )
-                      setNotice(`${workspace.name} deleted.`)
-                      listTitleRef.current?.focus()
-                    }}
-                    onUnauthorized={() => {
-                      setWorkspaces([])
-                      setState('unauthorized')
-                    }}
-                  />
+                  <>
+                    <div className="mb-3">
+                      {defaultId === workspace.id && (
+                        <p className="mb-2 text-xs font-semibold text-accent-text">
+                          Default workspace
+                        </p>
+                      )}
+                      <button
+                        type="button"
+                        disabled={disabled}
+                        onClick={() =>
+                          void select(
+                            defaultId === workspace.id ? null : workspace.id,
+                          )
+                        }
+                        className="min-h-11 font-semibold text-accent-text disabled:opacity-50"
+                        aria-label={`${defaultId === workspace.id ? 'Clear default' : 'Set default'} for ${workspace.name}`}
+                      >
+                        {defaultId === workspace.id
+                          ? 'Clear default'
+                          : 'Set default'}
+                      </button>
+                    </div>
+                    <WorkspaceActions
+                      workspace={workspace}
+                      onUpdated={(updated) => {
+                        setWorkspaces((items) =>
+                          items.map((item) =>
+                            item.id === updated.id ? updated : item,
+                          ),
+                        )
+                        setNotice(`Workspace renamed to ${updated.name}.`)
+                      }}
+                      onDeleted={(id) => {
+                        setWorkspaces((items) =>
+                          items.filter((item) => item.id !== id),
+                        )
+                        setNotice(`${workspace.name} deleted.`)
+                        listTitleRef.current?.focus()
+                      }}
+                      onUnauthorized={onUnauthorized}
+                    />
+                  </>
                 )}
               />
             </section>
             <section
-              className="self-start rounded-2xl border border-line p-6"
+              className="max-w-xl self-start rounded-2xl border border-line p-6"
               aria-labelledby="workspace-create-title"
             >
               <h2 id="workspace-create-title" className="text-xl font-semibold">

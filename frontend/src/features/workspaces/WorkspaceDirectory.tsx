@@ -77,7 +77,6 @@ export function WorkspaceDirectory({
       ) : (
         <div
           className="max-w-full overflow-x-auto rounded-xl border border-line"
-          tabIndex={0}
           role="region"
           aria-label="Scrollable workspace directory"
         >
