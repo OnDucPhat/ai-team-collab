@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button } from '@/components/Button'
 import { buttonStyles } from '@/components/buttonStyles'
+import { WorkspaceDirectory } from './WorkspaceDirectory'
 import { WorkspaceActions } from './WorkspaceActions'
 import {
   createWorkspace,
@@ -10,7 +11,6 @@ import {
 } from './workspacesApi'
 
 type LoadState = 'loading' | 'ready' | 'unauthorized' | 'error'
-const roleLabels = { owner: 'Owner', admin: 'Admin', member: 'Member' } as const
 
 export function WorkspacesPage() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
@@ -90,7 +90,7 @@ export function WorkspacesPage() {
       <header className="border-b border-line px-6 py-5">
         <nav
           aria-label="Workspace navigation"
-          className="mx-auto flex max-w-5xl items-center justify-between gap-4"
+          className="mx-auto flex max-w-7xl items-center justify-between gap-4"
         >
           <a href="/" className="text-xl font-bold tracking-tight">
             6Agents
@@ -106,7 +106,7 @@ export function WorkspacesPage() {
           </a>
         </nav>
       </header>
-      <main className="mx-auto max-w-5xl px-6 py-12 sm:py-16">
+      <main className="mx-auto max-w-7xl px-6 py-12 sm:py-16">
         <p className="mb-3 text-sm font-semibold text-accent-text">
           TEAM COLLABORATION
         </p>
@@ -153,7 +153,7 @@ export function WorkspacesPage() {
           </section>
         )}
         {state === 'ready' && (
-          <div className="mt-10 grid gap-10 md:grid-cols-[1fr_340px]">
+          <div className="xl:grid-cols-[minmax(0,1fr)_300px] mt-10 grid gap-10">
             <section aria-labelledby="workspace-list-title" className="min-w-0">
               <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
                 <h2
@@ -172,60 +172,33 @@ export function WorkspacesPage() {
                   Refresh list
                 </button>
               </div>
-              {workspaces.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-line p-8">
-                  <h3 className="text-lg font-semibold">No workspaces yet.</h3>
-                  <p className="mt-3 leading-relaxed text-muted">
-                    Create your first workspace to give your team a place to get
-                    started.
-                  </p>
-                </div>
-              ) : (
-                <ul className="space-y-4">
-                  {workspaces.map((workspace) => (
-                    <li
-                      key={workspace.id}
-                      className="rounded-2xl border border-line p-6"
-                    >
-                      <h3 className="text-xl font-semibold wrap-anywhere">
-                        {workspace.name}
-                      </h3>
-                      <p className="mt-3 text-sm text-muted">
-                        {roleLabels[workspace.role]}
-                      </p>
-                      <a
-                        href={`/app/workspaces/${encodeURIComponent(workspace.id)}/members`}
-                        className="mt-4 inline-flex min-h-11 items-center font-semibold text-accent-text"
-                      >
-                        View members
-                        <span className="sr-only"> of {workspace.name}</span>
-                      </a>
-                      <WorkspaceActions
-                        workspace={workspace}
-                        onUpdated={(updated) => {
-                          setWorkspaces((items) =>
-                            items.map((item) =>
-                              item.id === updated.id ? updated : item,
-                            ),
-                          )
-                          setNotice(`Workspace renamed to ${updated.name}.`)
-                        }}
-                        onDeleted={(id) => {
-                          setWorkspaces((items) =>
-                            items.filter((item) => item.id !== id),
-                          )
-                          setNotice(`${workspace.name} deleted.`)
-                          listTitleRef.current?.focus()
-                        }}
-                        onUnauthorized={() => {
-                          setWorkspaces([])
-                          setState('unauthorized')
-                        }}
-                      />
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <WorkspaceDirectory
+                workspaces={workspaces}
+                renderActions={(workspace) => (
+                  <WorkspaceActions
+                    workspace={workspace}
+                    onUpdated={(updated) => {
+                      setWorkspaces((items) =>
+                        items.map((item) =>
+                          item.id === updated.id ? updated : item,
+                        ),
+                      )
+                      setNotice(`Workspace renamed to ${updated.name}.`)
+                    }}
+                    onDeleted={(id) => {
+                      setWorkspaces((items) =>
+                        items.filter((item) => item.id !== id),
+                      )
+                      setNotice(`${workspace.name} deleted.`)
+                      listTitleRef.current?.focus()
+                    }}
+                    onUnauthorized={() => {
+                      setWorkspaces([])
+                      setState('unauthorized')
+                    }}
+                  />
+                )}
+              />
             </section>
             <section
               className="self-start rounded-2xl border border-line p-6"
