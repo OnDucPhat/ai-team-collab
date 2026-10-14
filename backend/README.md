@@ -266,6 +266,54 @@ Configure the deployment provider's port if it differs from 8000. Use one worker
 to accommodate the planned in-process WebSocket room manager. Local Docker Compose
 is documented in the repository README. Staging deploy is a separate work item.
 
+## AI text provider (SCRUM-68)
+
+`app/features/ai/provider.py` exposes `TextProvider.generate_text(prompt,
+system_prompt=...)` and its `DeepSeekProvider` implementation. It returns text,
+reported model and optional token usage; `AIProviderError.code` is the stable
+failure contract. Load server settings with `load_ai_settings()`, then construct
+the provider. AI is not initialized at application startup.
+
+| Server variable | Default | Allowed values |
+|---|---|---|
+| `AI_ENABLED` | `false` | `true` / `false` |
+| `DEEPSEEK_API_KEY` | empty | Required when enabled; secret, never commit |
+| `DEEPSEEK_MODEL` | `deepseek-flash` | `deepseek-flash`, `deepseek-v4-pro` |
+| `AI_MAX_OUTPUT_TOKENS` | `1024` | Integer 1–4096 |
+| `AI_TIMEOUT_SECONDS` | `30` | Overall deadline, 1–60 seconds |
+
+Use backend environment variables or an ignored local `.env`; the frontend never
+receives the key. Combined system/user input is limited to 16,000 characters and
+response bodies to 128 KiB. The fixed endpoint is `https://api.deepseek.com/chat/completions`;
+thinking, redirects and environment proxies are disabled. See
+[the provider contract](https://api-docs.deepseek.com/api/create-chat-completion/)
+and [ADR-0005](../docs/adr/0005-ai-provider-deepseek.md).
+
+Error codes: `disabled`, `configuration`, `invalid_input`, `invalid_request`,
+`credentials`, `balance`, `rate_limit`, `timeout`, `unavailable`, `output_limit`,
+`content_filter`, and `invalid_response`. Incomplete output is not success.
+Errors contain neither keys nor provider replies. There are no automatic retries;
+a timeout does not prove DeepSeek stopped processing or charging the request.
+
+Run from `backend/` with the package installed:
+
+```bash
+pytest tests/test_ai_provider.py tests/test_ai_smoke.py
+python -m app.features.ai.smoke
+```
+
+The default smoke command is offline and ignores live credentials. After setting
+`AI_ENABLED=true` and `DEEPSEEK_API_KEY` in the backend environment, use
+`python -m app.features.ai.smoke --live` for one billable request with a fixed
+synthetic prompt. It prints only status, model and token counts; an error returns
+exit code 1. Use a small output budget for this connectivity check. Never put a
+real key in a command argument, Jira comment or frontend variable.
+
+This foundation has no new API route, database read, frontend UI or task write.
+Future feature handlers must verify channel access before supplying real context,
+and confirm suggestions with the user before creating a task. Summary/task quality
+needs a separate evaluation; connectivity alone is not that acceptance evidence.
+
 ## Backend structure
 
 ```text

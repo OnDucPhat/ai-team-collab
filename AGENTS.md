@@ -153,6 +153,17 @@ frontend/src/
 - For a visual change, check the page in a browser at 1440, 1024, 768, and 390px
   wide, in light and dark mode.
 
+## Backend AI provider checks (SCRUM-68)
+
+- DeepSeek credentials stay in the backend environment; never in Git, frontend
+  variables, logs, PR bodies or Jira comments.
+- From `backend/`, run `pytest tests/test_ai_provider.py tests/test_ai_smoke.py`
+  for provider regressions. `python -m app.features.ai.smoke` is an offline mock
+  check. `python -m app.features.ai.smoke --live` makes one billable synthetic
+  request using configured server environment variables; CI uses only mocks.
+- Future AI routes must verify channel access before sending real context.
+  Provider integration does not grant permission to access conversations or create tasks.
+
 ## Code style
 
 - Prettier formats all frontend files and sorts Tailwind classes. Run

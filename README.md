@@ -199,6 +199,17 @@ Provisioning preserves verified SSH listener ports before enabling the firewall.
 Auto-deployed migrations must remain compatible with the serving and previous
 retained app; incompatible changes require a separate maintenance plan.
 
+## AI provider foundation (SCRUM-68)
+
+The backend text adapter uses DeepSeek, selected by the Tech Lead. It is disabled
+by default and keeps the API key on the server. This foundation has no public AI
+endpoint or conversation/task UI yet. The backend README documents configuration,
+error handling and the mock/live smoke commands. The smoke command's default
+mode is offline; live mode sends only a fixed synthetic prompt.
+See [ADR-0005](docs/adr/0005-ai-provider-deepseek.md) for the integration boundary.
+
+SCRUM-68 does not configure hosting; VPS staging is documented above.
+
 ## Branches
 
 - `main` is protected. It holds release history.
