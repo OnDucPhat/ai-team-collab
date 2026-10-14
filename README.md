@@ -182,6 +182,17 @@ public Host/scheme for same-origin validation, and serve `/forgot-password` and
 `/reset-password` with `index.html`.
 The `/auth` Vite proxy also preserves the browser's public Host for these checks.
 
+## AI provider foundation (SCRUM-68)
+
+The backend text adapter uses DeepSeek, selected by the Tech Lead. It is disabled
+by default and keeps the API key on the server. This foundation has no public AI
+endpoint or conversation/task UI yet. The backend README documents configuration,
+error handling and the mock/live smoke commands. The smoke command's default
+mode is offline; live mode sends only a fixed synthetic prompt.
+See [ADR-0005](docs/adr/0005-ai-provider-deepseek.md) for the integration boundary.
+
+Deployment work is deferred by the team; this ticket does not configure hosting.
+
 ## Branches
 
 - `main` is protected. It holds the history that ships to staging.
