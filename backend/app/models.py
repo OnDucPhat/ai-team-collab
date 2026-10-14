@@ -1,11 +1,14 @@
 """Model registry: import all mapped entities for Alembic discovery."""
 
 from app.features.auth.models import PasswordResetToken, User
+from app.features.channels.models import Channel, ChannelMember
 from app.features.profile.models import UserAvatar
 from app.features.workspaces.invitation_models import Invitation
 from app.features.workspaces.models import Workspace, WorkspaceMember
 
 __all__ = [
+    "Channel",
+    "ChannelMember",
     "Invitation",
     "PasswordResetToken",
     "User",

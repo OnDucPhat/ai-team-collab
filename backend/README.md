@@ -336,6 +336,11 @@ app/
       authorization.py       Shared locked membership-role check (ADR-0003)
       service.py             Transactions and member-scoped queries
       router.py              Workspace HTTP endpoints
+    channels/
+      models.py              Channel and channel membership entities
+      schemas.py             Create/list contracts
+      service.py             Transactions and visibility-scoped queries
+      router.py              Channel HTTP endpoints
   models.py                  Registry of all models for Alembic discovery
 migrations/                  Versioned schema changes
 tests/                       API, service, lifecycle, and migration tests
@@ -529,6 +534,33 @@ Files to review when integrating those stories (paths from the repository root):
 | Public Host preservation (47) | `frontend/vite.config.ts`, `frontend/tests/profileProxy.test.ts` |
 | Member list, invitation entry point and navigation (48) | `frontend/src/features/workspaces/WorkspaceMembersPage.tsx`, `WorkspacesPage.tsx`, `membersApi.ts` in the same folder; `frontend/src/app/App.tsx` |
 | Permission, concurrency and interface regression coverage | `backend/tests/test_workspace_members.py`, `frontend/src/app/WorkspaceMembersFlow.test.tsx` |
+
+## Channels (visibility)
+
+Channels live inside a workspace and reuse the ADR-0003 membership check. Both
+endpoints return `Cache-Control: no-store`; the write requires a matching browser
+Origin.
+
+- `POST /workspaces/{id}/channels`: body `{"name": "general", "visibility":
+  "public" | "private"}`; returns HTTP 201 with `id`, `workspace_id`, `name`,
+  `visibility`, `created_by`, `created_at`, and `archived_at` (`null` while active).
+  **Admin or owner only** (member → 403). The creator is added as a channel member
+  in the same transaction, so a private channel always has at least its creator.
+  Names are trimmed to 1–100 Unicode characters; control characters (NUL, tabs,
+  newlines) and extra fields are rejected.
+- `GET /workspaces/{id}/channels`: any workspace member may read. Returns the
+  channels the caller may see — every `public` channel in the workspace plus the
+  `private` channels the caller belongs to — newest first (UUID breaks timestamp
+  ties).
+- Missing/revoked session returns 401; a foreign/missing Origin on the write
+  returns 403; a member below `admin` on the write returns 403; a non-member or
+  unknown workspace returns 404; an invalid payload returns 422.
+- Revision `0007` adds `channels` and `channel_members`, with the
+  `visibility IN ('public', 'private')` check, a composite foreign key that forces
+  a channel member to belong to the workspace, a user lookup index, and RLS.
+- Scope: adding or removing other members, join/leave, cross-workspace discovery
+  search, and archive/rename/delete are separate stories. The `archived_at` column
+  is reserved for the archive story and is always `null` here.
 
 ## User profile (SCRUM-44)
 
