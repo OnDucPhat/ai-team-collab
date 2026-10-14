@@ -41,3 +41,13 @@ class WorkspaceResponse(BaseModel):
     created_at: datetime
     updated_at: datetime
     role: Literal["owner", "admin", "member"]
+
+
+class DefaultWorkspaceRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    workspace_id: uuid.UUID | None
+
+
+class DefaultWorkspaceResponse(BaseModel):
+    workspace_id: uuid.UUID | None

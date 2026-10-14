@@ -1,6 +1,13 @@
-import { render, screen, waitFor } from '@testing-library/react'
+import {
+  cleanup,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { WorkspacesPage } from './WorkspacesPage'
 
 const workspace = {
@@ -15,7 +22,120 @@ const reply = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), { status })
 afterEach(() => vi.unstubAllGlobals())
 
+const dialogMethods = Object.getOwnPropertyDescriptors(
+  HTMLDialogElement.prototype,
+)
+beforeEach(() => {
+  Object.defineProperties(HTMLDialogElement.prototype, {
+    showModal: {
+      configurable: true,
+      value: function (this: HTMLDialogElement) {
+        this.open = true
+      },
+    },
+    close: {
+      configurable: true,
+      value: function (this: HTMLDialogElement) {
+        this.open = false
+      },
+    },
+  })
+})
+afterEach(() => {
+  cleanup()
+  for (const key of ['showModal', 'close']) {
+    if (dialogMethods[key])
+      Object.defineProperty(
+        HTMLDialogElement.prototype,
+        key,
+        dialogMethods[key],
+      )
+    else Reflect.deleteProperty(HTMLDialogElement.prototype, key)
+  }
+})
+
 describe('WorkspacesPage', () => {
+  it('keeps a pending rename visible until the server confirms it', async () => {
+    let resolve!: (response: Response) => void
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockResolvedValueOnce(reply([workspace]))
+        .mockImplementationOnce(
+          () =>
+            new Promise<Response>((done) => {
+              resolve = done
+            }),
+        ),
+    )
+    const user = userEvent.setup()
+    render(<WorkspacesPage />)
+    await user.click(
+      await screen.findByRole('button', { name: 'Manage Design team' }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Edit workspace' }))
+    await user.click(screen.getByRole('button', { name: 'Save name' }))
+    await user.keyboard('{Escape}')
+    expect(
+      screen.getByRole('dialog', { name: 'Actions for Design team' }),
+    ).toBeVisible()
+    expect(
+      screen.getByRole('button', { name: 'Close workspace actions' }),
+    ).toBeDisabled()
+    resolve(reply({ ...workspace, name: 'Confirmed name' }))
+    expect(
+      await screen.findByRole('heading', { name: 'Confirmed name' }),
+    ).toBeVisible()
+  })
+  it('opens creation on demand and restores focus on native dialog cancellation', async () => {
+    const fetch = vi.fn().mockResolvedValue(reply([workspace]))
+    vi.stubGlobal('fetch', fetch)
+    const user = userEvent.setup()
+    render(<WorkspacesPage />)
+    const create = await screen.findByRole('button', {
+      name: 'Create workspace',
+    })
+    expect(screen.queryByLabelText('Workspace name')).not.toBeInTheDocument()
+    await user.click(create)
+    const dialog = screen.getByRole('dialog', { name: 'Create workspace' })
+    expect(within(dialog).getByLabelText('Workspace name')).toHaveFocus()
+    fireEvent(dialog, new Event('cancel', { cancelable: true }))
+    expect(
+      screen.queryByRole('dialog', { name: 'Create workspace' }),
+    ).not.toBeInTheDocument()
+    expect(create).toHaveFocus()
+    expect(fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('reveals row actions on demand and closes them with Escape', async () => {
+    vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply([workspace])))
+    const user = userEvent.setup()
+    render(<WorkspacesPage />)
+    const trigger = await screen.findByRole('button', {
+      name: 'Manage Design team',
+    })
+    expect(
+      screen.queryByRole('button', { name: 'Edit workspace' }),
+    ).not.toBeInTheDocument()
+    await user.click(trigger)
+    const actions = screen.getByRole('dialog', {
+      name: 'Actions for Design team',
+    })
+    expect(
+      within(actions).getByRole('link', { name: 'View members' }),
+    ).toHaveAttribute('href', '/app/workspaces/workspace-1/members')
+    expect(
+      within(actions).getByRole('button', {
+        name: 'Set default for Design team',
+      }),
+    ).toBeEnabled()
+    await user.keyboard('{Escape}')
+    expect(
+      screen.queryByRole('dialog', { name: 'Actions for Design team' }),
+    ).not.toBeInTheDocument()
+    expect(trigger).toHaveFocus()
+  })
   it('updates a renamed workspace and removes it after confirmed deletion', async () => {
     vi.stubGlobal(
       'fetch',
@@ -28,6 +148,7 @@ describe('WorkspacesPage', () => {
     const user = userEvent.setup()
     render(<WorkspacesPage />)
     await screen.findByRole('heading', { name: 'Design team' })
+    await user.click(screen.getByRole('button', { name: 'Manage Design team' }))
     await user.click(screen.getByRole('button', { name: 'Edit workspace' }))
     await user.clear(screen.getByLabelText('New workspace name'))
     await user.type(screen.getByLabelText('New workspace name'), 'Updated team')
@@ -41,7 +162,9 @@ describe('WorkspacesPage', () => {
     expect(screen.getByRole('status')).toHaveTextContent(
       'Updated team deleted.',
     )
-    expect(screen.getByRole('heading', { name: 'Your teams' })).toHaveFocus()
+    expect(
+      screen.getByRole('heading', { name: 'Your workspaces' }),
+    ).toHaveFocus()
   })
 
   it('removes private workspace data when editing returns 401', async () => {
@@ -55,6 +178,7 @@ describe('WorkspacesPage', () => {
     const user = userEvent.setup()
     render(<WorkspacesPage />)
     await screen.findByRole('heading', { name: 'Design team' })
+    await user.click(screen.getByRole('button', { name: 'Manage Design team' }))
     await user.click(screen.getByRole('button', { name: 'Edit workspace' }))
     await user.click(screen.getByRole('button', { name: 'Save name' }))
     expect(
@@ -79,14 +203,21 @@ describe('WorkspacesPage', () => {
     const user = userEvent.setup()
     render(<WorkspacesPage />)
     await screen.findByText('No workspaces yet.')
-    await user.type(screen.getByLabelText('Workspace name'), 'Design team')
     await user.click(screen.getByRole('button', { name: 'Create workspace' }))
+    await user.type(screen.getByLabelText('Workspace name'), 'Design team')
+    await user.click(
+      within(
+        screen.getByRole('dialog', { name: 'Create workspace' }),
+      ).getByRole('button', { name: 'Create workspace' }),
+    )
     expect(await screen.findByRole('alert')).toHaveTextContent(
       '1 to 100 characters',
     )
     expect(screen.getByLabelText('Workspace name')).toHaveValue('Design team')
     expect(
-      screen.getByRole('button', { name: 'Create workspace' }),
+      within(
+        screen.getByRole('dialog', { name: 'Create workspace' }),
+      ).getByRole('button', { name: 'Create workspace' }),
     ).toBeEnabled()
     expect(
       screen.queryByRole('heading', { name: 'Design team' }),
@@ -119,8 +250,13 @@ describe('WorkspacesPage', () => {
     const user = userEvent.setup()
     render(<WorkspacesPage />)
     await screen.findByText('No workspaces yet.')
-    await user.type(screen.getByLabelText('Workspace name'), 'Design team')
     await user.click(screen.getByRole('button', { name: 'Create workspace' }))
+    await user.type(screen.getByLabelText('Workspace name'), 'Design team')
+    await user.click(
+      within(
+        screen.getByRole('dialog', { name: 'Create workspace' }),
+      ).getByRole('button', { name: 'Create workspace' }),
+    )
     expect(await screen.findByRole('alert')).toHaveTextContent(
       "We couldn't confirm your workspace was created",
     )
@@ -129,7 +265,9 @@ describe('WorkspacesPage', () => {
       screen.queryByRole('heading', { name: 'Design team' }),
     ).not.toBeInTheDocument()
     expect(
-      screen.getByRole('button', { name: 'Create workspace' }),
+      within(
+        screen.getByRole('dialog', { name: 'Create workspace' }),
+      ).getByRole('button', { name: 'Create workspace' }),
     ).toBeEnabled()
   })
 
@@ -144,8 +282,13 @@ describe('WorkspacesPage', () => {
     const user = userEvent.setup()
     render(<WorkspacesPage />)
     await screen.findByRole('heading', { name: 'Design team' })
-    await user.type(screen.getByLabelText('Workspace name'), 'Another team')
     await user.click(screen.getByRole('button', { name: 'Create workspace' }))
+    await user.type(screen.getByLabelText('Workspace name'), 'Another team')
+    await user.click(
+      within(
+        screen.getByRole('dialog', { name: 'Create workspace' }),
+      ).getByRole('button', { name: 'Create workspace' }),
+    )
     expect(
       await screen.findByText('Sign in to view your workspaces.'),
     ).toBeVisible()
@@ -153,6 +296,7 @@ describe('WorkspacesPage', () => {
       screen.queryByRole('heading', { name: 'Design team' }),
     ).not.toBeInTheDocument()
     expect(screen.queryByLabelText('Workspace name')).not.toBeInTheDocument()
+    expect(screen.getByRole('link', { name: 'Sign in' })).toHaveFocus()
   })
 
   it('rejects an overlong Unicode name without a request', async () => {
@@ -161,9 +305,14 @@ describe('WorkspacesPage', () => {
     const user = userEvent.setup()
     render(<WorkspacesPage />)
     await screen.findByText('No workspaces yet.')
+    await user.click(screen.getByRole('button', { name: 'Create workspace' }))
     await user.click(screen.getByLabelText('Workspace name'))
     await user.paste('😀'.repeat(101))
-    await user.click(screen.getByRole('button', { name: 'Create workspace' }))
+    await user.click(
+      within(
+        screen.getByRole('dialog', { name: 'Create workspace' }),
+      ).getByRole('button', { name: 'Create workspace' }),
+    )
     expect(screen.getByRole('alert')).toHaveTextContent('1 to 100 characters')
     expect(fetch).toHaveBeenCalledTimes(1)
   })
@@ -191,8 +340,13 @@ describe('WorkspacesPage', () => {
     const user = userEvent.setup()
     render(<WorkspacesPage />)
     expect(await screen.findByText('No workspaces yet.')).toBeVisible()
-    await user.type(screen.getByLabelText('Workspace name'), '  Design team  ')
     await user.click(screen.getByRole('button', { name: 'Create workspace' }))
+    await user.type(screen.getByLabelText('Workspace name'), '  Design team  ')
+    await user.click(
+      within(
+        screen.getByRole('dialog', { name: 'Create workspace' }),
+      ).getByRole('button', { name: 'Create workspace' }),
+    )
     expect(
       await screen.findByRole('heading', { name: 'Design team' }),
     ).toBeVisible()
@@ -203,7 +357,12 @@ describe('WorkspacesPage', () => {
         body: JSON.stringify({ name: 'Design team' }),
       }),
     )
-    expect(screen.getByLabelText('Workspace name')).toHaveValue('')
+    expect(
+      screen.queryByRole('dialog', { name: 'Create workspace' }),
+    ).not.toBeInTheDocument()
+    expect(
+      screen.getByRole('button', { name: 'Create workspace' }),
+    ).toHaveFocus()
   })
 
   it('rejects a blank name without submitting', async () => {
@@ -212,8 +371,13 @@ describe('WorkspacesPage', () => {
     const user = userEvent.setup()
     render(<WorkspacesPage />)
     await screen.findByText('No workspaces yet.')
-    await user.type(screen.getByLabelText('Workspace name'), '   ')
     await user.click(screen.getByRole('button', { name: 'Create workspace' }))
+    await user.type(screen.getByLabelText('Workspace name'), '   ')
+    await user.click(
+      within(
+        screen.getByRole('dialog', { name: 'Create workspace' }),
+      ).getByRole('button', { name: 'Create workspace' }),
+    )
     expect(screen.getByRole('alert')).toHaveTextContent('1 to 100 characters')
     expect(screen.getByLabelText('Workspace name')).toHaveFocus()
     expect(fetch).toHaveBeenCalledTimes(1)
@@ -260,8 +424,13 @@ describe('WorkspacesPage', () => {
     const user = userEvent.setup()
     render(<WorkspacesPage />)
     await screen.findByText('No workspaces yet.')
-    await user.type(screen.getByLabelText('Workspace name'), 'Design team')
     await user.click(screen.getByRole('button', { name: 'Create workspace' }))
+    await user.type(screen.getByLabelText('Workspace name'), 'Design team')
+    await user.click(
+      within(
+        screen.getByRole('dialog', { name: 'Create workspace' }),
+      ).getByRole('button', { name: 'Create workspace' }),
+    )
     expect(screen.getByRole('button', { name: 'Creating…' })).toBeDisabled()
     resolve(reply({}, 500))
     await waitFor(() => expect(screen.getByRole('alert')).toBeVisible())
@@ -269,3 +438,10 @@ describe('WorkspacesPage', () => {
     expect(fetch).toHaveBeenCalledTimes(2)
   })
 })
+
+vi.mock('@/features/workspaces/workspacePreferences', () => ({
+  getDefaultWorkspace: async () => null,
+  setDefaultWorkspace: async (id: string | null) => id,
+  workspacePath: (id: string) =>
+    `/app/workspaces/${encodeURIComponent(id)}/members`,
+}))

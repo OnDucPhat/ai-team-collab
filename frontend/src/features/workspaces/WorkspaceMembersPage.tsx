@@ -3,6 +3,7 @@ import { Link, useNavigate, useParams } from 'react-router'
 import { Button } from '@/components/Button'
 import { WorkspaceMemberRow } from './components/WorkspaceMemberRow'
 import { MembershipConfirmation } from './components/MembershipConfirmation'
+import { WorkspaceSwitcher } from './WorkspaceSwitcher'
 import { InviteMembers } from './InviteMembers'
 import {
   changeMemberRole,
@@ -54,6 +55,10 @@ function MembersContent({ workspaceId }: { workspaceId: string }) {
     }
     return false
   }, [])
+
+  const switcherUnauthorized = useCallback(() => {
+    showAccessError(new MemberRequestError(401))
+  }, [showAccessError])
 
   const refresh = useCallback(
     async (success = '', feedback = '') => {
@@ -170,6 +175,12 @@ function MembersContent({ workspaceId }: { workspaceId: string }) {
           >
             Back to workspaces
           </Link>
+          {state === 'ready' && data && (
+            <WorkspaceSwitcher
+              currentWorkspace={data.workspace}
+              onUnauthorized={switcherUnauthorized}
+            />
+          )}
           <Link
             to="/profile"
             className="min-h-11 content-center text-sm font-semibold text-accent-text"
