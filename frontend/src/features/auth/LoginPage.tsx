@@ -26,9 +26,13 @@ type AuthMode = 'login' | 'register'
 
 export type LoginPageProps = {
   initialMode?: AuthMode
+  onSignedIn?: (user: AuthenticatedUser) => Promise<void> | void
 }
 
-export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
+export function LoginPage({
+  initialMode = 'login',
+  onSignedIn,
+}: LoginPageProps) {
   const [mode, setMode] = useState<AuthMode>(initialMode)
   const [values, setValues] = useState<LoginValues>(initialValues)
   const [errors, setErrors] = useState<LoginErrors>({})
@@ -37,6 +41,7 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
   const [registeredEmail, setRegisteredEmail] = useState<string>()
   const [isCheckingSession, setIsCheckingSession] = useState(true)
   const [isSubmitting, setIsSubmitting] = useState(false)
+  const [isOpeningWorkspace, setIsOpeningWorkspace] = useState(false)
   const formRef = useRef<HTMLFormElement>(null)
   const alertRef = useRef<HTMLParagraphElement>(null)
   const accountHeadingRef = useRef<HTMLHeadingElement>(null)
@@ -98,17 +103,22 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
 
     inFlight.current = true
     setIsSubmitting(true)
-    const result = await loginAccount(payload)
-    inFlight.current = false
-    setIsSubmitting(false)
-
-    if (result.ok) {
-      setValues(initialValues)
-      setUser(result.user)
-      return
+    try {
+      const result = await loginAccount(payload)
+      if (result.ok) {
+        setValues(initialValues)
+        setUser(result.user)
+        if (onSignedIn) setIsOpeningWorkspace(true)
+        await onSignedIn?.(result.user)
+        return
+      }
+      setValues((current) => ({ ...current, password: '' }))
+      setMessage(result.message)
+    } finally {
+      inFlight.current = false
+      setIsSubmitting(false)
+      setIsOpeningWorkspace(false)
     }
-    setValues((current) => ({ ...current, password: '' }))
-    setMessage(result.message)
   }
 
   async function signOut() {
@@ -207,6 +217,11 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
                 <p className="mt-6 text-sm leading-relaxed text-muted">
                   Your session is active on this device.
                 </p>
+                {isOpeningWorkspace && (
+                  <p role="status" className="mt-4 text-sm text-muted">
+                    Opening your workspace…
+                  </p>
+                )}
                 {message && (
                   <p
                     ref={alertRef}
@@ -237,7 +252,9 @@ export function LoginPage({ initialMode = 'login' }: LoginPageProps) {
                   disabled={isSubmitting}
                   onClick={signOut}
                 >
-                  {isSubmitting ? 'Signing out…' : 'Sign out'}
+                  {isSubmitting && !isOpeningWorkspace
+                    ? 'Signing out…'
+                    : 'Sign out'}
                 </Button>
                 <Link
                   to="/"

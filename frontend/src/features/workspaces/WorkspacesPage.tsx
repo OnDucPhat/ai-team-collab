@@ -1,7 +1,13 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button } from '@/components/Button'
 import { buttonStyles } from '@/components/buttonStyles'
+import { useWorkspaceDefault } from './useWorkspaceDefault'
+import { WorkspaceSwitcher } from './WorkspaceSwitcher'
+import { WorkspaceDirectory } from './WorkspaceDirectory'
 import { WorkspaceActions } from './WorkspaceActions'
+import { WorkspaceRowActions } from './WorkspaceRowActions'
+import { WorkspaceCreateDialog } from './WorkspaceCreateDialog'
+import { Icon } from '@/components/Icon'
 import {
   createWorkspace,
   listWorkspaces,
@@ -10,7 +16,6 @@ import {
 } from './workspacesApi'
 
 type LoadState = 'loading' | 'ready' | 'unauthorized' | 'error'
-const roleLabels = { owner: 'Owner', admin: 'Admin', member: 'Member' } as const
 
 export function WorkspacesPage() {
   const [workspaces, setWorkspaces] = useState<Workspace[]>([])
@@ -20,12 +25,32 @@ export function WorkspacesPage() {
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [saving, setSaving] = useState(false)
+  const [creating, setCreating] = useState(false)
+  const createButtonRef = useRef<HTMLButtonElement>(null)
   const inputRef = useRef<HTMLInputElement>(null)
   const listTitleRef = useRef<HTMLHeadingElement>(null)
+  const signInRef = useRef<HTMLAnchorElement>(null)
   const submitting = useRef(false)
+  const loadController = useRef<AbortController | null>(null)
+
+  const onUnauthorized = useCallback(() => {
+    loadController.current?.abort()
+    setWorkspaces([])
+    setState('unauthorized')
+    setCreating(false)
+  }, [])
+
+  const {
+    defaultId,
+    disabled,
+    error: defaultError,
+    retry: retryDefault,
+    select,
+  } = useWorkspaceDefault(onUnauthorized)
 
   useEffect(() => {
     const controller = new AbortController()
+    loadController.current = controller
     listWorkspaces(controller.signal).then(
       (items) => {
         if (controller.signal.aborted) return
@@ -44,7 +69,12 @@ export function WorkspacesPage() {
     return () => controller.abort()
   }, [attempt])
 
+  useEffect(() => {
+    if (state === 'unauthorized') signInRef.current?.focus()
+  }, [state])
+
   function retry() {
+    retryDefault()
     setState('loading')
     setAttempt((value) => value + 1)
   }
@@ -67,11 +97,12 @@ export function WorkspacesPage() {
       setWorkspaces((items) => [workspace, ...items])
       setName('')
       setNotice(`${workspace.name} created. You are the owner.`)
-      inputRef.current?.focus()
+      setCreating(false)
     } catch (reason) {
       if (reason instanceof WorkspaceRequestError && reason.status === 401) {
         setWorkspaces([])
         setState('unauthorized')
+        setCreating(false)
       } else {
         setError(
           reason instanceof WorkspaceRequestError && reason.status === 422
@@ -90,11 +121,14 @@ export function WorkspacesPage() {
       <header className="border-b border-line px-6 py-5">
         <nav
           aria-label="Workspace navigation"
-          className="mx-auto flex max-w-5xl items-center justify-between gap-4"
+          className="mx-auto flex max-w-7xl flex-wrap items-center justify-between gap-4"
         >
           <a href="/" className="text-xl font-bold tracking-tight">
             6Agents
           </a>
+          {state === 'ready' && (
+            <WorkspaceSwitcher onUnauthorized={onUnauthorized} />
+          )}
           <span className="hidden text-sm text-muted sm:inline">
             Your team, in one place
           </span>
@@ -106,24 +140,40 @@ export function WorkspacesPage() {
           </a>
         </nav>
       </header>
-      <main className="mx-auto max-w-5xl px-6 py-12 sm:py-16">
-        <p className="mb-3 text-sm font-semibold text-accent-text">
-          TEAM COLLABORATION
-        </p>
-        <h1 className="font-display text-4xl font-bold tracking-tight sm:text-5xl">
-          Your workspaces
-        </h1>
-        <p className="mt-4 max-w-xl leading-relaxed text-muted">
-          A shared home for your team's conversations and work.
-        </p>
+      <main className="mx-auto max-w-7xl px-6 py-8">
+        <div className="mb-7 flex flex-wrap items-center justify-between gap-5">
+          <div>
+            <h1
+              ref={listTitleRef}
+              tabIndex={-1}
+              className="font-display text-3xl font-bold tracking-tight"
+            >
+              Your workspaces
+            </h1>
+            <p className="mt-2 text-sm text-muted">
+              A shared home for your team's conversations and work.
+            </p>
+          </div>
+          {state === 'ready' && (
+            <button
+              ref={createButtonRef}
+              type="button"
+              onClick={() => setCreating(true)}
+              className="flex min-h-11 w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-cobalt px-5 text-sm font-semibold text-white hover:bg-cobalt-deep sm:w-auto"
+            >
+              <Icon name="plus" />
+              Create workspace
+            </button>
+          )}
+        </div>
         {state === 'loading' && (
-          <p role="status" className="mt-10 text-muted">
+          <p role="status" className="py-8 text-muted">
             Loading your workspaces…
           </p>
         )}
         {state === 'unauthorized' && (
           <section
-            className="mt-10 rounded-2xl border border-line p-6"
+            className="rounded-xl border border-line p-6"
             aria-label="Sign in required"
           >
             <h2 className="text-xl font-semibold">
@@ -133,7 +183,11 @@ export function WorkspacesPage() {
               Your session is missing or has expired. Once signed in, try again.
             </p>
             <div className="mt-6 flex flex-wrap gap-3">
-              <a href="/login" className={buttonStyles({ variant: 'primary' })}>
+              <a
+                ref={signInRef}
+                href="/login"
+                className={buttonStyles({ variant: 'primary' })}
+              >
                 Sign in
               </a>
               <Button variant="dark" onClick={retry}>
@@ -143,7 +197,7 @@ export function WorkspacesPage() {
           </section>
         )}
         {state === 'error' && (
-          <section className="mt-10 rounded-2xl border border-line p-6">
+          <section className="rounded-xl border border-line p-6">
             <p role="alert">
               We couldn't load your workspaces. Please try again.
             </p>
@@ -153,139 +207,91 @@ export function WorkspacesPage() {
           </section>
         )}
         {state === 'ready' && (
-          <div className="mt-10 grid gap-10 md:grid-cols-[1fr_340px]">
-            <section aria-labelledby="workspace-list-title" className="min-w-0">
-              <div className="mb-5 flex flex-wrap items-center justify-between gap-4">
-                <h2
-                  id="workspace-list-title"
-                  ref={listTitleRef}
-                  tabIndex={-1}
-                  className="text-xl font-semibold"
-                >
-                  Your teams
-                </h2>
+          <section aria-label="Your workspace directory" className="min-w-0">
+            {defaultError && (
+              <div className="mb-4 rounded-lg border border-line p-4">
+                <p role="alert">{defaultError}</p>
                 <button
                   type="button"
-                  className="cursor-pointer text-sm font-semibold text-accent-text"
-                  onClick={retry}
+                  onClick={retryDefault}
+                  className="mt-2 min-h-11 font-semibold text-accent-text"
                 >
-                  Refresh list
+                  Reload default workspace
                 </button>
               </div>
-              {workspaces.length === 0 ? (
-                <div className="rounded-2xl border border-dashed border-line p-8">
-                  <h3 className="text-lg font-semibold">No workspaces yet.</h3>
-                  <p className="mt-3 leading-relaxed text-muted">
-                    Create your first workspace to give your team a place to get
-                    started.
-                  </p>
-                </div>
-              ) : (
-                <ul className="space-y-4">
-                  {workspaces.map((workspace) => (
-                    <li
-                      key={workspace.id}
-                      className="rounded-2xl border border-line p-6"
-                    >
-                      <h3 className="text-xl font-semibold wrap-anywhere">
-                        {workspace.name}
-                      </h3>
-                      <p className="mt-3 text-sm text-muted">
-                        {roleLabels[workspace.role]}
-                      </p>
-                      <a
-                        href={`/app/workspaces/${encodeURIComponent(workspace.id)}/members`}
-                        className="mt-4 inline-flex min-h-11 items-center font-semibold text-accent-text"
-                      >
-                        View members
-                        <span className="sr-only"> of {workspace.name}</span>
-                      </a>
-                      <WorkspaceActions
-                        workspace={workspace}
-                        onUpdated={(updated) => {
-                          setWorkspaces((items) =>
-                            items.map((item) =>
-                              item.id === updated.id ? updated : item,
-                            ),
-                          )
-                          setNotice(`Workspace renamed to ${updated.name}.`)
-                        }}
-                        onDeleted={(id) => {
-                          setWorkspaces((items) =>
-                            items.filter((item) => item.id !== id),
-                          )
-                          setNotice(`${workspace.name} deleted.`)
-                          listTitleRef.current?.focus()
-                        }}
-                        onUnauthorized={() => {
-                          setWorkspaces([])
-                          setState('unauthorized')
-                        }}
-                      />
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </section>
-            <section
-              className="self-start rounded-2xl border border-line p-6"
-              aria-labelledby="workspace-create-title"
-            >
-              <h2 id="workspace-create-title" className="text-xl font-semibold">
-                Start a workspace
-              </h2>
-              <p className="mt-3 text-sm leading-relaxed text-muted">
-                You'll be its owner. Choose a name your team will recognize.
-              </p>
-              <form onSubmit={submit} noValidate className="mt-6">
-                <label
-                  htmlFor="workspace-name"
-                  className="block text-sm font-semibold"
-                >
-                  Workspace name
-                </label>
-                <input
-                  id="workspace-name"
-                  ref={inputRef}
-                  value={name}
-                  onChange={(event) => setName(event.target.value)}
-                  aria-invalid={Boolean(error)}
-                  aria-describedby={
-                    error
-                      ? 'workspace-name-help workspace-error'
-                      : 'workspace-name-help'
+            )}
+            <WorkspaceDirectory
+              workspaces={workspaces}
+              defaultId={defaultId}
+              renderActions={(workspace) => (
+                <WorkspaceRowActions
+                  workspace={workspace}
+                  isDefault={defaultId === workspace.id}
+                  defaultDisabled={disabled}
+                  onDefault={() =>
+                    void select(
+                      defaultId === workspace.id ? null : workspace.id,
+                    )
                   }
-                  className="mt-2 min-h-12 w-full rounded-lg border border-muted bg-paper px-3 text-ink focus-visible:outline-3 focus-visible:outline-offset-2 focus-visible:outline-accent-text"
-                />
-                <p id="workspace-name-help" className="mt-2 text-sm text-muted">
-                  1–100 characters. For example, Design team.
-                </p>
-                {error && (
-                  <p
-                    id="workspace-error"
-                    role="alert"
-                    className="mt-4 text-sm leading-relaxed"
-                  >
-                    {error}
-                  </p>
-                )}
-                <Button
-                  type="submit"
-                  variant="primary"
-                  disabled={saving}
-                  className="mt-6 w-full disabled:cursor-wait disabled:opacity-60"
                 >
-                  {saving ? 'Creating…' : 'Create workspace'}
-                </Button>
-              </form>
-              <p
-                role="status"
-                className="mt-4 text-sm leading-relaxed wrap-anywhere text-accent-text"
+                  {(onBusyChange) => (
+                    <WorkspaceActions
+                      workspace={workspace}
+                      onBusyChange={onBusyChange}
+                      onUpdated={(updated) => {
+                        setWorkspaces((items) =>
+                          items.map((item) =>
+                            item.id === updated.id ? updated : item,
+                          ),
+                        )
+                        setNotice(`Workspace renamed to ${updated.name}.`)
+                      }}
+                      onDeleted={(id) => {
+                        setWorkspaces((items) =>
+                          items.filter((item) => item.id !== id),
+                        )
+                        setNotice(`${workspace.name} deleted.`)
+                        listTitleRef.current?.focus()
+                      }}
+                      onUnauthorized={onUnauthorized}
+                    />
+                  )}
+                </WorkspaceRowActions>
+              )}
+            />
+            <div className="mt-4 flex flex-wrap items-center justify-between gap-3 text-xs text-muted">
+              <p>Manage a workspace from its ··· menu.</p>
+              <button
+                type="button"
+                onClick={retry}
+                className="min-h-11 cursor-pointer font-semibold text-accent-text"
               >
-                {notice}
-              </p>
-            </section>
-          </div>
+                Refresh list
+              </button>
+            </div>
+            <p
+              role="status"
+              className="mt-2 text-sm wrap-anywhere text-accent-text"
+            >
+              {notice}
+            </p>
+          </section>
+        )}
+        {state === 'ready' && creating && (
+          <WorkspaceCreateDialog
+            name={name}
+            error={error}
+            saving={saving}
+            inputRef={inputRef}
+            returnFocus={createButtonRef}
+            onNameChange={setName}
+            onSubmit={submit}
+            onClose={() => {
+              setCreating(false)
+              setName('')
+              setError('')
+            }}
+          />
         )}
       </main>
     </div>

@@ -16,10 +16,12 @@ from sqlalchemy.orm import Session
 from app.core.csrf import require_same_origin
 from app.core.database import get_session
 from app.core.identity import AuthenticatedUser, get_current_user
-from app.features.workspaces import service
+from app.features.workspaces import preferences_service, service
 from app.features.workspaces.authorization import WorkspaceForbidden, WorkspaceNotFound
 from app.features.workspaces.schemas import (
     CreateWorkspaceRequest,
+    DefaultWorkspaceRequest,
+    DefaultWorkspaceResponse,
     UpdateWorkspaceRequest,
     WorkspaceResponse,
 )
@@ -81,6 +83,30 @@ def list_workspaces(
     user: CurrentUser, session: DatabaseSession
 ) -> list[WorkspaceResponse]:
     return service.list_workspaces(session, user.id)
+
+
+@router.get("/default", response_model=DefaultWorkspaceResponse)
+def get_default_workspace(
+    user: CurrentUser, session: DatabaseSession
+) -> DefaultWorkspaceResponse:
+    return DefaultWorkspaceResponse(
+        workspace_id=preferences_service.get_default_workspace(session, user.id)
+    )
+
+
+@router.put(
+    "/default",
+    response_model=DefaultWorkspaceResponse,
+    dependencies=[Depends(require_same_origin)],
+)
+def set_default_workspace(
+    body: DefaultWorkspaceRequest, user: CurrentUser, session: DatabaseSession
+) -> DefaultWorkspaceResponse:
+    return DefaultWorkspaceResponse(
+        workspace_id=preferences_service.set_default_workspace(
+            session, user.id, body.workspace_id
+        )
+    )
 
 
 @router.patch(

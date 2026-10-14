@@ -472,3 +472,10 @@ it('gives removal-specific recovery when the session expires after saving the na
     'select your photo again',
   )
 })
+
+vi.mock('@/features/workspaces/workspacePreferences', () => ({
+  getDefaultWorkspace: async () => null,
+  setDefaultWorkspace: async (id: string | null) => id,
+  workspacePath: (id: string) =>
+    `/app/workspaces/${encodeURIComponent(id)}/members`,
+}))

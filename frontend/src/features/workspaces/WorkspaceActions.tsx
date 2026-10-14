@@ -12,6 +12,7 @@ type WorkspaceActionsProps = {
   onUpdated: (workspace: Workspace) => void
   onDeleted: (id: string) => void
   onUnauthorized: () => void
+  onBusyChange?: (busy: boolean) => void
 }
 
 export function WorkspaceActions({
@@ -19,6 +20,7 @@ export function WorkspaceActions({
   onUpdated,
   onDeleted,
   onUnauthorized,
+  onBusyChange,
 }: WorkspaceActionsProps) {
   const [mode, setMode] = useState<'idle' | 'edit' | 'delete'>('idle')
   const [name, setName] = useState(workspace.name)
@@ -67,6 +69,7 @@ export function WorkspaceActions({
     const controller = new AbortController()
     request.current = controller
     setBusy(true)
+    onBusyChange?.(true)
     try {
       if (mode === 'edit') {
         const updated = await updateWorkspace(
@@ -101,20 +104,24 @@ export function WorkspaceActions({
       if (!controller.signal.aborted) {
         request.current = null
         setBusy(false)
+        onBusyChange?.(false)
       }
     }
   }
 
   if (workspace.role === 'member') return null
   return (
-    <section aria-label={`Manage ${workspace.name}`} className="mt-5">
+    <section
+      aria-label={`Manage ${workspace.name}`}
+      className="mt-3 border-t border-line pt-2"
+    >
       {mode === 'idle' ? (
-        <div className="flex flex-wrap gap-3">
+        <div className="flex flex-col">
           <button
             type="button"
             ref={editButton}
             onClick={() => start('edit')}
-            className="min-h-11 cursor-pointer text-sm font-semibold text-accent-text"
+            className="min-h-11 cursor-pointer text-left text-sm font-semibold text-accent-text"
           >
             Edit workspace
           </button>
@@ -123,7 +130,7 @@ export function WorkspaceActions({
               type="button"
               ref={deleteButton}
               onClick={() => start('delete')}
-              className="min-h-11 cursor-pointer text-sm font-semibold text-danger"
+              className="min-h-11 cursor-pointer text-left text-sm font-semibold text-danger"
             >
               Delete workspace
             </button>
@@ -175,7 +182,12 @@ export function WorkspaceActions({
             </p>
           )}
           <div className="mt-4 flex flex-wrap gap-3">
-            <Button type="submit" variant="primary" disabled={busy}>
+            <Button
+              type="submit"
+              variant="primary"
+              disabled={busy}
+              className="min-h-11 min-w-0 rounded-lg px-4"
+            >
               {busy
                 ? mode === 'edit'
                   ? 'Saving…'
@@ -192,7 +204,7 @@ export function WorkspaceActions({
                 setMode('idle')
                 setError('')
               }}
-              className="min-h-11 cursor-pointer px-3 text-sm font-semibold text-accent-text disabled:cursor-wait disabled:opacity-60"
+              className="min-h-11 cursor-pointer rounded-lg border border-line px-3 text-sm font-semibold text-accent-text hover:bg-periwinkle/20 disabled:cursor-wait disabled:opacity-60"
             >
               Cancel
             </button>

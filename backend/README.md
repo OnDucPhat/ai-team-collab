@@ -607,3 +607,36 @@ ID supplied by the browser. Cleanup is best effort: see
 [ADR 0004](../docs/adr/0004-profile-avatar-storage.md) for orphan cleanup and public
 asset limitations. A real provider upload requires development credentials and
 is a separate integration check from local tests.
+
+## Workspace directory, default and switcher (SCRUM-52/53/54)
+
+Run `alembic upgrade head` to apply revision `0007`, following invitations revision
+`0006`. It creates `workspace_preferences` with RLS enabled and no Data API
+policies. A composite foreign key binds each preference to the account's workspace
+membership; deleting a workspace, leaving or removing that member deletes the
+preference in the same transaction. Rejoining does not revive the old selection.
+
+- `GET /workspaces/default` returns `{"workspace_id": "uuid"}` or
+  `{"workspace_id": null}` when no default is set.
+- `PUT /workspaces/default` accepts exactly that shape and returns the confirmed
+  selection. A null ID clears the preference. Requires a verified session and
+  matching public Origin. Only the current account's membership grants access.
+- Missing/revoked identity returns 401, foreign/missing Origin 403, inaccessible
+  workspace 404, malformed or extra fields 422. Responses are `no-store`.
+- Concurrent writes use the existing workspace/member lock order, then an account
+  lock, so two selections cannot create competing preferences.
+
+The directory at `/app/workspaces` displays name, current role, created and updated
+metadata with name search and sorting. Existing creation/rename/delete/member
+controls remain available. Default writes update the badge only after confirmation;
+if confirmation fails, reload the preference before another write.
+
+After successful login, the app opens the saved workspace or the directory. Session
+restoration on the login welcome screen, registration and invitation deep links
+retain their existing behavior. Until a workspace home/chat route is implemented,
+selection opens `/app/workspaces/:workspaceId/members`.
+
+The directory and members navigation expose a switcher with live membership-filtered
+results, current/default indicators and name search. Choosing a workspace changes
+the current context; it does not change the account default. Escape closes it and
+returns focus. No workspace list is kept in persistent client storage.
