@@ -31,6 +31,7 @@ it('shows the persisted default and changes it only after a successful save', as
   render(<WorkspacesPage />)
   await screen.findByRole('heading', { name: 'Design team' })
   expect(await screen.findByText('Default workspace')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Manage Design team' }))
   await user.click(
     screen.getByRole('button', { name: 'Clear default for Design team' }),
   )
@@ -45,6 +46,7 @@ it('shows the persisted default and changes it only after a successful save', as
   await user.click(
     screen.getByRole('button', { name: 'Reload default workspace' }),
   )
+  await user.click(screen.getByRole('button', { name: 'Manage Design team' }))
   await user.click(
     await screen.findByRole('button', { name: 'Set default for Design team' }),
   )
@@ -80,7 +82,10 @@ it('reloads the default controls when the user restores a session and retries', 
   await screen.findByText('Sign in to view your workspaces.')
   signedIn = true
   await user.click(screen.getByRole('button', { name: 'Try again' }))
+  await user.click(
+    await screen.findByRole('button', { name: 'Manage Design team' }),
+  )
   expect(
-    await screen.findByRole('button', { name: 'Set default for Design team' }),
+    screen.getByRole('button', { name: 'Set default for Design team' }),
   ).toBeEnabled()
 })
