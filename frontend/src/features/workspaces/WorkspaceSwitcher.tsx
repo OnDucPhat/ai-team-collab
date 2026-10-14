@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { Icon } from '@/components/Icon'
 import { getDefaultWorkspace, workspacePath } from './workspacePreferences'
 import {
   listWorkspaces,
@@ -114,12 +115,12 @@ export function WorkspaceSwitcher({
             : 'Switch workspace'
         }
         onClick={() => (open ? close() : start())}
-        className="flex min-h-11 max-w-64 min-w-0 items-center gap-2 rounded-lg border border-line px-3 text-sm font-semibold"
+        className="flex min-h-11 max-w-64 min-w-0 items-center gap-1 rounded-lg border border-line px-2.5 text-sm font-semibold sm:gap-2 sm:px-3"
       >
         <span className="truncate">
           {currentWorkspace?.name ?? 'Switch workspace'}
         </span>
-        <span aria-hidden="true">⌄</span>
+        <Icon name="chevron" />
       </button>
       {open && (
         <div

@@ -53,16 +53,22 @@ export function WorkspaceDirectory({
           <p aria-live="polite" className="text-xs text-muted">
             {visible.length} {visible.length === 1 ? 'workspace' : 'workspaces'}
           </p>
-          <label className="text-sm">
+          <label className="relative text-sm">
             <span className="sr-only">Sort workspaces</span>
             <select
               value={sort}
               onChange={(event) => setSort(event.target.value)}
-              className="min-h-11 rounded-lg border border-line bg-paper px-3 text-ink"
+              className="min-h-11 appearance-none rounded-lg border border-line bg-paper pr-10 pl-3 text-ink"
             >
               <option value="name">Name A–Z</option>
               <option value="updated">Recently updated</option>
             </select>
+            <span
+              className="pointer-events-none absolute inset-y-0 right-3 flex items-center"
+              aria-hidden="true"
+            >
+              <Icon name="chevron" />
+            </span>
           </label>
         </div>
       </div>
