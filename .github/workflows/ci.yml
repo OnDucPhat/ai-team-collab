@@ -6,13 +6,19 @@ on:
     branches:
       - main
       - develop
+  workflow_dispatch:
+    inputs:
+      deploy_develop:
+        description: Deploy the current develop commit after all checks (bootstrap/manual)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: false
 
 jobs:
   detect:
@@ -21,8 +27,13 @@ jobs:
     outputs:
       frontend: ${{ steps.frontend.outputs.exists }}
       backend: ${{ steps.backend.outputs.exists }}
+      commit: ${{ steps.source.outputs.commit }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && 'develop' || github.sha }}
+      - id: source
+        run: echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
       - id: frontend
         run: |
           if [ -f frontend/package.json ]; then
@@ -48,6 +59,8 @@ jobs:
         working-directory: frontend
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.detect.outputs.commit }}
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -60,6 +73,11 @@ jobs:
       - run: npm run build
       - name: Verify frontend health-check artifact
         run: grep -q '"status":"ok"' dist/health.json
+      - uses: actions/upload-artifact@v4
+        with:
+          name: frontend-production
+          path: frontend/dist
+          retention-days: 7
 
   backend:
     name: Backend lint, test, build
@@ -86,6 +104,8 @@ jobs:
         working-directory: backend
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.detect.outputs.commit }}
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
@@ -98,8 +118,112 @@ jobs:
 
   compose:
     name: Docker Compose config and image build
+    needs: detect
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.detect.outputs.commit }}
       - run: docker compose config
       - run: docker compose build
+
+  production:
+    name: VPS release checks and package
+    needs: [frontend, detect]
+    runs-on: ubuntu-latest
+    outputs:
+      commit: ${{ steps.source.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install ruff
+      - run: ruff check --isolated --select E,F,I,UP deployment
+      - run: ruff format --check deployment
+      - run: python -m unittest discover -s deployment/tests
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.detect.outputs.commit }}
+          path: source
+      - id: source
+        run: echo "commit=$(git -C source rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/download-artifact@v4
+        with:
+          name: frontend-production
+          path: bundle/frontend
+      - name: Build production backend and release bundle
+        env:
+          RELEASE_SHA: ${{ steps.source.outputs.commit }}
+        run: |
+          set -euo pipefail
+          docker build -f deployment/Dockerfile.backend \
+            --label "org.opencontainers.image.revision=$RELEASE_SHA" \
+            -t "qldapm-backend:$RELEASE_SHA" source
+          bash deployment/tests/smoke.sh "qldapm-backend:$RELEASE_SHA"
+          docker save "qldapm-backend:$RELEASE_SHA" | gzip > bundle/backend-image.tar.gz
+          printf '{"commit":"%s"}\n' "$RELEASE_SHA" > bundle/release.json
+          tar -czf release.tgz -C bundle backend-image.tar.gz release.json frontend
+      - uses: actions/upload-artifact@v4
+        with:
+          name: vps-release
+          path: release.tgz
+          retention-days: 7
+
+  deploy:
+    name: Deploy frontend and backend to VPS
+    needs: [frontend, backend, compose, production]
+    if: >-
+      github.repository == 'OnDucPhat/ai-team-collab' &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/develop') ||
+       (github.event_name == 'workflow_dispatch' && inputs.deploy_develop))
+    runs-on: ubuntu-latest
+    environment:
+      name: staging
+      url: https://qldapm-aiteamcollab.duckdns.org
+    concurrency:
+      group: vps-staging
+      cancel-in-progress: false
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: vps-release
+      - name: Verify this is still the current develop commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_SHA: ${{ needs.production.outputs.commit }}
+        run: |
+          set -euo pipefail
+          current=$(gh api repos/OnDucPhat/ai-team-collab/git/ref/heads/develop --jq .object.sha)
+          test "$current" = "$RELEASE_SHA"
+      - name: Deploy through restricted SSH key
+        env:
+          RELEASE_SHA: ${{ needs.production.outputs.commit }}
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          set -euo pipefail
+          umask 077
+          install -d -m 700 "$HOME/.ssh"
+          printf '%s\n' "$VPS_SSH_KEY" | tr -d '\r' > "$HOME/.ssh/qldapm_deploy"
+          printf '%s\n' "$VPS_KNOWN_HOSTS" | tr -d '\r' > "$HOME/.ssh/known_hosts"
+          trap 'rm -f "$HOME/.ssh/qldapm_deploy"' EXIT
+          ssh-keygen -y -f "$HOME/.ssh/qldapm_deploy" > /dev/null
+          ssh -o BatchMode=yes -o StrictHostKeyChecking=yes \
+            -o ServerAliveInterval=30 -o ServerAliveCountMax=10 \
+            -i "$HOME/.ssh/qldapm_deploy" -p "$VPS_PORT" \
+            "$VPS_USER@$VPS_HOST" "deploy $RELEASE_SHA" < release.tgz
+      - name: Verify public release over HTTPS
+        env:
+          RELEASE_SHA: ${{ needs.production.outputs.commit }}
+        run: |
+          set -euo pipefail
+          curl --fail --silent --show-error --retry 3 \
+            https://qldapm-aiteamcollab.duckdns.org/health | \
+            python -c 'import json,sys; assert json.load(sys.stdin)=={"service":"backend","status":"ok"}'
+          curl --fail --silent --show-error \
+            https://qldapm-aiteamcollab.duckdns.org/release.json | \
+            python -c 'import json,os,sys; assert json.load(sys.stdin)=={"commit":os.environ["RELEASE_SHA"]}'
