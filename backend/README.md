@@ -555,7 +555,8 @@ Origin.
 - Missing/revoked session returns 401; a foreign/missing Origin on the write
   returns 403; a member below `admin` on the write returns 403; a non-member or
   unknown workspace returns 404; an invalid payload returns 422.
-- Revision `0007` adds `channels` and `channel_members`, with the
+- Revision `0008`, after workspace preferences `0007`, adds `channels` and
+  `channel_members`, with the
   `visibility IN ('public', 'private')` check, a composite foreign key that forces
   a channel member to belong to the workspace, a user lookup index, and RLS.
 - Scope: adding or removing other members, join/leave, cross-workspace discovery
@@ -642,8 +643,9 @@ is a separate integration check from local tests.
 
 ## Workspace directory, default and switcher (SCRUM-52/53/54)
 
-Run `alembic upgrade head` to apply revision `0007`, following invitations revision
-`0006`. It creates `workspace_preferences` with RLS enabled and no Data API
+Workspace preferences revision `0007` follows invitations revision `0006`.
+`alembic upgrade head` also applies the subsequent channel revision `0008`.
+Revision `0007` creates `workspace_preferences` with RLS enabled and no Data API
 policies. A composite foreign key binds each preference to the account's workspace
 membership; deleting a workspace, leaving or removing that member deletes the
 preference in the same transaction. Rejoining does not revive the old selection.
