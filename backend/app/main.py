@@ -7,24 +7,27 @@ from importlib.metadata import version
 from fastapi import FastAPI
 
 from app.core.database import dispose_engine
+from app.core.realtime import ChannelAccess, ConnectionManager, deny_channel_access
 from app.features.auth.ratelimit import RateLimiter
 from app.features.auth.reset_router import router as reset_router
 from app.features.auth.router import router as auth_router
 from app.features.auth.session import session_identity_middleware
 from app.features.health.router import router as health_router
 from app.features.profile.router import router as profile_router
+from app.features.realtime.router import router as realtime_router
 from app.features.workspaces.invitations_router import router as invitations_router
 from app.features.workspaces.members_router import router as members_router
 from app.features.workspaces.router import router as workspaces_router
 
 
 @asynccontextmanager
-async def lifespan(_: FastAPI) -> AsyncIterator[None]:
+async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     yield
+    await application.state.realtime.shutdown()
     dispose_engine()
 
 
-def create_app() -> FastAPI:
+def create_app(*, channel_access: ChannelAccess = deny_channel_access) -> FastAPI:
     application = FastAPI(
         title="AI-Powered Team Collaboration API",
         version=version("ai-team-collab-backend"),
@@ -32,6 +35,7 @@ def create_app() -> FastAPI:
     )
     application.state.auth_limiter = RateLimiter()
     application.state.avatar_limiter = RateLimiter(attempt_limit=10)
+    application.state.realtime = ConnectionManager(channel_access)
     application.middleware("http")(session_identity_middleware)
 
     application.include_router(health_router)
@@ -41,6 +45,7 @@ def create_app() -> FastAPI:
     application.include_router(workspaces_router)
     application.include_router(invitations_router)
     application.include_router(members_router)
+    application.include_router(realtime_router)
     return application
 
 

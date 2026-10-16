@@ -10,6 +10,23 @@ Sprint 1 foundation repository for the team collaboration platform.
 
 The stack decision is recorded in [docs/adr/0001-tech-stack.md](docs/adr/0001-tech-stack.md).
 
+## WebSocket infrastructure
+
+The API exposes same-origin `/ws` using the existing httpOnly session cookie.
+Vite proxies WebSocket upgrades with the public Host/Origin preserved; the VPS
+Caddy configuration already forwards `/ws`. Local and production startup now
+enable Uvicorn's `websockets` transport with a 4 KiB inbound limit, queue size 16,
+and 20-second protocol ping interval/timeout. Rebuild containers after updating
+dependencies. Continue using one API worker for the in-memory room manager.
+
+The reusable browser client reconnects with bounded backoff and restores its
+selected room. Channel authorization defaults to denying access until the channel
+feature supplies its shared REST membership check; no chat UI or channel schema
+is introduced here. See [the protocol and integration guide](docs/guides/websocket.md).
+The existing production smoke command now also checks WebSocket upgrade, origin
+rejection, reconnect and logout revocation through Caddy. Its temporary services
+use a private Docker bridge so the same check runs on Linux and Docker Desktop.
+
 Read [AGENTS.md](AGENTS.md) before you change the frontend. It lists the frontend
 rules for structure, styling, tests, and Git workflow, for people and for AI coding
 agents.

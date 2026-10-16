@@ -1,0 +1,165 @@
+"""Single-process channel rooms. Only trusted server code can publish events."""
+
+import asyncio
+import json
+from collections.abc import Callable
+from dataclasses import dataclass, field
+from uuid import UUID
+
+from fastapi import WebSocket, WebSocketDisconnect
+from jwt import InvalidTokenError
+from sqlalchemy.exc import SQLAlchemyError
+from starlette.concurrency import run_in_threadpool
+
+from app.features.auth.session import verify_session_token
+
+ChannelAccess = Callable[[UUID, UUID], bool]
+MESSAGE_EVENTS = frozenset({"message.created", "message.updated", "message.deleted"})
+MAX_CONNECTIONS = 200
+MAX_USER_CONNECTIONS = 5
+MAX_ROOMS = 20
+SEND_TIMEOUT = 5
+
+
+def deny_channel_access(user_id: UUID, channel_id: UUID) -> bool:
+    # Channel tables/REST authorization have not landed. Never infer channel access
+    # from workspace ownership or a browser-supplied channel identifier.
+    return False
+
+
+@dataclass(eq=False)
+class Connection:
+    socket: WebSocket
+    token: str = field(repr=False)
+    user_id: UUID
+    rooms: set[UUID] = field(default_factory=set)
+    send_lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+class ConnectionManager:
+    def __init__(self, channel_access: ChannelAccess = deny_channel_access):
+        self.channel_access = channel_access
+        self.connections: set[Connection] = set()
+        self.rooms: dict[UUID, set[Connection]] = {}
+
+    @property
+    def connection_count(self) -> int:
+        return len(self.connections)
+
+    async def connect(
+        self, socket: WebSocket, token: str, user_id: UUID
+    ) -> Connection | None:
+        if (
+            len(self.connections) >= MAX_CONNECTIONS
+            or sum(connection.user_id == user_id for connection in self.connections)
+            >= MAX_USER_CONNECTIONS
+        ):
+            await socket.close(code=1013)
+            return None
+        connection = Connection(socket, token, user_id)
+        self.connections.add(connection)
+        try:
+            await socket.accept()
+        except BaseException:
+            self.remove(connection)
+            raise
+        return connection
+
+    def remove(self, connection: Connection) -> None:
+        self.connections.discard(connection)
+        for channel_id in tuple(connection.rooms):
+            self.leave(connection, channel_id)
+
+    def leave(self, connection: Connection, channel_id: UUID) -> None:
+        connection.rooms.discard(channel_id)
+        room = self.rooms.get(channel_id)
+        if room is not None:
+            room.discard(connection)
+            if not room:
+                del self.rooms[channel_id]
+
+    async def close(self, connection: Connection, code: int) -> None:
+        self.remove(connection)
+        try:
+            async with asyncio.timeout(SEND_TIMEOUT):
+                async with connection.send_lock:
+                    await connection.socket.close(code=code)
+        except (TimeoutError, RuntimeError, OSError, WebSocketDisconnect):
+            pass
+
+    async def send(self, connection: Connection, event: dict) -> bool:
+        try:
+            async with asyncio.timeout(SEND_TIMEOUT):
+                async with connection.send_lock:
+                    if connection not in self.connections:
+                        return False
+                    await connection.socket.send_json(event)
+            return True
+        except (TimeoutError, RuntimeError, OSError, WebSocketDisconnect):
+            await self.close(connection, 1013)
+            return False
+
+    async def authenticated(self, connection: Connection) -> bool:
+        try:
+            user = await run_in_threadpool(verify_session_token, connection.token)
+        except InvalidTokenError:
+            user = None
+        except (RuntimeError, SQLAlchemyError):
+            await self.close(connection, 1011)
+            return False
+        if user is None or user.id != connection.user_id:
+            await self.close(connection, 4401)
+            return False
+        return connection in self.connections
+
+    async def authorized(self, connection: Connection, channel_id: UUID) -> bool:
+        try:
+            return await run_in_threadpool(
+                self.channel_access, connection.user_id, channel_id
+            )
+        except (RuntimeError, SQLAlchemyError):
+            await self.close(connection, 1011)
+            return False
+
+    async def join(self, connection: Connection, channel_id: UUID) -> bool:
+        if not await self.authorized(connection, channel_id):
+            return False
+        if connection not in self.connections or len(connection.rooms) >= MAX_ROOMS:
+            return channel_id in connection.rooms
+        connection.rooms.add(channel_id)
+        self.rooms.setdefault(channel_id, set()).add(connection)
+        return True
+
+    async def broadcast(self, channel_id: UUID, event_type: str, payload: dict) -> None:
+        """Call after a committed message write, on the application's event loop."""
+        if event_type not in MESSAGE_EVENTS:
+            raise ValueError("Unsupported server event")
+        event = {
+            "type": event_type,
+            "payload": {**payload, "channel_id": str(channel_id)},
+        }
+        if len(json.dumps(event).encode()) > 65536:
+            raise ValueError("Server event exceeds 64 KiB")
+
+        async def deliver(connection: Connection) -> None:
+            if not await self.authenticated(connection):
+                return
+            if not await self.authorized(connection, channel_id):
+                self.leave(connection, channel_id)
+                await self.send(
+                    connection,
+                    {
+                        "type": "channel.left",
+                        "payload": {"channel_id": str(channel_id)},
+                    },
+                )
+                return
+            if channel_id in connection.rooms:
+                await self.send(connection, event)
+
+        await asyncio.gather(
+            *(deliver(c) for c in tuple(self.rooms.get(channel_id, ())))
+        )
+
+    async def shutdown(self) -> None:
+        await asyncio.gather(*(self.close(c, 1012) for c in tuple(self.connections)))

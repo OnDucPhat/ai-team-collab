@@ -34,6 +34,7 @@ export const devServer = () => {
       '/auth': { target: proxyTarget, changeOrigin: false },
       '/workspaces': { target: proxyTarget, changeOrigin: false },
       '/users': { target: proxyTarget, changeOrigin: false },
+      '/ws': { target: proxyTarget, changeOrigin: false, ws: true },
     },
     ...(pollForChanges
       ? {

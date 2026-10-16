@@ -164,6 +164,21 @@ frontend/src/
 - Future AI routes must verify channel access before sending real context.
   Provider integration does not grant permission to access conversations or create tasks.
 
+## WebSocket infrastructure checks
+
+- Follow ADR-0002 and docs/guides/websocket.md. Reuse session verification and the
+  channel REST membership check; room authorization defaults to deny until that
+  contract is integrated. Never accept browser-supplied identity or publish events
+  submitted by a socket client.
+- Local and production Uvicorn startup use `--ws websockets --ws-max-size 4096
+  --ws-max-queue 16 --ws-ping-interval 20 --ws-ping-timeout 20`. Keep these aligned
+  when changing either startup command, and retain a single production worker.
+- Backend `pytest` includes socket connect/reconnect, authorization and revocation
+  regressions. Frontend `npm test` includes client reconnect and real Vite upgrade
+  proxy tests. `bash deployment/tests/smoke.sh IMAGE` also checks WebSockets through
+  the production Caddy proxy using the image's installed transport dependency.
+  The smoke services use a private Docker bridge, with loopback-only published ports.
+
 ## Code style
 
 - Prettier formats all frontend files and sorts Tailwind classes. Run

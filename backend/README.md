@@ -1,5 +1,17 @@
 # Backend
 
+## WebSocket transport
+
+`/ws` provides authenticated, same-origin native WebSockets using the existing
+session cookie. See the [protocol and integration guide](../docs/guides/websocket.md)
+for room commands, authorization, client lifecycle and server publishing.
+Channel joins deny access until the channel REST membership service is integrated.
+The new `websockets` dependency enables Uvicorn's transport; rebuild images or
+reinstall the package after this update. Both container startup commands set a
+4 KiB frame limit, queue size 16, and 20-second protocol ping interval/timeout.
+When running Uvicorn directly, append `--ws websockets --ws-max-size 4096
+--ws-max-queue 16 --ws-ping-interval 20 --ws-ping-timeout 20`.
+
 ## Workspace invitations (SCRUM-48)
 
 Apply `alembic upgrade head` before running the API. Revision `0006` follows
@@ -408,7 +420,8 @@ roles are documented below. Invitations and channels are separate stories. The f
 route is `/app/workspaces`; it requires an authenticated session.
 
 Future feature routers can be registered in `create_app()`. The WebSocket
-implementation remains a separate backlog item. Database credentials and the
+transport is available at `/ws`; channel/message integration remains feature work.
+Database credentials and the
 session secret are server-side environment variables, as required by ADR-0001.
 
 ## Password reset and email
