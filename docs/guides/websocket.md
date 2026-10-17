@@ -1,0 +1,136 @@
+# WebSocket infrastructure
+
+Implements ADR-0002 on the current `develop` architecture: native FastAPI `/ws`,
+browser WebSocket, existing JWT cookie, one API worker, and same-origin proxies.
+The `websockets` package supplies Uvicorn's wire transport; this is not Socket.IO.
+No database migration or change to profile, invitations, defaults, or AI is needed.
+
+## Connection and security
+
+Connect to `ws://<public-host>/ws` locally or `wss://<public-host>/ws` on HTTPS.
+Browsers send the httpOnly `session` cookie automatically. Never put a token or
+user ID in a URL or frame. A missing/foreign/null Origin or invalid session is
+rejected before upgrade. Origin must match the public request scheme and Host;
+HTTP CORS middleware does not authorize WebSocket upgrades.
+
+JWT signature, expiry, issuer, user existence and `session_version` use the existing
+REST verification helpers. Accepted connections recheck before every command,
+before every broadcast delivery, and after 30 seconds without incoming frames.
+Logout and password reset therefore revoke open sockets too. A failed database
+check closes the socket without sending channel data.
+
+Limits per API process: 200 connections total, five per user, 20 rooms per socket,
+60 client frames per minute, 4 KiB per incoming text frame, 64 KiB per published
+event. Binary frames are unsupported. Sends time out after five seconds and failed
+sockets are removed from every room. These bounds are a starting capacity policy,
+not a measured VPS capacity guarantee. Use one worker; scaling needs the pub/sub
+decision described in ADR-0002.
+
+## Protocol
+
+Every frame has exactly `type` and `payload`. Commands accepted from a client:
+
+```json
+{"type":"ping","payload":{}}
+{"type":"channel.join","payload":{"channel_id":"<uuid>"}}
+{"type":"channel.leave","payload":{"channel_id":"<uuid>"}}
+```
+
+Server events:
+
+| Type | Payload / meaning |
+| --- | --- |
+| `connection.ready` | `{}`; authenticated connection is usable |
+| `pong` | `{}`; response to application heartbeat |
+| `channel.joined` | `{channel_id}`; authorized room subscription |
+| `channel.left` | `{channel_id}`; unsubscribed, including access revoked before delivery |
+| `error` | `{code: "invalid_frame"}` or `{code: "channel_unavailable", channel_id}` |
+| `message.created`, `message.updated`, `message.deleted` | Server-owned message payload, with authoritative `channel_id` added by the manager |
+
+Unknown commands, extra envelope fields, invalid UUIDs and client-submitted message
+events produce a generic error without echoing submitted content. Inaccessible and
+nonexistent channels produce the same response. Repeated joins/leaves are safe.
+
+Accepted sockets close with `4401` for expired/revoked identity, `1008` for frame
+rate violations, `1003` for binary data, `1009` for oversized input, `1011` for a
+verification outage, `1013` for slow clients, or `1012` during manager shutdown.
+Pre-upgrade rejection is HTTP 403; browsers may surface it only as close `1006`.
+
+## Connect the channel and messaging features
+
+Channel creation, visibility-scoped listing and the channel tables are now in the
+merged baseline. The room membership authorization adapter is not yet connected,
+so the default `deny_channel_access` still refuses every room join. Authentication,
+heartbeat and reconnect remain usable. Tests inject a guard only inside test
+application instances.
+
+To enable room subscriptions, pass the shared synchronous authorization adapter to
+`create_app(channel_access=can_access_channel)`. Its signature is
+`(user_id: UUID, channel_id: UUID) -> bool`; it must read current membership using a
+short database session and return false for inaccessible or nonexistent channels.
+Enforce the same `channel_members` and workspace-membership rules as REST
+(ADR-0003). The manager runs this check in a worker thread on joins and deliveries.
+Do not replace it with an allow-all callback or cached membership list.
+
+After a message transaction successfully commits, publish from the application's
+event loop:
+
+```python
+await request.app.state.realtime.broadcast(
+    channel_id, "message.created", public_message_payload
+)
+```
+
+Do not publish before commit or pass private fields in the payload. A synchronous
+REST handler must explicitly hand publishing to the application's event loop;
+do not create a separate loop for the shared manager. This transport has no durable
+queue, delivery acknowledgement or replay. On reconnect, reload messages over REST
+and reconcile by message ID. Access is checked immediately before delivery, but a
+message already in transit cannot be recalled after a concurrent revocation.
+
+## Browser integration
+
+`frontend/src/lib/realtime.ts` exports `RealtimeClient`. Create it inside the
+authenticated feature lifecycle, call `start()`, select a room with
+`setChannel(channelId)`, and call `stop()` on logout/unmount/account change.
+Keep one instance per mounted consumer, not a global singleton carrying an old
+account's selection. `setChannel(null)` leaves the current room.
+
+Options expose `onState`, `onEvent`, and `onReady`. Use `onReady` to refetch canonical
+REST data after every connection; `onEvent` receives server channel/message events.
+There is no public arbitrary-send method. The client derives `/ws` from the page's
+origin and never reads cookies or accepts an external server URL.
+
+Reconnect uses exponential backoff with jitter (initial 0.5–1 second, capped at
+15–30 seconds), at most eight retries without reaching ready. Authentication/policy
+closes stop retries. A ten-second ready deadline and 20-second application heartbeat
+detect stalled connections. The currently selected room is rejoined after ready;
+commands from the disconnected period are not queued or replayed.
+
+No socket is opened by the landing page or workspace directory: channel/message UI
+integration belongs to those features. Existing screens keep their current loading
+and refresh behavior.
+
+## Deployment and checks
+
+Vite's `/ws` proxy has `ws: true` and `changeOrigin: false`, preserving browser
+Origin and session cookies. The existing Caddy backend matcher already includes
+`/ws`; its reverse proxy supports upgrades. Preserve public Host and trusted
+forwarded scheme, and keep the backend private as in ADR-0006. No receiver update
+is required for this route.
+
+Both Docker startup commands configure `--ws websockets --ws-max-size 4096
+--ws-max-queue 16 --ws-ping-interval 20 --ws-ping-timeout 20`. For a host-run backend,
+append those flags to the documented Uvicorn command too. Reinstall dependencies
+or rebuild images before starting; plain Uvicorn alone does not install a socket
+transport.
+
+Run the normal checks documented in AGENTS.md. Backend socket tests include a real
+login/logout database case when `TEST_DATABASE_URL` points at disposable PostgreSQL.
+Frontend tests exercise backoff, room restoration, lifecycle cleanup and upgrades
+through the actual Vite proxy. The production smoke script uses the built backend
+image and Caddy to verify authenticated connect, reconnect, foreign-Origin rejection
+and logout revocation, alongside the existing HTTP checks. Never use a shared or
+production database for these tests. Smoke services use a private Docker bridge
+and loopback-only published ports; the generated proxy uses the test API's container
+address in place of the VPS loopback upstream, so Docker Desktop is supported too.

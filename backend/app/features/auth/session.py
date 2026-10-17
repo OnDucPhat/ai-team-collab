@@ -120,6 +120,12 @@ def _verified_identity(
     return AuthenticatedUser(id=user_id)
 
 
+def verify_session_token(token: str) -> AuthenticatedUser | None:
+    """Apply the REST session checks to a long-lived connection's current token."""
+    user_id, version = session_claims(token)
+    return _verified_identity(user_id, version)
+
+
 async def session_identity_middleware(
     request: Request, call_next: CallNext
 ) -> Response:

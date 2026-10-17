@@ -1,5 +1,6 @@
 // @vitest-environment node
 import http from 'node:http'
+import { createHash } from 'node:crypto'
 import { fileURLToPath } from 'node:url'
 import type { AddressInfo } from 'node:net'
 import { afterAll, beforeAll, expect, it, vi } from 'vitest'
@@ -20,6 +21,26 @@ const backend = http.createServer((request, response) => {
       method: request.method,
       path: request.url,
     }),
+  )
+})
+backend.on('upgrade', (request, socket) => {
+  const accept = createHash('sha1')
+    .update(
+      `${request.headers['sec-websocket-key']}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`,
+    )
+    .digest('base64')
+  socket.end(
+    [
+      'HTTP/1.1 101 Switching Protocols',
+      'Upgrade: websocket',
+      'Connection: Upgrade',
+      `Sec-WebSocket-Accept: ${accept}`,
+      `X-Forwarded-Test-Host: ${request.headers.host}`,
+      `X-Forwarded-Test-Origin: ${request.headers.origin}`,
+      `X-Forwarded-Test-Cookie: ${request.headers.cookie}`,
+      '',
+      '',
+    ].join('\r\n'),
   )
 })
 
@@ -45,6 +66,41 @@ afterAll(async () => {
     )
   vi.unstubAllEnvs()
 })
+
+it.each(['public', 'foreign'])(
+  'preserves %s WebSocket identity through the real upgrade proxy',
+  async (kind) => {
+    const suppliedOrigin =
+      kind === 'public' ? origin : 'https://foreign.example'
+    const headers = await new Promise<http.IncomingHttpHeaders>(
+      (resolve, reject) => {
+        const request = http.request(`${origin}/ws`, {
+          headers: {
+            Connection: 'Upgrade',
+            Upgrade: 'websocket',
+            'Sec-WebSocket-Version': '13',
+            'Sec-WebSocket-Key': 'MDEyMzQ1Njc4OWFiY2RlZg==',
+            Origin: suppliedOrigin,
+            Cookie: 'session=socket-proxy-test',
+          },
+        })
+        request.on('upgrade', (response, socket) => {
+          socket.destroy()
+          resolve(response.headers)
+        })
+        request.on('response', (response) => {
+          response.resume()
+          reject(new Error(`No upgrade: ${response.statusCode}`))
+        })
+        request.on('error', reject)
+        request.end()
+      },
+    )
+    expect(headers['x-forwarded-test-host']).toBe(new URL(origin).host)
+    expect(headers['x-forwarded-test-origin']).toBe(suppliedOrigin)
+    expect(headers['x-forwarded-test-cookie']).toBe('session=socket-proxy-test')
+  },
+)
 
 it.each([
   ['/auth/login', 'POST', '{}'],

@@ -31,9 +31,13 @@ python - <<'PY'
 from pathlib import Path
 from deployment.receive import caddy_config
 config=caddy_config('ci.example.test',Path('/srv'),8111)
-Path('Caddyfile.ci').write_text(config.replace('ci.example.test {','http://127.0.0.1:8080 {'))
+Path('Caddyfile.ci').write_text(
+    config.replace('ci.example.test {', 'http://:8080 {')
+    .replace('reverse_proxy 127.0.0.1:8111', 'reverse_proxy qldapm-ci-api:8000')
+)
 PY
-docker run -d --name qldapm-ci-proxy --network host \
+docker run -d --name qldapm-ci-proxy --network qldapm-ci \
+  -p 127.0.0.1:8080:8080 \
   -v "$PWD/Caddyfile.ci:/etc/caddy/Caddyfile:ro" \
   -v "$PWD/bundle/frontend:/srv/frontend:ro" caddy:2.11
 for attempt in $(seq 1 30); do
@@ -75,4 +79,45 @@ except urllib.error.HTTPError as error:
 else:
     raise AssertionError('Cross-origin write was accepted')
 print('Production image/proxy smoke passed: SPA, API, database, cookie and CSRF.')
+PY
+
+# Use the production image's transport dependency against the actual Caddy upgrade.
+docker run --rm -i --network container:qldapm-ci-proxy "$image" python - <<'PY'
+import json
+
+import httpx
+from websockets.exceptions import ConnectionClosed, InvalidStatus
+from websockets.sync.client import connect
+
+base = 'http://127.0.0.1:8080'
+with httpx.Client(base_url=base) as client:
+    response = client.post('/auth/login', json={
+        'email': 'deployment-ci@example.com', 'password': 'Valid-ci-password-2026!',
+    })
+    assert response.status_code == 200
+    headers = {'Cookie': 'session=' + client.cookies['session']}
+    for origin in [None, 'https://foreign.example']:
+        try:
+            with connect('ws://127.0.0.1:8080/ws', origin=origin,
+                         additional_headers=headers, proxy=None):
+                raise AssertionError('Untrusted WebSocket origin accepted')
+        except InvalidStatus as error:
+            assert error.response.status_code == 403
+    for _ in range(2):
+        with connect('ws://127.0.0.1:8080/ws', origin=base,
+                     additional_headers=headers, proxy=None) as socket:
+            assert json.loads(socket.recv(timeout=5))['type'] == 'connection.ready'
+            socket.send(json.dumps({'type': 'ping', 'payload': {}}))
+            assert json.loads(socket.recv(timeout=5))['type'] == 'pong'
+    with connect('ws://127.0.0.1:8080/ws', origin=base,
+                 additional_headers=headers, proxy=None) as socket:
+        socket.recv(timeout=5)
+        assert client.post('/auth/logout').status_code == 204
+        socket.send(json.dumps({'type': 'ping', 'payload': {}}))
+        try:
+            socket.recv(timeout=5)
+            raise AssertionError('Revoked WebSocket session accepted')
+        except ConnectionClosed as error:
+            assert error.rcvd.code == 4401
+print('WebSocket production proxy smoke passed: cookie, origin, reconnect, revocation.')
 PY

@@ -162,6 +162,7 @@ class ReleaseTests(unittest.TestCase):
         self.assertIn("/auth/*", rendered)
         self.assertIn("/users/*", rendered)
         self.assertIn("/workspaces/*", rendered)
+        self.assertIn("/ws /ws/*", rendered)
         self.assertIn("reverse_proxy 127.0.0.1:8111", rendered)
         self.assertIn("try_files {path} /index.html", rendered)
         self.assertNotIn("handle_path", rendered)
