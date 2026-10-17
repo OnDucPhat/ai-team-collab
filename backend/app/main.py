@@ -12,6 +12,7 @@ from app.features.auth.ratelimit import RateLimiter
 from app.features.auth.reset_router import router as reset_router
 from app.features.auth.router import router as auth_router
 from app.features.auth.session import session_identity_middleware
+from app.features.channels.router import router as channels_router
 from app.features.health.router import router as health_router
 from app.features.profile.router import router as profile_router
 from app.features.realtime.router import router as realtime_router
@@ -46,6 +47,7 @@ def create_app(*, channel_access: ChannelAccess = deny_channel_access) -> FastAP
     application.include_router(invitations_router)
     application.include_router(members_router)
     application.include_router(realtime_router)
+    application.include_router(channels_router)
     return application
 
 

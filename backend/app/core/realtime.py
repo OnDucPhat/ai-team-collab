@@ -22,8 +22,8 @@ SEND_TIMEOUT = 5
 
 
 def deny_channel_access(user_id: UUID, channel_id: UUID) -> bool:
-    # Channel tables/REST authorization have not landed. Never infer channel access
-    # from workspace ownership or a browser-supplied channel identifier.
+    # Room membership authorization is not yet connected. Never infer channel
+    # access from workspace ownership or a browser-supplied channel identifier.
     return False
 
 

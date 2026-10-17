@@ -1,5 +1,6 @@
 import io
 import os
+import uuid
 from pathlib import Path
 
 import pytest
@@ -136,3 +137,105 @@ def test_downgrade_removes_users(monkeypatch):
         assert not inspect(engine).has_table("users")
     finally:
         engine.dispose()
+
+
+@requires_database
+def test_channel_upgrade_preserves_existing_workspace_reads_and_writes(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+    config = alembic_config()
+    engine = create_engine(database_url())
+    user_id, workspace_id = uuid.uuid4(), uuid.uuid4()
+    parameters = {"user": user_id, "workspace": workspace_id}
+    try:
+        command.upgrade(config, "0007")
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO users (id, email, password_hash, display_name) "
+                    "VALUES (:user, 'migration@example.com', 'hash', 'Migration')"
+                ),
+                parameters,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO workspaces (id, name, created_by) "
+                    "VALUES (:workspace, 'Before channel upgrade', :user)"
+                ),
+                parameters,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO workspace_members (workspace_id, user_id, role) "
+                    "VALUES (:workspace, :user, 'owner')"
+                ),
+                parameters,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO workspace_preferences (user_id, workspace_id) "
+                    "VALUES (:user, :workspace)"
+                ),
+                parameters,
+            )
+
+        command.upgrade(config, "head")
+        assert inspect(engine).has_table("channels")
+        assert inspect(engine).has_table("channel_members")
+        with engine.begin() as connection:
+            assert (
+                connection.scalar(
+                    text(
+                        "SELECT workspace_id FROM workspace_preferences "
+                        "WHERE user_id=:user"
+                    ),
+                    parameters,
+                )
+                == workspace_id
+            )
+            assert (
+                connection.scalar(
+                    text("SELECT name FROM workspaces WHERE id=:workspace"), parameters
+                )
+                == "Before channel upgrade"
+            )
+            connection.execute(
+                text(
+                    "UPDATE workspaces SET name='After channel upgrade' "
+                    "WHERE id=:workspace"
+                ),
+                parameters,
+            )
+            connection.execute(
+                text("DELETE FROM workspace_preferences WHERE user_id=:user"),
+                parameters,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO workspace_preferences (user_id, workspace_id) "
+                    "VALUES (:user, :workspace)"
+                ),
+                parameters,
+            )
+
+        command.downgrade(config, "0007")
+        assert not inspect(engine).has_table("channels")
+        with engine.connect() as connection:
+            assert (
+                connection.scalar(
+                    text("SELECT name FROM workspaces WHERE id=:workspace"), parameters
+                )
+                == "After channel upgrade"
+            )
+            assert (
+                connection.scalar(
+                    text(
+                        "SELECT workspace_id FROM workspace_preferences "
+                        "WHERE user_id=:user"
+                    ),
+                    parameters,
+                )
+                == workspace_id
+            )
+    finally:
+        engine.dispose()
+        command.downgrade(config, "base")

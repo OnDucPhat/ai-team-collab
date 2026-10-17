@@ -58,13 +58,13 @@ Pre-upgrade rejection is HTTP 403; browsers may surface it only as close `1006`.
 
 ## Connect the channel and messaging features
 
-Channel tables and the REST membership service are not yet in the merged baseline.
-The default `deny_channel_access` refuses every room join. This intentionally leaves
-authentication, heartbeat and reconnect usable without an invented channel schema
-or a workspace-owner bypass. Tests inject a guard only inside test application
-instances.
+Channel creation, visibility-scoped listing and the channel tables are now in the
+merged baseline. The room membership authorization adapter is not yet connected,
+so the default `deny_channel_access` still refuses every room join. Authentication,
+heartbeat and reconnect remain usable. Tests inject a guard only inside test
+application instances.
 
-When channels merge, pass their shared synchronous authorization adapter to
+To enable room subscriptions, pass the shared synchronous authorization adapter to
 `create_app(channel_access=can_access_channel)`. Its signature is
 `(user_id: UUID, channel_id: UUID) -> bool`; it must read current membership using a
 short database session and return false for inaccessible or nonexistent channels.
