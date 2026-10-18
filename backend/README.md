@@ -550,9 +550,8 @@ Files to review when integrating those stories (paths from the repository root):
 
 ## Channels (visibility)
 
-Channels live inside a workspace and reuse the ADR-0003 membership check. Both
-endpoints return `Cache-Control: no-store`; the write requires a matching browser
-Origin.
+Channels live inside a workspace and reuse the ADR-0003 membership check. Every
+endpoint returns `Cache-Control: no-store`; writes require a matching browser Origin.
 
 - `POST /workspaces/{id}/channels`: body `{"name": "general", "visibility":
   "public" | "private"}`; returns HTTP 201 with `id`, `workspace_id`, `name`,
@@ -565,16 +564,32 @@ Origin.
   channels the caller may see — every `public` channel in the workspace plus the
   `private` channels the caller belongs to — newest first (UUID breaks timestamp
   ties).
+- `GET /workspaces/{id}/channels/discover`: any workspace member may read.
+  Returns non-archived `public` channels in that workspace, optionally filtered by
+  case-insensitive query `q` (max 100), plus `is_member` for the caller.
+- `GET /workspaces/{id}/channels/{channel_id}/members`: any member who can see the
+  channel may read the member list. Private channels stay hidden from non-members.
+- `POST /workspaces/{id}/channels/{channel_id}/members`: body
+  `{"user_id": "<workspace-member-uuid>"}`. **Admin or owner only**. Adds a
+  workspace member to a visible channel and returns HTTP 201 with
+  `{user_id, display_name, joined_at}`.
+- `POST /workspaces/{id}/channels/{channel_id}/join`: caller joins a visible
+  `public` channel and receives `{user_id, display_name, joined_at}`.
+- `DELETE /workspaces/{id}/channels/{channel_id}/members/me`: caller leaves a
+  visible channel (HTTP 204).
+- `DELETE /workspaces/{id}/channels/{channel_id}/members/{user_id}`:
+  **Admin or owner only**. Removes a member from a visible channel (HTTP 204).
 - Missing/revoked session returns 401; a foreign/missing Origin on the write
-  returns 403; a member below `admin` on the write returns 403; a non-member or
-  unknown workspace returns 404; an invalid payload returns 422.
+  returns 403; a member below `admin` on admin-only writes returns 403; a
+  non-member or unknown workspace returns 404; an unknown/invisible channel returns
+  404; duplicate add/join returns 409; an invalid payload returns 422.
 - Revision `0008`, after workspace preferences `0007`, adds `channels` and
   `channel_members`, with the
   `visibility IN ('public', 'private')` check, a composite foreign key that forces
   a channel member to belong to the workspace, a user lookup index, and RLS.
-- Scope: adding or removing other members, join/leave, cross-workspace discovery
-  search, and archive/rename/delete are separate stories. The `archived_at` column
-  is reserved for the archive story and is always `null` here.
+- Scope: cross-workspace discovery search and archive/rename/delete are separate
+  stories. The `archived_at` column is reserved for the archive story and is always
+  `null` here.
 
 ## User profile (SCRUM-44)
 
