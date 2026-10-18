@@ -3,7 +3,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
 from fastapi.exception_handlers import (
     http_exception_handler,
     request_validation_exception_handler,
@@ -19,6 +19,7 @@ from app.core.identity import AuthenticatedUser, get_current_user
 from app.features.channels import service
 from app.features.channels.schemas import (
     AddChannelMemberRequest,
+    ChannelDiscoveryResponse,
     ChannelMemberResponse,
     ChannelMembersResponse,
     ChannelResponse,
@@ -103,6 +104,16 @@ def list_channels(
     return service.list_channels(session, workspace_id, user.id)
 
 
+@router.get("/discover", response_model=list[ChannelDiscoveryResponse])
+def discover_channels(
+    workspace_id: UUID,
+    user: CurrentUser,
+    session: DatabaseSession,
+    q: Annotated[str | None, Query(max_length=100)] = None,
+) -> list[ChannelDiscoveryResponse]:
+    return service.discover_channels(session, workspace_id, user.id, q)
+
+
 @router.get("/{channel_id}/members", response_model=ChannelMembersResponse)
 def list_members(
     workspace_id: UUID,
@@ -130,6 +141,22 @@ def add_member(
     return service.add_member(
         session, workspace_id, channel_id, user.id, body.user_id
     )
+
+
+@router.post(
+    "/{channel_id}/join",
+    status_code=status.HTTP_201_CREATED,
+    response_model=ChannelMemberResponse,
+    dependencies=[Depends(require_same_origin)],
+    responses={409: {"description": "The caller is already a channel member"}},
+)
+def join_channel(
+    workspace_id: UUID,
+    channel_id: UUID,
+    user: CurrentUser,
+    session: DatabaseSession,
+) -> ChannelMemberResponse:
+    return service.join_channel(session, workspace_id, channel_id, user.id)
 
 
 @router.delete(
