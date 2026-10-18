@@ -98,7 +98,7 @@ it.each(['team', null, 'offline'])(
     )
     await waitFor(() =>
       expect(screen.getByLabelText('Current route')).toHaveTextContent(
-        id === 'team' ? '/app/workspaces/team/members' : '/app/workspaces',
+        id === 'team' ? '/app/workspaces/team/channels' : '/app/workspaces',
       ),
     )
   },

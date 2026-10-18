@@ -548,33 +548,57 @@ Files to review when integrating those stories (paths from the repository root):
 | Member list, invitation entry point and navigation (48) | `frontend/src/features/workspaces/WorkspaceMembersPage.tsx`, `WorkspacesPage.tsx`, `membersApi.ts` in the same folder; `frontend/src/app/App.tsx` |
 | Permission, concurrency and interface regression coverage | `backend/tests/test_workspace_members.py`, `frontend/src/app/WorkspaceMembersFlow.test.tsx` |
 
-## Channels (visibility)
+## Channels (SCRUM-55)
 
-Channels live inside a workspace and reuse the ADR-0003 membership check. Both
-endpoints return `Cache-Control: no-store`; the write requires a matching browser
-Origin.
+All routes below use `/workspaces/{workspace_id}/channels`, the existing session
+cookie and `Cache-Control: no-store`. Writes require a matching browser Origin.
+Every workspace member can create channels. The creator or a current admin/owner
+can manage a channel only if they can see it. Public channels are visible to all
+workspace members; private channels require current channel membership, including
+for admins and owners.
 
-- `POST /workspaces/{id}/channels`: body `{"name": "general", "visibility":
-  "public" | "private"}`; returns HTTP 201 with `id`, `workspace_id`, `name`,
-  `visibility`, `created_by`, `created_at`, and `archived_at` (`null` while active).
-  **Admin or owner only** (member → 403). The creator is added as a channel member
-  in the same transaction, so a private channel always has at least its creator.
-  Names are trimmed to 1–100 Unicode characters; control characters (NUL, tabs,
-  newlines) and extra fields are rejected.
-- `GET /workspaces/{id}/channels`: any workspace member may read. Returns the
-  channels the caller may see — every `public` channel in the workspace plus the
-  `private` channels the caller belongs to — newest first (UUID breaks timestamp
-  ties).
-- Missing/revoked session returns 401; a foreign/missing Origin on the write
-  returns 403; a member below `admin` on the write returns 403; a non-member or
-  unknown workspace returns 404; an invalid payload returns 422.
-- Revision `0008`, after workspace preferences `0007`, adds `channels` and
-  `channel_members`, with the
-  `visibility IN ('public', 'private')` check, a composite foreign key that forces
-  a channel member to belong to the workspace, a user lookup index, and RLS.
-- Scope: adding or removing other members, join/leave, cross-workspace discovery
-  search, and archive/rename/delete are separate stories. The `archived_at` column
-  is reserved for the archive story and is always `null` here.
+| Method and suffix | Contract |
+| --- | --- |
+| `POST` (no suffix) | Accepts `name` and optional `visibility` (`public` by default, or `private`). Returns 201 and creates the channel plus creator membership atomically. |
+| `GET` (no suffix) | Lists visible, active channels, newest first; UUID breaks timestamp ties. |
+| `GET /{channel_id}` | Returns a visible active channel. Missing, cross-workspace, private-inaccessible and archived channels all return 404. |
+| `PATCH /{channel_id}` | Accepts only `name`. Requires management permission; returns the updated channel. |
+| `POST /{channel_id}/archive` | Requires management permission; sets `archived_at` and returns the channel. Repeating an authorized archive succeeds with the original timestamp. |
+
+Responses preserve `id`, `workspace_id`, `name`, `visibility`, `created_by`,
+`created_at`, `archived_at` and add the caller-specific boolean `can_manage`.
+Names are trimmed, 1–100 Unicode code points and reject control characters.
+Create/rename reject unknown fields. Duplicate comparison is `strip().casefold()`
+within the workspace, including private and archived channels. A collision returns
+409 with the generic `Channel name is unavailable.` without identifying a channel.
+Renaming to the current name is valid. An authorized rename of an archived channel
+returns 409 (`Channel is archived.`); a visible channel without management
+permission returns 403 first. Invalid payloads return 422, missing/revoked sessions
+401, and inaccessible workspaces 404.
+
+Transactions lock workspace → membership → channel, matching workspace mutations.
+The workspace lock covers duplicate checking and writing, so concurrent create and
+rename requests cannot introduce collisions. Permission is rechecked after waiting
+for locks. Archive keeps the channel row and memberships; active list/detail hide
+it immediately. Names remain reserved after archive.
+
+This extends PR #31 with member creation, default visibility, uniqueness, detail,
+rename, archive and management capabilities. No migration is required beyond its
+revision `0008`; existing duplicate names are retained unchanged, while new
+collisions are rejected. The composite membership foreign keys and RLS remain.
+Discovery/join, channel-member management, changing visibility, restore,
+topic/category and messaging belong to separate stories.
+
+After each successful write commits, the API sends `channel.list_changed` with
+only `{workspace_id}` to valid sessions that can currently see that channel.
+The visibility check includes just-archived channels. A notification failure does
+not turn a committed write into an HTTP failure; REST refresh/reconnect reconciles
+state. See the [WebSocket contract](../docs/guides/websocket.md).
+
+Database tests cover roles, private isolation, cross-workspace IDs, rollback,
+legacy names, archive retention/idempotence, concurrent create/rename/archive and
+permission/workspace changes while a mutation waits. Run against disposable
+PostgreSQL 17 using `TEST_DATABASE_URL`, never a shared or production database.
 
 ## User profile (SCRUM-44)
 

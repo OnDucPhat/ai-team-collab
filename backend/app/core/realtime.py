@@ -14,6 +14,7 @@ from starlette.concurrency import run_in_threadpool
 from app.features.auth.session import verify_session_token
 
 ChannelAccess = Callable[[UUID, UUID], bool]
+ChannelListAccess = Callable[[UUID, UUID, UUID], bool]
 MESSAGE_EVENTS = frozenset({"message.created", "message.updated", "message.deleted"})
 MAX_CONNECTIONS = 200
 MAX_USER_CONNECTIONS = 5
@@ -27,6 +28,12 @@ def deny_channel_access(user_id: UUID, channel_id: UUID) -> bool:
     return False
 
 
+def deny_channel_list_access(
+    user_id: UUID, workspace_id: UUID, channel_id: UUID
+) -> bool:
+    return False
+
+
 @dataclass(eq=False)
 class Connection:
     socket: WebSocket
@@ -37,8 +44,13 @@ class Connection:
 
 
 class ConnectionManager:
-    def __init__(self, channel_access: ChannelAccess = deny_channel_access):
+    def __init__(
+        self,
+        channel_access: ChannelAccess = deny_channel_access,
+        channel_list_access: ChannelListAccess = deny_channel_list_access,
+    ):
         self.channel_access = channel_access
+        self.channel_list_access = channel_list_access
         self.connections: set[Connection] = set()
         self.rooms: dict[UUID, set[Connection]] = {}
 
@@ -160,6 +172,35 @@ class ConnectionManager:
         await asyncio.gather(
             *(deliver(c) for c in tuple(self.rooms.get(channel_id, ())))
         )
+
+    async def broadcast_channel_list(
+        self, workspace_id: UUID, channel_id: UUID
+    ) -> None:
+        """Invalidate permitted viewers' sidebars after a committed channel write."""
+
+        async def deliver(connection: Connection) -> None:
+            if not await self.authenticated(connection):
+                return
+            try:
+                allowed = await run_in_threadpool(
+                    self.channel_list_access,
+                    connection.user_id,
+                    workspace_id,
+                    channel_id,
+                )
+            except (RuntimeError, SQLAlchemyError):
+                await self.close(connection, 1011)
+                return
+            if allowed:
+                await self.send(
+                    connection,
+                    {
+                        "type": "channel.list_changed",
+                        "payload": {"workspace_id": str(workspace_id)},
+                    },
+                )
+
+        await asyncio.gather(*(deliver(c) for c in tuple(self.connections)))
 
     async def shutdown(self) -> None:
         await asyncio.gather(*(self.close(c, 1012) for c in tuple(self.connections)))

@@ -1,6 +1,8 @@
 import os
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier, Event
 
 import pytest
 from alembic import command
@@ -13,6 +15,7 @@ from sqlalchemy.orm import Session
 from app.core.database import dispose_engine, get_engine, get_session
 from app.core.identity import AuthenticatedUser, get_current_user
 from app.features.auth.models import User
+from app.features.channels import service as channel_service
 from app.features.channels.models import Channel, ChannelMember
 from app.features.channels.service import create_channel
 from app.features.workspaces.models import Workspace, WorkspaceMember
@@ -48,7 +51,6 @@ def test_unauthenticated_request_fails_before_database_access(method):
     "body",
     [
         {},
-        {"name": "general"},
         {"visibility": "public"},
         {"name": "", "visibility": "public"},
         {"name": " \t\n ", "visibility": "public"},
@@ -158,9 +160,9 @@ def test_create_persists_channel_and_creator_membership(channel_client):
 @requires_database
 @pytest.mark.parametrize(
     "actor,expected",
-    [("alice", 201), ("bob", 201), ("carol", 403), ("dave", 404)],
+    [("alice", 201), ("bob", 201), ("carol", 201), ("dave", 404)],
 )
-def test_create_requires_admin_or_owner(channel_client, actor, expected):
+def test_create_requires_workspace_membership(channel_client, actor, expected):
     client, app, ids, workspace_id = channel_client
     act_as(app, ids[actor])
     response = client.post(
@@ -340,3 +342,338 @@ def test_channel_tables_have_rls_and_downgrade_preserves_workspaces(channel_clie
                 is None
             )
     command.upgrade(config, "head")
+
+
+def make_channel(client, workspace_id, name="General", visibility="public"):
+    response = client.post(
+        f"/workspaces/{workspace_id}/channels",
+        json={"name": name, "visibility": visibility},
+        headers=ORIGIN,
+    )
+    assert response.status_code == 201
+    return response.json()
+
+
+@requires_database
+def test_member_can_create_with_public_default_and_manage_own_channel(channel_client):
+    client, app, ids, workspace_id = channel_client
+    act_as(app, ids["carol"])
+    base = f"/workspaces/{workspace_id}/channels"
+    created = client.post(base, json={"name": "Team"}, headers=ORIGIN)
+    assert created.status_code == 201
+    channel = created.json()
+    assert channel["visibility"] == "public"
+    assert channel["can_manage"] is True
+    path = f"{base}/{channel['id']}"
+    assert client.get(path).json() == channel
+    renamed = client.patch(path, json={"name": "  Planning  "}, headers=ORIGIN)
+    assert renamed.status_code == 200
+    assert renamed.json()["name"] == "Planning"
+    assert renamed.headers["cache-control"] == "no-store"
+
+
+@requires_database
+@pytest.mark.parametrize(
+    "actor,expected", [("alice", 200), ("bob", 200), ("carol", 403), ("dave", 404)]
+)
+@pytest.mark.parametrize("action", ["rename", "archive"])
+def test_management_permissions(channel_client, actor, expected, action):
+    client, app, ids, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    act_as(app, ids[actor])
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}"
+    response = (
+        client.patch(path, json={"name": "Renamed"}, headers=ORIGIN)
+        if action == "rename"
+        else client.post(f"{path}/archive", headers=ORIGIN)
+    )
+    assert response.status_code == expected
+    assert response.headers["cache-control"] == "no-store"
+
+
+@requires_database
+def test_archive_preserves_data_is_idempotent_and_reserves_name(channel_client):
+    client, _, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    base = f"/workspaces/{workspace_id}/channels"
+    path = f"{base}/{channel['id']}"
+    archived = client.post(f"{path}/archive", headers=ORIGIN)
+    assert archived.status_code == 200
+    assert archived.json()["archived_at"]
+    assert client.post(f"{path}/archive", headers=ORIGIN).json() == archived.json()
+    assert client.get(base).json() == []
+    assert client.get(path).status_code == 404
+    assert (
+        client.patch(path, json={"name": "Renamed"}, headers=ORIGIN).status_code == 409
+    )
+    duplicate = client.post(base, json={"name": " gEnErAl "}, headers=ORIGIN)
+    assert duplicate.status_code == 409
+    with Session(get_engine()) as session:
+        assert session.scalar(select(func.count()).select_from(Channel)) == 1
+        assert session.scalar(select(func.count()).select_from(ChannelMember)) == 1
+
+
+@requires_database
+def test_private_channel_cannot_be_read_or_managed_by_nonmember_owner(channel_client):
+    client, app, ids, workspace_id = channel_client
+    act_as(app, ids["bob"])
+    channel = make_channel(client, workspace_id, visibility="private")
+    act_as(app, ids["alice"])
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}"
+    assert client.get(path).status_code == 404
+    assert client.patch(path, json={"name": "Leak"}, headers=ORIGIN).status_code == 404
+    assert client.post(f"{path}/archive", headers=ORIGIN).status_code == 404
+    assert client.get(f"/workspaces/{workspace_id}/channels").json() == []
+
+
+@requires_database
+def test_name_collision_is_casefolded_private_and_workspace_scoped(channel_client):
+    client, app, ids, workspace_id = channel_client
+    secret = make_channel(client, workspace_id, "Straße", "private")
+    act_as(app, ids["carol"])
+    base = f"/workspaces/{workspace_id}/channels"
+    duplicate = client.post(base, json={"name": " STRASSE "}, headers=ORIGIN)
+    assert duplicate.status_code == 409
+    assert secret["id"] not in duplicate.text
+    other = make_channel(client, workspace_id, "Other")
+    path = f"{base}/{other['id']}"
+    assert (
+        client.patch(path, json={"name": "strasse"}, headers=ORIGIN).status_code == 409
+    )
+    assert client.get(path).json()["name"] == "Other"
+    workspace2 = client.post("/workspaces", json={"name": "Second"}).json()["id"]
+    assert make_channel(client, workspace2, "STRASSE")["workspace_id"] == workspace2
+    wrong_path = f"/workspaces/{workspace2}/channels/{other['id']}"
+    assert client.get(wrong_path).status_code == 404
+    assert (
+        client.patch(wrong_path, json={"name": "Wrong"}, headers=ORIGIN).status_code
+        == 404
+    )
+    assert client.post(f"{wrong_path}/archive", headers=ORIGIN).status_code == 404
+
+
+@requires_database
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"name": ""},
+        {"name": "x" * 101},
+        {"name": "a\nb"},
+        {"name": "Team", "visibility": "private"},
+        {"name": None},
+    ],
+)
+def test_invalid_rename_does_not_change_channel(channel_client, body):
+    client, _, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}"
+    assert client.patch(path, json=body, headers=ORIGIN).status_code == 422
+    assert client.get(path).json()["name"] == "General"
+
+
+@requires_database
+@pytest.mark.parametrize("origin", [None, "null", "https://foreign.invalid"])
+def test_rename_and_archive_require_same_origin(channel_client, origin):
+    client, _, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}"
+    headers = {"Origin": origin} if origin else {}
+    assert client.patch(path, json={"name": "New"}, headers=headers).status_code == 403
+    assert client.post(f"{path}/archive", headers=headers).status_code == 403
+    assert client.get(path).json() == channel
+
+
+@requires_database
+def test_legacy_duplicates_survive_and_unchanged_rename_is_allowed(channel_client):
+    client, _, ids, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    with Session(get_engine()) as session:
+        session.add(
+            Channel(
+                workspace_id=workspace_id,
+                name="GENERAL",
+                visibility="public",
+                created_by=ids["alice"],
+            )
+        )
+        session.commit()
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}"
+    assert (
+        client.patch(path, json={"name": "General"}, headers=ORIGIN).status_code == 200
+    )
+    assert len(client.get(f"/workspaces/{workspace_id}/channels").json()) == 2
+    assert (
+        client.patch(path, json={"name": "Different"}, headers=ORIGIN).status_code
+        == 200
+    )
+
+
+@requires_database
+@pytest.mark.parametrize(
+    "operations", [("create", "create"), ("create", "rename"), ("rename", "rename")]
+)
+def test_concurrent_names_are_serialized(channel_client, operations):
+    client, app, _, workspace_id = channel_client
+    first = make_channel(client, workspace_id, "First")
+    second = make_channel(client, workspace_id, "Second")
+    barrier = Barrier(2)
+
+    def write(index):
+        barrier.wait(timeout=5)
+        with TestClient(app) as concurrent:
+            if operations[index] == "create":
+                return concurrent.post(
+                    f"/workspaces/{workspace_id}/channels",
+                    json={"name": "Shared"},
+                    headers=ORIGIN,
+                ).status_code
+            target = first if index == 0 else second
+            return concurrent.patch(
+                f"/workspaces/{workspace_id}/channels/{target['id']}",
+                json={"name": "SHARED"},
+                headers=ORIGIN,
+            ).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        statuses = list(pool.map(write, [0, 1]))
+    assert statuses.count(409) == 1
+    assert sum(status in (200, 201) for status in statuses) == 1
+    with Session(get_engine()) as session:
+        assert (
+            sum(
+                name.casefold() == "shared"
+                for name in session.scalars(select(Channel.name))
+            )
+            == 1
+        )
+
+
+@requires_database
+def test_archive_and_rename_are_serialized(channel_client):
+    client, app, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}"
+    barrier = Barrier(2)
+
+    def write(action):
+        barrier.wait(timeout=5)
+        with TestClient(app) as concurrent:
+            if action == "rename":
+                return concurrent.patch(
+                    path, json={"name": "Renamed"}, headers=ORIGIN
+                ).status_code
+            return concurrent.post(f"{path}/archive", headers=ORIGIN).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        renamed, archived = list(pool.map(write, ["rename", "archive"]))
+    assert renamed in (200, 409)
+    assert archived == 200
+    assert client.get(path).status_code == 404
+
+
+@requires_database
+@pytest.mark.parametrize(
+    "change,expected", [("demote", 403), ("remove", 404), ("delete", 404)]
+)
+def test_queued_rename_rechecks_membership_after_workspace_lock(
+    channel_client, change, expected
+):
+    client, app, ids, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    act_as(app, ids["bob"])
+    attempted = Event()
+    engine = get_engine()
+    with engine.connect() as blocker:
+        transaction = blocker.begin()
+        blocker.execute(
+            text("SELECT id FROM workspaces WHERE id=:w FOR UPDATE"),
+            {"w": workspace_id},
+        )
+
+        def signal_attempt(conn, cursor, statement, parameters, context, executemany):
+            if "FROM workspaces" in statement and "FOR UPDATE" in statement:
+                attempted.set()
+
+        def rename():
+            with TestClient(app) as concurrent:
+                return concurrent.patch(
+                    f"/workspaces/{workspace_id}/channels/{channel['id']}",
+                    json={"name": "Unauthorized"},
+                    headers=ORIGIN,
+                )
+
+        event.listen(engine, "before_cursor_execute", signal_attempt)
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pending = pool.submit(rename)
+                try:
+                    assert attempted.wait(5)
+                    if change == "delete":
+                        blocker.execute(
+                            text("DELETE FROM workspaces WHERE id=:w"),
+                            {"w": workspace_id},
+                        )
+                    else:
+                        sql = (
+                            "UPDATE workspace_members SET role='member' "
+                            "WHERE workspace_id=:w AND user_id=:u"
+                            if change == "demote"
+                            else "DELETE FROM workspace_members "
+                            "WHERE workspace_id=:w AND user_id=:u"
+                        )
+                        blocker.execute(text(sql), {"w": workspace_id, "u": ids["bob"]})
+                finally:
+                    transaction.commit()
+                assert pending.result(timeout=10).status_code == expected
+        finally:
+            event.remove(engine, "before_cursor_execute", signal_attempt)
+
+
+@requires_database
+def test_notification_access_matches_visibility_and_current_memberships(channel_client):
+    client, _, ids, workspace_id = channel_client
+    public = make_channel(client, workspace_id)
+    private = make_channel(client, workspace_id, "Secret", "private")
+    public_id, private_id = uuid.UUID(public["id"]), uuid.UUID(private["id"])
+    allowed = channel_service.can_receive_channel_update
+    assert allowed(ids["carol"], workspace_id, public_id)
+    assert not allowed(ids["dave"], workspace_id, public_id)
+    assert not allowed(ids["bob"], workspace_id, private_id)
+    assert allowed(ids["alice"], workspace_id, private_id)
+    assert not allowed(ids["alice"], uuid.uuid4(), private_id)
+    assert not allowed(ids["alice"], workspace_id, uuid.uuid4())
+    client.post(
+        f"/workspaces/{workspace_id}/channels/{private_id}/archive", headers=ORIGIN
+    )
+    assert allowed(ids["alice"], workspace_id, private_id)
+    with get_engine().begin() as connection:
+        connection.execute(
+            text("DELETE FROM workspace_members WHERE workspace_id=:w AND user_id=:u"),
+            {"w": workspace_id, "u": ids["alice"]},
+        )
+    assert not allowed(ids["alice"], workspace_id, private_id)
+    assert not allowed(ids["alice"], workspace_id, public_id)
+
+
+@requires_database
+def test_notifications_happen_after_commit_and_failures_do_not_undo_writes(
+    channel_client, monkeypatch
+):
+    client, app, _, workspace_id = channel_client
+    notified = []
+
+    async def notify(workspace, channel):
+        with Session(get_engine()) as session:
+            assert session.get(Channel, channel) is not None
+        notified.append(channel)
+        raise RuntimeError("Simulated socket failure")
+
+    monkeypatch.setattr(app.state.realtime, "broadcast_channel_list", notify)
+    created = make_channel(client, workspace_id)
+    assert notified == [uuid.UUID(created["id"])]
+    response = client.post(
+        f"/workspaces/{workspace_id}/channels", json={"name": "General"}, headers=ORIGIN
+    )
+    assert response.status_code == 409
+    assert len(notified) == 1

@@ -1,5 +1,6 @@
-"""Channel endpoints: create (admin or owner) and visibility-scoped listing."""
+"""Session-authenticated channel lifecycle endpoints."""
 
+import logging
 from typing import Annotated
 from uuid import UUID
 
@@ -12,13 +13,30 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.core.csrf import require_same_origin
 from app.core.database import get_session
 from app.core.identity import AuthenticatedUser, get_current_user
 from app.features.channels import service
-from app.features.channels.schemas import ChannelResponse, CreateChannelRequest
+from app.features.channels.schemas import (
+    ChannelResponse,
+    CreateChannelRequest,
+    RenameChannelRequest,
+)
 from app.features.workspaces.authorization import WorkspaceForbidden, WorkspaceNotFound
+
+logger = logging.getLogger(__name__)
+
+
+async def notify_viewers(request: Request, channel: ChannelResponse) -> None:
+    try:
+        await request.app.state.realtime.broadcast_channel_list(
+            channel.workspace_id, channel.id
+        )
+    except Exception:
+        # A notification outage must not report a committed write as failed.
+        logger.exception("Channel sidebar notification failed after commit.")
 
 
 class ChannelRoute(APIRoute):
@@ -55,6 +73,7 @@ router = APIRouter(
         401: {"description": "Authentication required"},
         403: {"description": "Insufficient role or untrusted origin"},
         404: {"description": "Workspace not found or not a member"},
+        409: {"description": "Channel name unavailable or channel archived"},
     },
 )
 CurrentUser = Annotated[AuthenticatedUser, Depends(get_current_user)]
@@ -67,15 +86,23 @@ DatabaseSession = Annotated[Session, Depends(get_session)]
     response_model=ChannelResponse,
     dependencies=[Depends(require_same_origin)],
 )
-def create_channel(
+async def create_channel(
     workspace_id: UUID,
     body: CreateChannelRequest,
     user: CurrentUser,
     session: DatabaseSession,
+    request: Request,
 ) -> ChannelResponse:
-    return service.create_channel(
-        session, workspace_id, user.id, body.name, body.visibility
+    result = await run_in_threadpool(
+        service.create_channel,
+        session,
+        workspace_id,
+        user.id,
+        body.name,
+        body.visibility,
     )
+    await notify_viewers(request, result)
+    return result
 
 
 @router.get("", response_model=list[ChannelResponse])
@@ -83,3 +110,49 @@ def list_channels(
     workspace_id: UUID, user: CurrentUser, session: DatabaseSession
 ) -> list[ChannelResponse]:
     return service.list_channels(session, workspace_id, user.id)
+
+
+@router.get("/{channel_id}", response_model=ChannelResponse)
+def get_channel(
+    workspace_id: UUID, channel_id: UUID, user: CurrentUser, session: DatabaseSession
+) -> ChannelResponse:
+    return service.get_channel(session, workspace_id, channel_id, user.id)
+
+
+@router.patch(
+    "/{channel_id}",
+    response_model=ChannelResponse,
+    dependencies=[Depends(require_same_origin)],
+)
+async def rename_channel(
+    workspace_id: UUID,
+    channel_id: UUID,
+    body: RenameChannelRequest,
+    user: CurrentUser,
+    session: DatabaseSession,
+    request: Request,
+) -> ChannelResponse:
+    result = await run_in_threadpool(
+        service.rename_channel, session, workspace_id, channel_id, user.id, body.name
+    )
+    await notify_viewers(request, result)
+    return result
+
+
+@router.post(
+    "/{channel_id}/archive",
+    response_model=ChannelResponse,
+    dependencies=[Depends(require_same_origin)],
+)
+async def archive_channel(
+    workspace_id: UUID,
+    channel_id: UUID,
+    user: CurrentUser,
+    session: DatabaseSession,
+    request: Request,
+) -> ChannelResponse:
+    result = await run_in_threadpool(
+        service.archive_channel, session, workspace_id, channel_id, user.id
+    )
+    await notify_viewers(request, result)
+    return result

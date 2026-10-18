@@ -1,4 +1,5 @@
 import { WorkspaceLoginRoute } from './WorkspaceLoginRoute'
+import { WorkspaceChannelsRoute } from './WorkspaceChannelsRoute'
 import { Route, Routes } from 'react-router'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { PasswordResetPage } from '@/features/auth/PasswordResetPage'
@@ -24,6 +25,10 @@ export function App() {
       />
       <Route path="/register" element={<LoginPage initialMode="register" />} />
       <Route path="/app/workspaces" element={<WorkspacesPage />} />
+      <Route
+        path="/app/workspaces/:workspaceId/channels/:channelId?"
+        element={<WorkspaceChannelsRoute />}
+      />
       <Route path="/accept-invitation" element={<AcceptInvitationPage />} />
       <Route
         path="/app/workspaces/:workspaceId/members"
