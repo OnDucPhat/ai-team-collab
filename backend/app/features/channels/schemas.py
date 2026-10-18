@@ -35,3 +35,27 @@ class ChannelResponse(BaseModel):
     created_by: uuid.UUID
     created_at: datetime
     archived_at: datetime | None
+
+
+class AddChannelMemberRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    user_id: uuid.UUID
+
+
+class ChannelMemberResponse(BaseModel):
+    user_id: uuid.UUID
+    display_name: str
+    joined_at: datetime
+
+
+class ChannelSummary(BaseModel):
+    id: uuid.UUID
+    name: str
+    visibility: Literal["public", "private"]
+
+
+class ChannelMembersResponse(BaseModel):
+    channel: ChannelSummary
+    current_user_id: uuid.UUID
+    members: list[ChannelMemberResponse]

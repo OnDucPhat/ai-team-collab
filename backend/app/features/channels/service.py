@@ -5,9 +5,31 @@ import uuid
 from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
+from app.features.auth.models import User
 from app.features.channels.models import Channel, ChannelMember
-from app.features.channels.schemas import ChannelResponse
-from app.features.workspaces.authorization import require_workspace_role
+from app.features.channels.schemas import (
+    ChannelMemberResponse,
+    ChannelMembersResponse,
+    ChannelResponse,
+    ChannelSummary,
+)
+from app.features.workspaces.authorization import (
+    WorkspaceNotFound,
+    require_workspace_role,
+)
+from app.features.workspaces.models import WorkspaceMember
+
+
+class ChannelNotFound(Exception):
+    pass
+
+
+class ChannelMemberNotFound(Exception):
+    pass
+
+
+class ChannelMemberConflict(Exception):
+    pass
 
 
 def channel_response(channel: Channel) -> ChannelResponse:
@@ -80,6 +102,149 @@ def list_channels(
         result = [channel_response(channel) for channel in channels]
         session.commit()
         return result
+    except Exception:
+        session.rollback()
+        raise
+
+
+def load_visible_channel(
+    session: Session,
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    user_id: uuid.UUID,
+    minimum_role: str,
+) -> Channel:
+    # Authorize the caller and lock the channel in one transaction, so a concurrent
+    # membership change cannot race the mutation that follows.
+    require_workspace_role(session, workspace_id, user_id, minimum_role)
+    channel = session.scalar(
+        select(Channel)
+        .where(Channel.id == channel_id, Channel.workspace_id == workspace_id)
+        .with_for_update()
+    )
+    if channel is None:
+        raise ChannelNotFound
+    if channel.visibility == "private":
+        caller_is_member = session.scalar(
+            select(ChannelMember.user_id).where(
+                ChannelMember.channel_id == channel_id,
+                ChannelMember.user_id == user_id,
+            )
+        )
+        if caller_is_member is None:
+            # A private channel is invisible to a non-member, even a workspace admin.
+            raise ChannelNotFound
+    return channel
+
+
+def list_members(
+    session: Session,
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> ChannelMembersResponse:
+    try:
+        channel = load_visible_channel(
+            session, workspace_id, channel_id, user_id, "member"
+        )
+        rows = session.execute(
+            select(ChannelMember, User.display_name)
+            .join(User, User.id == ChannelMember.user_id)
+            .where(ChannelMember.channel_id == channel_id)
+            .order_by(ChannelMember.joined_at, ChannelMember.user_id)
+        )
+        result = ChannelMembersResponse(
+            channel=ChannelSummary(
+                id=channel.id, name=channel.name, visibility=channel.visibility
+            ),
+            current_user_id=user_id,
+            members=[
+                ChannelMemberResponse(
+                    user_id=member.user_id,
+                    display_name=name,
+                    joined_at=member.joined_at,
+                )
+                for member, name in rows
+            ],
+        )
+        session.commit()
+        return result
+    except Exception:
+        session.rollback()
+        raise
+
+
+def add_member(
+    session: Session,
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    target_id: uuid.UUID,
+) -> ChannelMemberResponse:
+    try:
+        load_visible_channel(session, workspace_id, channel_id, actor_id, "admin")
+        target_membership = session.scalar(
+            select(WorkspaceMember).where(
+                WorkspaceMember.workspace_id == workspace_id,
+                WorkspaceMember.user_id == target_id,
+            )
+        )
+        if target_membership is None:
+            # Only a workspace member may join a channel; do not reveal the target.
+            raise WorkspaceNotFound
+        if session.get(ChannelMember, (channel_id, workspace_id, target_id)):
+            raise ChannelMemberConflict
+        member = ChannelMember(
+            channel_id=channel_id, workspace_id=workspace_id, user_id=target_id
+        )
+        session.add(member)
+        session.flush()
+        session.refresh(member)
+        name = session.scalar(select(User.display_name).where(User.id == target_id))
+        result = ChannelMemberResponse(
+            user_id=target_id, display_name=name, joined_at=member.joined_at
+        )
+        session.commit()
+        return result
+    except Exception:
+        session.rollback()
+        raise
+
+
+def remove_member(
+    session: Session,
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    target_id: uuid.UUID,
+) -> None:
+    try:
+        load_visible_channel(session, workspace_id, channel_id, actor_id, "admin")
+        member = session.get(ChannelMember, (channel_id, workspace_id, target_id))
+        if member is None:
+            raise ChannelMemberNotFound
+        session.delete(member)
+        session.flush()
+        session.commit()
+    except Exception:
+        session.rollback()
+        raise
+
+
+def leave_channel(
+    session: Session,
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> None:
+    try:
+        load_visible_channel(session, workspace_id, channel_id, user_id, "member")
+        member = session.get(ChannelMember, (channel_id, workspace_id, user_id))
+        if member is None:
+            raise ChannelMemberNotFound
+        session.delete(member)
+        session.flush()
+        session.commit()
     except Exception:
         session.rollback()
         raise

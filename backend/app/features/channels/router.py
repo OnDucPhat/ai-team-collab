@@ -3,7 +3,7 @@
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, HTTPException, Request, status
+from fastapi import APIRouter, Depends, HTTPException, Request, Response, status
 from fastapi.exception_handlers import (
     http_exception_handler,
     request_validation_exception_handler,
@@ -17,7 +17,13 @@ from app.core.csrf import require_same_origin
 from app.core.database import get_session
 from app.core.identity import AuthenticatedUser, get_current_user
 from app.features.channels import service
-from app.features.channels.schemas import ChannelResponse, CreateChannelRequest
+from app.features.channels.schemas import (
+    AddChannelMemberRequest,
+    ChannelMemberResponse,
+    ChannelMembersResponse,
+    ChannelResponse,
+    CreateChannelRequest,
+)
 from app.features.workspaces.authorization import WorkspaceForbidden, WorkspaceNotFound
 
 
@@ -30,7 +36,19 @@ class ChannelRoute(APIRoute):
                 response = await handler(request)
             except WorkspaceNotFound:
                 response = JSONResponse(
-                    {"detail": "Workspace not found."}, status_code=404
+                    {"detail": "Workspace or member not found."}, status_code=404
+                )
+            except service.ChannelNotFound:
+                response = JSONResponse(
+                    {"detail": "Channel not found."}, status_code=404
+                )
+            except service.ChannelMemberNotFound:
+                response = JSONResponse(
+                    {"detail": "Channel member not found."}, status_code=404
+                )
+            except service.ChannelMemberConflict:
+                response = JSONResponse(
+                    {"detail": "User is already a channel member."}, status_code=409
                 )
             except WorkspaceForbidden:
                 response = JSONResponse(
@@ -83,3 +101,65 @@ def list_channels(
     workspace_id: UUID, user: CurrentUser, session: DatabaseSession
 ) -> list[ChannelResponse]:
     return service.list_channels(session, workspace_id, user.id)
+
+
+@router.get("/{channel_id}/members", response_model=ChannelMembersResponse)
+def list_members(
+    workspace_id: UUID,
+    channel_id: UUID,
+    user: CurrentUser,
+    session: DatabaseSession,
+) -> ChannelMembersResponse:
+    return service.list_members(session, workspace_id, channel_id, user.id)
+
+
+@router.post(
+    "/{channel_id}/members",
+    status_code=status.HTTP_201_CREATED,
+    response_model=ChannelMemberResponse,
+    dependencies=[Depends(require_same_origin)],
+    responses={409: {"description": "The user is already a channel member"}},
+)
+def add_member(
+    workspace_id: UUID,
+    channel_id: UUID,
+    body: AddChannelMemberRequest,
+    user: CurrentUser,
+    session: DatabaseSession,
+) -> ChannelMemberResponse:
+    return service.add_member(
+        session, workspace_id, channel_id, user.id, body.user_id
+    )
+
+
+@router.delete(
+    "/{channel_id}/members/me",
+    status_code=204,
+    response_class=Response,
+    dependencies=[Depends(require_same_origin)],
+)
+def leave_channel(
+    workspace_id: UUID,
+    channel_id: UUID,
+    user: CurrentUser,
+    session: DatabaseSession,
+) -> Response:
+    service.leave_channel(session, workspace_id, channel_id, user.id)
+    return Response(status_code=204)
+
+
+@router.delete(
+    "/{channel_id}/members/{user_id}",
+    status_code=204,
+    response_class=Response,
+    dependencies=[Depends(require_same_origin)],
+)
+def remove_member(
+    workspace_id: UUID,
+    channel_id: UUID,
+    user_id: UUID,
+    user: CurrentUser,
+    session: DatabaseSession,
+) -> Response:
+    service.remove_member(session, workspace_id, channel_id, user.id, user_id)
+    return Response(status_code=204)
