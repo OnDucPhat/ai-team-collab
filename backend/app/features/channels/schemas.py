@@ -59,3 +59,7 @@ class ChannelMembersResponse(BaseModel):
     channel: ChannelSummary
     current_user_id: uuid.UUID
     members: list[ChannelMemberResponse]
+
+
+class ChannelDiscoveryResponse(ChannelResponse):
+    is_member: bool

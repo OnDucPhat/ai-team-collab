@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.features.auth.models import User
 from app.features.channels.models import Channel, ChannelMember
 from app.features.channels.schemas import (
+    ChannelDiscoveryResponse,
     ChannelMemberResponse,
     ChannelMembersResponse,
     ChannelResponse,
@@ -245,6 +246,90 @@ def leave_channel(
         session.delete(member)
         session.flush()
         session.commit()
+    except Exception:
+        session.rollback()
+        raise
+
+
+def discover_channels(
+    session: Session,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    query: str | None,
+) -> list[ChannelDiscoveryResponse]:
+    try:
+        require_workspace_role(session, workspace_id, user_id, "member")
+        member_ids = set(
+            session.scalars(
+                select(ChannelMember.channel_id).where(
+                    ChannelMember.workspace_id == workspace_id,
+                    ChannelMember.user_id == user_id,
+                )
+            )
+        )
+        statement = select(Channel).where(
+            Channel.workspace_id == workspace_id,
+            Channel.visibility == "public",
+            Channel.archived_at.is_(None),
+        )
+        term = (query or "").strip()
+        if term:
+            # Escape LIKE wildcards so a user's "%" or "_" matches literally.
+            escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            statement = statement.where(Channel.name.ilike(f"%{escaped}%", escape="\\"))
+        channels = session.scalars(
+            statement.order_by(Channel.created_at.desc(), Channel.id.desc())
+        )
+        result = [
+            ChannelDiscoveryResponse(
+                id=channel.id,
+                workspace_id=channel.workspace_id,
+                name=channel.name,
+                visibility=channel.visibility,
+                created_by=channel.created_by,
+                created_at=channel.created_at,
+                archived_at=channel.archived_at,
+                is_member=channel.id in member_ids,
+            )
+            for channel in channels
+        ]
+        session.commit()
+        return result
+    except Exception:
+        session.rollback()
+        raise
+
+
+def join_channel(
+    session: Session,
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> ChannelMemberResponse:
+    try:
+        require_workspace_role(session, workspace_id, user_id, "member")
+        channel = session.scalar(
+            select(Channel)
+            .where(Channel.id == channel_id, Channel.workspace_id == workspace_id)
+            .with_for_update()
+        )
+        if channel is None or channel.visibility != "public":
+            # Only public channels are self-joinable; a private one stays hidden.
+            raise ChannelNotFound
+        if session.get(ChannelMember, (channel_id, workspace_id, user_id)):
+            raise ChannelMemberConflict
+        member = ChannelMember(
+            channel_id=channel_id, workspace_id=workspace_id, user_id=user_id
+        )
+        session.add(member)
+        session.flush()
+        session.refresh(member)
+        name = session.scalar(select(User.display_name).where(User.id == user_id))
+        result = ChannelMemberResponse(
+            user_id=user_id, display_name=name, joined_at=member.joined_at
+        )
+        session.commit()
+        return result
     except Exception:
         session.rollback()
         raise
