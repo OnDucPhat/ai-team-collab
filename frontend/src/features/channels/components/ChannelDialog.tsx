@@ -5,6 +5,7 @@ import type { Channel } from '../channelsApi'
 export type ChannelDialogProps = {
   mode: 'create' | 'rename' | 'archive'
   channel?: Channel
+  canCreatePrivate: boolean
   pending: boolean
   error: string
   returnFocus: HTMLElement | null
@@ -15,6 +16,7 @@ export type ChannelDialogProps = {
 export function ChannelDialog({
   mode,
   channel,
+  canCreatePrivate,
   pending,
   error,
   returnFocus,
@@ -50,6 +52,12 @@ export function ChannelDialog({
   function submit(event: React.FormEvent) {
     event.preventDefault()
     if (pending) return
+    if (mode === 'create' && visibility === 'private' && !canCreatePrivate) {
+      setValidation(
+        'Only workspace admins and owners can create private channels.',
+      )
+      return
+    }
     const trimmed = name.trim()
     if (
       mode !== 'archive' &&
@@ -145,13 +153,17 @@ export function ChannelDialog({
                 id={`${id}-private`}
                 name={`${id}-visibility`}
                 checked={visibility === 'private'}
+                disabled={!canCreatePrivate}
+                aria-describedby={`${id}-private-hint`}
                 onChange={() => setVisibility('private')}
                 className="mt-1 accent-cobalt"
               />
               Private
             </label>
-            <p className="text-sm text-muted">
-              Visible only to channel members.
+            <p id={`${id}-private-hint`} className="text-sm text-muted">
+              {canCreatePrivate
+                ? 'Visible only to channel members.'
+                : 'Only workspace admins and owners can create private channels.'}
             </p>
           </fieldset>
         )}

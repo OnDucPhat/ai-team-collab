@@ -20,10 +20,16 @@ import {
   type Channel,
 } from './channelsApi'
 
+type ChannelWorkspace = {
+  id: string
+  name: string
+  canCreatePrivate: boolean
+}
+
 export type ChannelsPageProps = {
   workspaceId: string
   channelId?: string
-  loadWorkspace: (signal: AbortSignal) => Promise<{ id: string; name: string }>
+  loadWorkspace: (signal: AbortSignal) => Promise<ChannelWorkspace>
   Switcher: ComponentType<{
     workspace: { id: string; name: string }
     onUnauthorized: () => void
@@ -43,10 +49,7 @@ export function ChannelsPage({
   Switcher,
 }: ChannelsPageProps) {
   const navigate = useNavigate()
-  const [workspace, setWorkspace] = useState<{
-    id: string
-    name: string
-  } | null>(null)
+  const [workspace, setWorkspace] = useState<ChannelWorkspace | null>(null)
   const [channels, setChannels] = useState<Channel[]>([])
   const [state, setState] = useState<LoadState>('loading')
   const [notice, setNotice] = useState('')
@@ -483,6 +486,7 @@ export function ChannelsPage({
         <ChannelDialog
           mode={dialog.mode}
           channel={dialog.channel}
+          canCreatePrivate={workspace?.canCreatePrivate ?? false}
           pending={pending}
           error={dialogError}
           returnFocus={dialog.trigger}

@@ -16,7 +16,7 @@ export const channelFixtures = [
 export const channelWorkspaceFixture = {
   id: 'team',
   name: 'Project team',
-  role: 'member',
+  role: 'owner',
   created_by: 'ada',
   created_at: '2026-10-18T00:00:00Z',
   updated_at: '2026-10-18T00:00:00Z',

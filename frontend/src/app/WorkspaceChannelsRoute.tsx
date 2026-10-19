@@ -31,7 +31,12 @@ export function WorkspaceChannelsRoute() {
         const workspaces = await listWorkspaces(signal)
         const workspace = workspaces.find((item) => item.id === workspaceId)
         if (!workspace) throw new ChannelRequestError(404)
-        return { id: workspace.id, name: workspace.name }
+        return {
+          id: workspace.id,
+          name: workspace.name,
+          canCreatePrivate:
+            workspace.role === 'admin' || workspace.role === 'owner',
+        }
       } catch (error) {
         if (error instanceof WorkspaceRequestError)
           throw new ChannelRequestError(error.status)

@@ -552,10 +552,12 @@ Files to review when integrating those stories (paths from the repository root):
 
 All routes below use `/workspaces/{workspace_id}/channels`, the existing session
 cookie and `Cache-Control: no-store`. Writes require a matching browser Origin.
-Every workspace member can create channels. The creator or a current admin/owner
-can manage a channel only if they can see it. Public channels are visible to all
-workspace members; private channels require current channel membership, including
-for admins and owners.
+Every workspace member can create public channels. Private creation requires a
+current admin/owner role; a member receives 403 without creating any rows.
+Only a current admin/owner can manage a channel they can see. `created_by` is
+audit data and grants no permission, including after the creator is demoted.
+Public channels are visible to all workspace members; private channels require
+current channel membership, including for admins and owners.
 
 | Method and suffix | Contract |
 | --- | --- |
@@ -567,6 +569,16 @@ for admins and owners.
 
 Responses preserve `id`, `workspace_id`, `name`, `visibility`, `created_by`,
 `created_at`, `archived_at` and add the caller-specific boolean `can_manage`.
+The shared `channels.service.can_manage(role)` helper evaluates the current
+workspace role for private creation, management checks and response capabilities.
+`require_channel(..., manage=True)` checks workspace membership and channel
+visibility before applying this helper. Use it inside `transaction(session)` so
+the workspace → membership → channel locks cover the subsequent mutation.
+The default `include_archived=False` rejects archived channels; only the explicit
+rename/archive lifecycle paths opt in to report conflicts or handle archive retry.
+These rules follow ADR-0003 and the
+[tech lead's channel clarification](https://github.com/OnDucPhat/ai-team-collab/pull/35#issuecomment-6250915184).
+
 Names are trimmed, 1–100 Unicode code points and reject control characters.
 Create/rename reject unknown fields. Duplicate comparison is `strip().casefold()`
 within the workspace, including private and archived channels. A collision returns
@@ -582,10 +594,10 @@ rename requests cannot introduce collisions. Permission is rechecked after waiti
 for locks. Archive keeps the channel row and memberships; active list/detail hide
 it immediately. Names remain reserved after archive.
 
-This extends PR #31 with member creation, default visibility, uniqueness, detail,
-rename, archive and management capabilities. No migration is required beyond its
-revision `0008`; existing duplicate names are retained unchanged, while new
-collisions are rejected. The composite membership foreign keys and RLS remain.
+This extends PR #31 with member public creation, default visibility, uniqueness,
+detail, rename, archive and management capabilities. No migration is required
+beyond its revision `0008`; existing duplicate names are retained unchanged, while
+new collisions are rejected. The composite membership foreign keys and RLS remain.
 Discovery/join, channel-member management, changing visibility, restore,
 topic/category and messaging belong to separate stories.
 
@@ -595,10 +607,11 @@ The visibility check includes just-archived channels. A notification failure doe
 not turn a committed write into an HTTP failure; REST refresh/reconnect reconciles
 state. See the [WebSocket contract](../docs/guides/websocket.md).
 
-Database tests cover roles, private isolation, cross-workspace IDs, rollback,
-legacy names, archive retention/idempotence, concurrent create/rename/archive and
-permission/workspace changes while a mutation waits. Run against disposable
-PostgreSQL 17 using `TEST_DATABASE_URL`, never a shared or production database.
+Database tests cover role-only authority, private creation, demoted creators,
+private isolation, cross-workspace IDs, rollback, legacy names, archive
+retention/idempotence, concurrent create/rename/archive and permission/workspace
+changes while a mutation waits. Run against disposable PostgreSQL 17 using
+`TEST_DATABASE_URL`, never a shared or production database.
 
 ## User profile (SCRUM-44)
 

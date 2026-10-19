@@ -33,10 +33,11 @@ use a private Docker bridge so the same check runs on Linux and Docker Desktop.
 Opening a workspace from the directory, switcher or default-workspace login lands
 on `/app/workspaces/:workspaceId/channels`; selecting a channel appends its ID.
 The sidebar lists active public channels and private channels the viewer belongs
-to. Every workspace member can create a public or private channel. The creator,
-admin or owner can rename/archive a channel they can see; workspace role never
-bypasses private membership. **View members** keeps its own `/members` route, with
-a link back to Channels.
+to. Every workspace member can create a public channel; only admins and owners
+can create private channels. Only a current admin or owner can rename/archive a
+channel they can see. Creation gives no special management rights, and workspace
+role never bypasses private membership. **View members** keeps its own `/members`
+route, with a link back to Channels.
 
 Channel names are unique without regard to case in a workspace, including archived
 channels. Archiving asks for confirmation, hides the channel and preserves its

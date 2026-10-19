@@ -235,6 +235,104 @@ it('hides management controls when the server denies management', async () => {
   ).not.toBeInTheDocument()
 })
 
+it.each(['member', 'admin', 'owner'])(
+  'offers private creation only to admins and owners (%s)',
+  async (role) => {
+    const canManage = role !== 'member'
+    let created = false
+    const channel = {
+      ...channelFixtures[0],
+      visibility: canManage ? 'private' : 'public',
+      can_manage: canManage,
+    }
+    const fetch = api((path, init) => {
+      if (path === '/workspaces')
+        return reply([{ ...channelWorkspaceFixture, role }])
+      if (path === base && init?.method === 'POST') {
+        created = true
+        return reply(channel, 201)
+      }
+      if (path === base) return reply(created ? [channel] : [])
+    })
+    const user = userEvent.setup()
+    mount('/app/workspaces/team/channels')
+    await user.click(
+      await screen.findByRole('button', { name: 'Create channel' }),
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Create channel' })
+    const privateOption = within(dialog).getByRole('radio', {
+      name: 'Private',
+    })
+    if (canManage) {
+      expect(privateOption).toBeEnabled()
+      await user.click(privateOption)
+    } else {
+      expect(privateOption).toBeDisabled()
+      expect(
+        within(dialog).getByText(
+          'Only workspace admins and owners can create private channels.',
+        ),
+      ).toBeVisible()
+    }
+    await user.type(within(dialog).getByLabelText('Channel name'), 'General')
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }))
+    await screen.findByRole('heading', { name: 'General' })
+    expect(fetch).toHaveBeenCalledWith(
+      base,
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'General',
+          visibility: canManage ? 'private' : 'public',
+        }),
+      }),
+    )
+    if (canManage)
+      expect(
+        screen.getByRole('button', { name: 'Rename channel' }),
+      ).toBeVisible()
+    else {
+      expect(
+        screen.queryByRole('button', { name: 'Rename channel' }),
+      ).not.toBeInTheDocument()
+      expect(
+        screen.queryByRole('button', { name: 'Archive channel' }),
+      ).not.toBeInTheDocument()
+    }
+  },
+)
+
+it('does not silently create a public channel when private creation permission is revoked', async () => {
+  let role = 'admin'
+  const fetch = api((path) =>
+    path === '/workspaces'
+      ? reply([{ ...channelWorkspaceFixture, role }])
+      : undefined,
+  )
+  const user = userEvent.setup()
+  mount()
+  await user.click(
+    await screen.findByRole('button', { name: 'Create channel' }),
+  )
+  const dialog = screen.getByRole('dialog', { name: 'Create channel' })
+  await user.type(within(dialog).getByLabelText('Channel name'), 'Secret')
+  await user.click(within(dialog).getByRole('radio', { name: 'Private' }))
+  role = 'member'
+  act(() => sockets.options.at(-1)?.onReady?.())
+  await waitFor(() =>
+    expect(
+      within(dialog).getByRole('radio', { name: 'Private' }),
+    ).toBeDisabled(),
+  )
+  await user.click(within(dialog).getByRole('button', { name: 'Create' }))
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+    'Only workspace admins and owners',
+  )
+  expect(fetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(
+    false,
+  )
+})
+
 it.each([401, 404])(
   'clears the sidebar when access is lost (%s)',
   async (status) => {
