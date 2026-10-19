@@ -70,6 +70,44 @@ def test_rooms_deny_access_until_channel_contract_is_connected(socket_client):
         assert socket.receive_json()["payload"]["code"] == "channel_unavailable"
 
 
+def test_channel_list_notification_checks_access_without_joining_rooms(socket_client):
+    client, app = socket_client
+    workspace_id, channel_id = uuid4(), uuid4()
+    allowed = True
+    app.state.realtime.channel_list_access = lambda user, workspace, channel: (
+        allowed and workspace == workspace_id and channel == channel_id
+    )
+    with client.websocket_connect("/ws", headers=ORIGIN) as socket:
+        socket.receive_json()
+        client.portal.call(
+            app.state.realtime.broadcast_channel_list, workspace_id, channel_id
+        )
+        assert socket.receive_json() == {
+            "type": "channel.list_changed",
+            "payload": {"workspace_id": str(workspace_id)},
+        }
+        allowed = False
+        client.portal.call(
+            app.state.realtime.broadcast_channel_list, workspace_id, channel_id
+        )
+        socket.send_json({"type": "ping", "payload": {}})
+        assert socket.receive_json()["type"] == "pong"
+
+
+def test_revoked_session_never_receives_channel_list_notification(
+    socket_client, monkeypatch
+):
+    client, app = socket_client
+    app.state.realtime.channel_list_access = lambda *_: True
+    with client.websocket_connect("/ws", headers=ORIGIN) as socket:
+        socket.receive_json()
+        monkeypatch.setattr(session, "_verified_identity", lambda *_: None)
+        client.portal.call(app.state.realtime.broadcast_channel_list, uuid4(), uuid4())
+        with pytest.raises(WebSocketDisconnect) as closed:
+            socket.receive_json()
+        assert closed.value.code == 4401
+
+
 def test_authorized_rooms_broadcast_and_recheck_access(socket_client):
     client, app = socket_client
     channel_id = uuid4()

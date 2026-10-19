@@ -57,7 +57,7 @@ it('loads current and default workspaces, searches and restores focus on Escape'
   expect(current).toHaveAttribute('aria-current', 'page')
   const other = within(dialog).getByRole('link', { name: /Beta/ })
   expect(other).toHaveTextContent('Default')
-  expect(other).toHaveAttribute('href', '/app/workspaces/b/members')
+  expect(other).toHaveAttribute('href', '/app/workspaces/b/channels')
   await user.type(search, 'beta')
   expect(
     within(dialog).queryByRole('link', { name: /Đội Alpha/ }),

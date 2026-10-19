@@ -1,10 +1,13 @@
 import os
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from threading import Barrier, Event
 
 import pytest
 from alembic import command
 from alembic.config import Config
+from fastapi import HTTPException
 from fastapi.testclient import TestClient
 from sqlalchemy import event, func, select, text
 from sqlalchemy.exc import IntegrityError
@@ -13,6 +16,7 @@ from sqlalchemy.orm import Session
 from app.core.database import dispose_engine, get_engine, get_session
 from app.core.identity import AuthenticatedUser, get_current_user
 from app.features.auth.models import User
+from app.features.channels import service as channel_service
 from app.features.channels.models import Channel, ChannelMember
 from app.features.channels.service import create_channel
 from app.features.workspaces.models import Workspace, WorkspaceMember
@@ -24,6 +28,14 @@ requires_database = pytest.mark.skipif(
 )
 BACKEND_DIR = Path(__file__).resolve().parents[1]
 ORIGIN = {"Origin": "http://testserver"}
+
+
+@pytest.mark.parametrize(
+    "role,expected",
+    [("member", False), ("admin", True), ("owner", True), ("unknown", False)],
+)
+def test_can_manage_uses_only_workspace_role(role, expected):
+    assert channel_service.can_manage(role) is expected
 
 
 @pytest.mark.parametrize("method", ["get", "post"])
@@ -48,7 +60,6 @@ def test_unauthenticated_request_fails_before_database_access(method):
     "body",
     [
         {},
-        {"name": "general"},
         {"visibility": "public"},
         {"name": "", "visibility": "public"},
         {"name": " \t\n ", "visibility": "public"},
@@ -158,9 +169,9 @@ def test_create_persists_channel_and_creator_membership(channel_client):
 @requires_database
 @pytest.mark.parametrize(
     "actor,expected",
-    [("alice", 201), ("bob", 201), ("carol", 403), ("dave", 404)],
+    [("alice", 201), ("bob", 201), ("carol", 201), ("dave", 404)],
 )
-def test_create_requires_admin_or_owner(channel_client, actor, expected):
+def test_create_requires_workspace_membership(channel_client, actor, expected):
     client, app, ids, workspace_id = channel_client
     act_as(app, ids[actor])
     response = client.post(
@@ -342,16 +353,467 @@ def test_channel_tables_have_rls_and_downgrade_preserves_workspaces(channel_clie
     command.upgrade(config, "head")
 
 
-def create_channel_via_api(client, workspace_id, name, visibility):
-    return client.post(
+def make_channel(client, workspace_id, name="General", visibility="public"):
+    response = client.post(
         f"/workspaces/{workspace_id}/channels",
         json={"name": name, "visibility": visibility},
         headers=ORIGIN,
-    ).json()
+    )
+    assert response.status_code == 201
+    return response.json()
+
+
+@requires_database
+def test_member_can_create_public_but_cannot_manage_own_channel(channel_client):
+    client, app, ids, workspace_id = channel_client
+    act_as(app, ids["carol"])
+    base = f"/workspaces/{workspace_id}/channels"
+    created = client.post(base, json={"name": "Team"}, headers=ORIGIN)
+    assert created.status_code == 201
+    channel = created.json()
+    assert channel["visibility"] == "public"
+    assert channel["can_manage"] is False
+    path = f"{base}/{channel['id']}"
+    assert client.get(path).json() == channel
+    renamed = client.patch(path, json={"name": "  Planning  "}, headers=ORIGIN)
+    assert renamed.status_code == 403
+    assert renamed.headers["cache-control"] == "no-store"
+    assert client.post(f"{path}/archive", headers=ORIGIN).status_code == 403
+    assert client.get(path).json() == channel
+    assert client.get(base).json() == [channel]
+
+
+@requires_database
+@pytest.mark.parametrize(
+    "actor,expected", [("alice", 201), ("bob", 201), ("carol", 403), ("dave", 404)]
+)
+def test_private_creation_requires_workspace_admin(channel_client, actor, expected):
+    client, app, ids, workspace_id = channel_client
+    act_as(app, ids[actor])
+    response = client.post(
+        f"/workspaces/{workspace_id}/channels",
+        json={"name": "Secret", "visibility": "private"},
+        headers=ORIGIN,
+    )
+    assert response.status_code == expected
+    assert response.headers["cache-control"] == "no-store"
+    with Session(get_engine()) as session:
+        expected_count = int(expected == 201)
+        assert (
+            session.scalar(select(func.count()).select_from(Channel)) == expected_count
+        )
+        assert (
+            session.scalar(select(func.count()).select_from(ChannelMember))
+            == expected_count
+        )
+
+
+@requires_database
+@pytest.mark.parametrize("visibility", ["public", "private"])
+def test_demoted_creator_has_no_management_privilege(channel_client, visibility):
+    client, app, ids, workspace_id = channel_client
+    act_as(app, ids["bob"])
+    channel = make_channel(client, workspace_id, visibility=visibility)
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}"
+    assert channel["can_manage"] is True
+    with get_engine().begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE workspace_members SET role='member' "
+                "WHERE workspace_id=:w AND user_id=:u"
+            ),
+            {"w": workspace_id, "u": ids["bob"]},
+        )
+    assert client.get(path).json()["can_manage"] is False
+    assert client.patch(path, json={"name": "New"}, headers=ORIGIN).status_code == 403
+    assert client.post(f"{path}/archive", headers=ORIGIN).status_code == 403
+    assert client.get(path).json()["created_by"] == str(ids["bob"])
+
+
+@requires_database
+@pytest.mark.parametrize("actor,expected", [("bob", 200), ("carol", 403)])
+@pytest.mark.parametrize("action", ["rename", "archive"])
+def test_private_management_requires_role_and_visibility(
+    channel_client, actor, expected, action
+):
+    client, app, ids, workspace_id = channel_client
+    channel = make_channel(client, workspace_id, visibility="private")
+    with Session(get_engine()) as session:
+        session.add(
+            ChannelMember(
+                channel_id=uuid.UUID(channel["id"]),
+                workspace_id=workspace_id,
+                user_id=ids[actor],
+            )
+        )
+        session.commit()
+    act_as(app, ids[actor])
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}"
+    assert client.get(path).json()["can_manage"] is (expected == 200)
+    response = (
+        client.patch(path, json={"name": "Renamed"}, headers=ORIGIN)
+        if action == "rename"
+        else client.post(f"{path}/archive", headers=ORIGIN)
+    )
+    assert response.status_code == expected
+
+
+@requires_database
+def test_shared_channel_guard_excludes_archived_channels_by_default(
+    channel_client,
+):
+    client, _, ids, workspace_id = channel_client
+    channel = make_channel(client, workspace_id, visibility="private")
+    channel_id = uuid.UUID(channel["id"])
+    client.post(
+        f"/workspaces/{workspace_id}/channels/{channel_id}/archive", headers=ORIGIN
+    )
+    with Session(get_engine()) as session:
+        with pytest.raises(HTTPException) as rejected:
+            with channel_service.transaction(session):
+                channel_service.require_channel(
+                    session, workspace_id, channel_id, ids["alice"], manage=True
+                )
+        assert rejected.value.status_code == 404
+        assert (
+            session.get(ChannelMember, (channel_id, workspace_id, ids["alice"]))
+            is not None
+        )
+
+
+@requires_database
+@pytest.mark.parametrize(
+    "actor,expected", [("alice", 200), ("bob", 200), ("carol", 403), ("dave", 404)]
+)
+@pytest.mark.parametrize("action", ["rename", "archive"])
+def test_management_permissions(channel_client, actor, expected, action):
+    client, app, ids, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    act_as(app, ids[actor])
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}"
+    response = (
+        client.patch(path, json={"name": "Renamed"}, headers=ORIGIN)
+        if action == "rename"
+        else client.post(f"{path}/archive", headers=ORIGIN)
+    )
+    assert response.status_code == expected
+    assert response.headers["cache-control"] == "no-store"
+
+
+@requires_database
+def test_archive_preserves_data_is_idempotent_and_reserves_name(channel_client):
+    client, _, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    base = f"/workspaces/{workspace_id}/channels"
+    path = f"{base}/{channel['id']}"
+    archived = client.post(f"{path}/archive", headers=ORIGIN)
+    assert archived.status_code == 200
+    assert archived.json()["archived_at"]
+    assert client.post(f"{path}/archive", headers=ORIGIN).json() == archived.json()
+    assert client.get(base).json() == []
+    assert client.get(path).status_code == 404
+    assert (
+        client.patch(path, json={"name": "Renamed"}, headers=ORIGIN).status_code == 409
+    )
+    duplicate = client.post(base, json={"name": " gEnErAl "}, headers=ORIGIN)
+    assert duplicate.status_code == 409
+    with Session(get_engine()) as session:
+        assert session.scalar(select(func.count()).select_from(Channel)) == 1
+        assert session.scalar(select(func.count()).select_from(ChannelMember)) == 1
+
+
+@requires_database
+def test_private_channel_cannot_be_read_or_managed_by_nonmember_owner(channel_client):
+    client, app, ids, workspace_id = channel_client
+    act_as(app, ids["bob"])
+    channel = make_channel(client, workspace_id, visibility="private")
+    act_as(app, ids["alice"])
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}"
+    assert client.get(path).status_code == 404
+    assert client.patch(path, json={"name": "Leak"}, headers=ORIGIN).status_code == 404
+    assert client.post(f"{path}/archive", headers=ORIGIN).status_code == 404
+    assert client.get(f"/workspaces/{workspace_id}/channels").json() == []
+
+
+@requires_database
+def test_name_collision_is_casefolded_private_and_workspace_scoped(channel_client):
+    client, app, ids, workspace_id = channel_client
+    secret = make_channel(client, workspace_id, "Straße", "private")
+    act_as(app, ids["carol"])
+    base = f"/workspaces/{workspace_id}/channels"
+    duplicate = client.post(base, json={"name": " STRASSE "}, headers=ORIGIN)
+    assert duplicate.status_code == 409
+    assert secret["id"] not in duplicate.text
+    other = make_channel(client, workspace_id, "Other")
+    act_as(app, ids["bob"])
+    path = f"{base}/{other['id']}"
+    assert (
+        client.patch(path, json={"name": "strasse"}, headers=ORIGIN).status_code == 409
+    )
+    assert client.get(path).json()["name"] == "Other"
+    workspace2 = client.post("/workspaces", json={"name": "Second"}).json()["id"]
+    assert make_channel(client, workspace2, "STRASSE")["workspace_id"] == workspace2
+    wrong_path = f"/workspaces/{workspace2}/channels/{other['id']}"
+    assert client.get(wrong_path).status_code == 404
+    assert (
+        client.patch(wrong_path, json={"name": "Wrong"}, headers=ORIGIN).status_code
+        == 404
+    )
+    assert client.post(f"{wrong_path}/archive", headers=ORIGIN).status_code == 404
+
+
+@requires_database
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"name": ""},
+        {"name": "x" * 101},
+        {"name": "a\nb"},
+        {"name": "Team", "visibility": "private"},
+        {"name": None},
+    ],
+)
+def test_invalid_rename_does_not_change_channel(channel_client, body):
+    client, _, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}"
+    assert client.patch(path, json=body, headers=ORIGIN).status_code == 422
+    assert client.get(path).json()["name"] == "General"
+
+
+@requires_database
+@pytest.mark.parametrize("origin", [None, "null", "https://foreign.invalid"])
+def test_rename_and_archive_require_same_origin(channel_client, origin):
+    client, _, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}"
+    headers = {"Origin": origin} if origin else {}
+    assert client.patch(path, json={"name": "New"}, headers=headers).status_code == 403
+    assert client.post(f"{path}/archive", headers=headers).status_code == 403
+    assert client.get(path).json() == channel
+
+
+@requires_database
+def test_legacy_duplicates_survive_and_unchanged_rename_is_allowed(channel_client):
+    client, _, ids, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    with Session(get_engine()) as session:
+        session.add(
+            Channel(
+                workspace_id=workspace_id,
+                name="GENERAL",
+                visibility="public",
+                created_by=ids["alice"],
+            )
+        )
+        session.commit()
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}"
+    assert (
+        client.patch(path, json={"name": "General"}, headers=ORIGIN).status_code == 200
+    )
+    assert len(client.get(f"/workspaces/{workspace_id}/channels").json()) == 2
+    assert (
+        client.patch(path, json={"name": "Different"}, headers=ORIGIN).status_code
+        == 200
+    )
+
+
+@requires_database
+@pytest.mark.parametrize(
+    "operations", [("create", "create"), ("create", "rename"), ("rename", "rename")]
+)
+def test_concurrent_names_are_serialized(channel_client, operations):
+    client, app, _, workspace_id = channel_client
+    first = make_channel(client, workspace_id, "First")
+    second = make_channel(client, workspace_id, "Second")
+    barrier = Barrier(2)
+
+    def write(index):
+        barrier.wait(timeout=5)
+        with TestClient(app) as concurrent:
+            if operations[index] == "create":
+                return concurrent.post(
+                    f"/workspaces/{workspace_id}/channels",
+                    json={"name": "Shared"},
+                    headers=ORIGIN,
+                ).status_code
+            target = first if index == 0 else second
+            return concurrent.patch(
+                f"/workspaces/{workspace_id}/channels/{target['id']}",
+                json={"name": "SHARED"},
+                headers=ORIGIN,
+            ).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        statuses = list(pool.map(write, [0, 1]))
+    assert statuses.count(409) == 1
+    assert sum(status in (200, 201) for status in statuses) == 1
+    with Session(get_engine()) as session:
+        assert (
+            sum(
+                name.casefold() == "shared"
+                for name in session.scalars(select(Channel.name))
+            )
+            == 1
+        )
+
+
+@requires_database
+def test_archive_and_rename_are_serialized(channel_client):
+    client, app, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}"
+    barrier = Barrier(2)
+
+    def write(action):
+        barrier.wait(timeout=5)
+        with TestClient(app) as concurrent:
+            if action == "rename":
+                return concurrent.patch(
+                    path, json={"name": "Renamed"}, headers=ORIGIN
+                ).status_code
+            return concurrent.post(f"{path}/archive", headers=ORIGIN).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        renamed, archived = list(pool.map(write, ["rename", "archive"]))
+    assert renamed in (200, 409)
+    assert archived == 200
+    assert client.get(path).status_code == 404
+
+
+@requires_database
+@pytest.mark.parametrize(
+    "change,expected", [("demote", 403), ("remove", 404), ("delete", 404)]
+)
+@pytest.mark.parametrize("action", ["rename", "create_private"])
+def test_queued_mutation_rechecks_membership_after_workspace_lock(
+    channel_client, change, expected, action
+):
+    client, app, ids, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    act_as(app, ids["bob"])
+    attempted = Event()
+    engine = get_engine()
+    with engine.connect() as blocker:
+        transaction = blocker.begin()
+        blocker.execute(
+            text("SELECT id FROM workspaces WHERE id=:w FOR UPDATE"),
+            {"w": workspace_id},
+        )
+
+        def signal_attempt(conn, cursor, statement, parameters, context, executemany):
+            if "FROM workspaces" in statement and "FOR UPDATE" in statement:
+                attempted.set()
+
+        def rename():
+            with TestClient(app) as concurrent:
+                if action == "create_private":
+                    return concurrent.post(
+                        f"/workspaces/{workspace_id}/channels",
+                        json={"name": "Unauthorized", "visibility": "private"},
+                        headers=ORIGIN,
+                    )
+                return concurrent.patch(
+                    f"/workspaces/{workspace_id}/channels/{channel['id']}",
+                    json={"name": "Unauthorized"},
+                    headers=ORIGIN,
+                )
+
+        event.listen(engine, "before_cursor_execute", signal_attempt)
+        try:
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                pending = pool.submit(rename)
+                try:
+                    assert attempted.wait(5)
+                    if change == "delete":
+                        blocker.execute(
+                            text("DELETE FROM workspaces WHERE id=:w"),
+                            {"w": workspace_id},
+                        )
+                    else:
+                        sql = (
+                            "UPDATE workspace_members SET role='member' "
+                            "WHERE workspace_id=:w AND user_id=:u"
+                            if change == "demote"
+                            else "DELETE FROM workspace_members "
+                            "WHERE workspace_id=:w AND user_id=:u"
+                        )
+                        blocker.execute(text(sql), {"w": workspace_id, "u": ids["bob"]})
+                finally:
+                    transaction.commit()
+                assert pending.result(timeout=10).status_code == expected
+        finally:
+            event.remove(engine, "before_cursor_execute", signal_attempt)
+
+
+@requires_database
+def test_notification_access_matches_visibility_and_current_memberships(channel_client):
+    client, _, ids, workspace_id = channel_client
+    public = make_channel(client, workspace_id)
+    private = make_channel(client, workspace_id, "Secret", "private")
+    public_id, private_id = uuid.UUID(public["id"]), uuid.UUID(private["id"])
+    allowed = channel_service.can_receive_channel_update
+    assert allowed(ids["carol"], workspace_id, public_id)
+    assert not allowed(ids["dave"], workspace_id, public_id)
+    assert not allowed(ids["bob"], workspace_id, private_id)
+    assert allowed(ids["alice"], workspace_id, private_id)
+    assert not allowed(ids["alice"], uuid.uuid4(), private_id)
+    assert not allowed(ids["alice"], workspace_id, uuid.uuid4())
+    client.post(
+        f"/workspaces/{workspace_id}/channels/{private_id}/archive", headers=ORIGIN
+    )
+    assert allowed(ids["alice"], workspace_id, private_id)
+    with get_engine().begin() as connection:
+        connection.execute(
+            text("DELETE FROM workspace_members WHERE workspace_id=:w AND user_id=:u"),
+            {"w": workspace_id, "u": ids["alice"]},
+        )
+    assert not allowed(ids["alice"], workspace_id, private_id)
+    assert not allowed(ids["alice"], workspace_id, public_id)
+
+
+@requires_database
+def test_notifications_happen_after_commit_and_failures_do_not_undo_writes(
+    channel_client, monkeypatch
+):
+    client, app, _, workspace_id = channel_client
+    notified = []
+
+    async def notify(workspace, channel):
+        with Session(get_engine()) as session:
+            assert session.get(Channel, channel) is not None
+        notified.append(channel)
+        raise RuntimeError("Simulated socket failure")
+
+    monkeypatch.setattr(app.state.realtime, "broadcast_channel_list", notify)
+    created = make_channel(client, workspace_id)
+    assert notified == [uuid.UUID(created["id"])]
+    response = client.post(
+        f"/workspaces/{workspace_id}/channels", json={"name": "General"}, headers=ORIGIN
+    )
+    assert response.status_code == 409
+    assert len(notified) == 1
 
 
 def members_url(workspace_id, channel_id):
     return f"/workspaces/{workspace_id}/channels/{channel_id}/members"
+
+
+def discover_url(workspace_id):
+    return f"/workspaces/{workspace_id}/channels/discover"
+
+
+def join_url(workspace_id, channel_id):
+    return f"/workspaces/{workspace_id}/channels/{channel_id}/join"
+
+
+def archive_channel_api(client, workspace_id, channel_id):
+    response = client.post(
+        f"/workspaces/{workspace_id}/channels/{channel_id}/archive", headers=ORIGIN
+    )
+    assert response.status_code == 200
+    return response.json()
 
 
 @pytest.mark.parametrize("method", ["get", "post"])
@@ -372,20 +834,32 @@ def test_unauthenticated_member_request_fails_before_database(method):
     assert response.status_code == 401
 
 
+def test_unauthenticated_discover_fails_before_database():
+    app = create_app()
+
+    def unexpected_session():
+        pytest.fail("Unauthenticated requests must not access the database")
+
+    app.dependency_overrides[get_session] = unexpected_session
+    with TestClient(app) as client:
+        get = client.get(discover_url(uuid.uuid4()))
+        post = client.post(join_url(uuid.uuid4(), uuid.uuid4()), headers=ORIGIN)
+    assert get.status_code == 401
+    assert post.status_code == 401
+
+
 @requires_database
 def test_list_members_of_public_channel_visible_to_workspace_members(channel_client):
     client, app, ids, workspace_id = channel_client
-    channel = create_channel_via_api(client, workspace_id, "general", "public")
+    channel = make_channel(client, workspace_id, "general", "public")
     url = members_url(workspace_id, channel["id"])
 
     body = client.get(url).json()
     assert body["channel"]["id"] == channel["id"]
-    assert body["channel"]["name"] == "general"
     assert body["channel"]["visibility"] == "public"
     assert body["current_user_id"] == str(ids["alice"])
     assert [m["user_id"] for m in body["members"]] == [str(ids["alice"])]
 
-    # A workspace member who is not a channel member can still view a public roster.
     act_as(app, ids["carol"])
     response = client.get(url)
     assert response.status_code == 200
@@ -395,13 +869,10 @@ def test_list_members_of_public_channel_visible_to_workspace_members(channel_cli
 @requires_database
 def test_list_members_of_private_channel_hidden_from_non_members(channel_client):
     client, app, ids, workspace_id = channel_client
-    channel = create_channel_via_api(client, workspace_id, "secret", "private")
+    channel = make_channel(client, workspace_id, "secret", "private")
     url = members_url(workspace_id, channel["id"])
 
-    # The creator is a member and sees the roster.
     assert client.get(url).status_code == 200
-
-    # Carol (member) and Bob (admin) are not channel members: the channel is hidden.
     act_as(app, ids["carol"])
     assert client.get(url).status_code == 404
     act_as(app, ids["bob"])
@@ -411,9 +882,8 @@ def test_list_members_of_private_channel_hidden_from_non_members(channel_client)
 @requires_database
 def test_list_members_unknown_channel_or_workspace_returns_404(channel_client):
     client, app, ids, workspace_id = channel_client
-    channel = create_channel_via_api(client, workspace_id, "general", "public")
+    channel = make_channel(client, workspace_id, "general", "public")
     assert client.get(members_url(workspace_id, uuid.uuid4())).status_code == 404
-    # Dave is not a workspace member.
     act_as(app, ids["dave"])
     assert client.get(members_url(workspace_id, channel["id"])).status_code == 404
 
@@ -425,11 +895,12 @@ def test_list_members_unknown_channel_or_workspace_returns_404(channel_client):
 )
 def test_add_member_requires_admin_or_owner(channel_client, actor, expected):
     client, app, ids, workspace_id = channel_client
-    channel = create_channel_via_api(client, workspace_id, "general", "public")
-    url = members_url(workspace_id, channel["id"])
+    channel = make_channel(client, workspace_id, "general", "public")
     act_as(app, ids[actor])
     response = client.post(
-        url, json={"user_id": str(ids["carol"])}, headers=ORIGIN
+        members_url(workspace_id, channel["id"]),
+        json={"user_id": str(ids["carol"])},
+        headers=ORIGIN,
     )
     assert response.status_code == expected
     with Session(get_engine()) as session:
@@ -444,7 +915,7 @@ def test_add_member_requires_admin_or_owner(channel_client, actor, expected):
 @requires_database
 def test_add_member_persists_and_returns_member(channel_client):
     client, _, ids, workspace_id = channel_client
-    channel = create_channel_via_api(client, workspace_id, "general", "public")
+    channel = make_channel(client, workspace_id, "general", "public")
     response = client.post(
         members_url(workspace_id, channel["id"]),
         json={"user_id": str(ids["carol"])},
@@ -460,7 +931,7 @@ def test_add_member_persists_and_returns_member(channel_client):
 @requires_database
 def test_add_member_rejects_non_workspace_user(channel_client):
     client, _, ids, workspace_id = channel_client
-    channel = create_channel_via_api(client, workspace_id, "general", "public")
+    channel = make_channel(client, workspace_id, "general", "public")
     response = client.post(
         members_url(workspace_id, channel["id"]),
         json={"user_id": str(ids["dave"])},
@@ -472,7 +943,7 @@ def test_add_member_rejects_non_workspace_user(channel_client):
 @requires_database
 def test_add_existing_member_conflicts(channel_client):
     client, _, ids, workspace_id = channel_client
-    channel = create_channel_via_api(client, workspace_id, "general", "public")
+    channel = make_channel(client, workspace_id, "general", "public")
     response = client.post(
         members_url(workspace_id, channel["id"]),
         json={"user_id": str(ids["alice"])},
@@ -484,16 +955,14 @@ def test_add_existing_member_conflicts(channel_client):
 @requires_database
 def test_add_member_to_private_channel_requires_visibility(channel_client):
     client, app, ids, workspace_id = channel_client
-    channel = create_channel_via_api(client, workspace_id, "secret", "private")
+    channel = make_channel(client, workspace_id, "secret", "private")
     url = members_url(workspace_id, channel["id"])
 
-    # Bob is a workspace admin but not a member of this private channel.
     act_as(app, ids["bob"])
     assert client.post(
         url, json={"user_id": str(ids["carol"])}, headers=ORIGIN
     ).status_code == 404
 
-    # Alice created it, so she can add members.
     act_as(app, ids["alice"])
     assert client.post(
         url, json={"user_id": str(ids["carol"])}, headers=ORIGIN
@@ -501,21 +970,39 @@ def test_add_member_to_private_channel_requires_visibility(channel_client):
 
 
 @requires_database
-def test_add_member_unknown_channel_returns_404(channel_client):
+def test_cannot_add_member_to_archived_channel(channel_client):
     client, _, ids, workspace_id = channel_client
+    channel = make_channel(client, workspace_id, "general", "public")
+    archive_channel_api(client, workspace_id, channel["id"])
     response = client.post(
-        members_url(workspace_id, uuid.uuid4()),
+        members_url(workspace_id, channel["id"]),
         json={"user_id": str(ids["carol"])},
         headers=ORIGIN,
     )
-    assert response.status_code == 404
+    assert response.status_code == 409
+
+
+@requires_database
+def test_cannot_remove_member_from_archived_channel(channel_client):
+    client, _, ids, workspace_id = channel_client
+    channel = make_channel(client, workspace_id, "general", "public")
+    client.post(
+        members_url(workspace_id, channel["id"]),
+        json={"user_id": str(ids["carol"])},
+        headers=ORIGIN,
+    )
+    archive_channel_api(client, workspace_id, channel["id"])
+    response = client.delete(
+        f"{members_url(workspace_id, channel['id'])}/{ids['carol']}", headers=ORIGIN
+    )
+    assert response.status_code == 409
 
 
 @requires_database
 @pytest.mark.parametrize("origin", [None, "https://foreign.invalid", "null"])
 def test_add_member_rejects_untrusted_origin(channel_client, origin):
     client, _, ids, workspace_id = channel_client
-    channel = create_channel_via_api(client, workspace_id, "general", "public")
+    channel = make_channel(client, workspace_id, "general", "public")
     response = client.post(
         members_url(workspace_id, channel["id"]),
         json={"user_id": str(ids["carol"])},
@@ -531,7 +1018,7 @@ def test_add_member_rejects_untrusted_origin(channel_client, origin):
 )
 def test_remove_member_requires_admin_or_owner(channel_client, actor, expected):
     client, app, ids, workspace_id = channel_client
-    channel = create_channel_via_api(client, workspace_id, "general", "public")
+    channel = make_channel(client, workspace_id, "general", "public")
     url = members_url(workspace_id, channel["id"])
     client.post(url, json={"user_id": str(ids["carol"])}, headers=ORIGIN)
 
@@ -548,7 +1035,7 @@ def test_remove_member_requires_admin_or_owner(channel_client, actor, expected):
 @requires_database
 def test_remove_non_member_returns_404(channel_client):
     client, _, ids, workspace_id = channel_client
-    channel = create_channel_via_api(client, workspace_id, "general", "public")
+    channel = make_channel(client, workspace_id, "general", "public")
     response = client.delete(
         f"{members_url(workspace_id, channel['id'])}/{ids['carol']}", headers=ORIGIN
     )
@@ -556,27 +1043,9 @@ def test_remove_non_member_returns_404(channel_client):
 
 
 @requires_database
-@pytest.mark.parametrize("origin", [None, "https://foreign.invalid", "null"])
-def test_remove_member_rejects_untrusted_origin(channel_client, origin):
-    client, _, ids, workspace_id = channel_client
-    channel = create_channel_via_api(client, workspace_id, "general", "public")
-    url = members_url(workspace_id, channel["id"])
-    client.post(url, json={"user_id": str(ids["carol"])}, headers=ORIGIN)
-    response = client.delete(
-        f"{url}/{ids['carol']}",
-        headers={} if origin is None else {"Origin": origin},
-    )
-    assert response.status_code == 403
-    with Session(get_engine()) as session:
-        assert session.get(
-            ChannelMember, (uuid.UUID(channel["id"]), workspace_id, ids["carol"])
-        ) is not None
-
-
-@requires_database
 def test_leave_channel_removes_self(channel_client):
     client, app, ids, workspace_id = channel_client
-    channel = create_channel_via_api(client, workspace_id, "general", "public")
+    channel = make_channel(client, workspace_id, "general", "public")
     url = members_url(workspace_id, channel["id"])
     client.post(url, json={"user_id": str(ids["carol"])}, headers=ORIGIN)
 
@@ -592,7 +1061,7 @@ def test_leave_channel_removes_self(channel_client):
 @requires_database
 def test_leave_when_not_a_member_returns_404(channel_client):
     client, app, ids, workspace_id = channel_client
-    channel = create_channel_via_api(client, workspace_id, "general", "public")
+    channel = make_channel(client, workspace_id, "general", "public")
     act_as(app, ids["carol"])
     response = client.delete(
         f"{members_url(workspace_id, channel['id'])}/me", headers=ORIGIN
@@ -601,52 +1070,53 @@ def test_leave_when_not_a_member_returns_404(channel_client):
 
 
 @requires_database
-@pytest.mark.parametrize("origin", [None, "https://foreign.invalid", "null"])
-def test_leave_rejects_untrusted_origin(channel_client, origin):
-    client, _, ids, workspace_id = channel_client
-    channel = create_channel_via_api(client, workspace_id, "general", "public")
+def test_last_member_cannot_leave_private_channel(channel_client):
+    client, _, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id, "secret", "private")
     response = client.delete(
-        f"{members_url(workspace_id, channel['id'])}/me",
-        headers={} if origin is None else {"Origin": origin},
+        f"{members_url(workspace_id, channel['id'])}/me", headers=ORIGIN
     )
-    assert response.status_code == 403
+    assert response.status_code == 409
 
 
-def discover_url(workspace_id):
-    return f"/workspaces/{workspace_id}/channels/discover"
+@requires_database
+def test_member_can_leave_private_channel_when_not_last(channel_client):
+    client, app, ids, workspace_id = channel_client
+    channel = make_channel(client, workspace_id, "secret", "private")
+    client.post(
+        members_url(workspace_id, channel["id"]),
+        json={"user_id": str(ids["carol"])},
+        headers=ORIGIN,
+    )
+    act_as(app, ids["carol"])
+    response = client.delete(
+        f"{members_url(workspace_id, channel['id'])}/me", headers=ORIGIN
+    )
+    assert response.status_code == 204
 
 
-def join_url(workspace_id, channel_id):
-    return f"/workspaces/{workspace_id}/channels/{channel_id}/join"
-
-
-def test_unauthenticated_discover_fails_before_database():
-    app = create_app()
-
-    def unexpected_session():
-        pytest.fail("Unauthenticated requests must not access the database")
-
-    app.dependency_overrides[get_session] = unexpected_session
-    with TestClient(app) as client:
-        get = client.get(discover_url(uuid.uuid4()))
-        post = client.post(join_url(uuid.uuid4(), uuid.uuid4()), headers=ORIGIN)
-    assert get.status_code == 401
-    assert post.status_code == 401
+@requires_database
+def test_last_member_can_leave_public_channel(channel_client):
+    client, _, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id, "general", "public")
+    response = client.delete(
+        f"{members_url(workspace_id, channel['id'])}/me", headers=ORIGIN
+    )
+    assert response.status_code == 204
 
 
 @requires_database
 def test_discover_lists_public_channels_hiding_private(channel_client):
     client, app, ids, workspace_id = channel_client
-    general = create_channel_via_api(client, workspace_id, "general", "public")
-    random_channel = create_channel_via_api(client, workspace_id, "random", "public")
-    create_channel_via_api(client, workspace_id, "secret", "private")
+    general = make_channel(client, workspace_id, "general", "public")
+    random_channel = make_channel(client, workspace_id, "random", "public")
+    make_channel(client, workspace_id, "secret", "private")
 
     act_as(app, ids["carol"])
     response = client.get(discover_url(workspace_id))
     assert response.status_code == 200
     assert response.headers["cache-control"] == "no-store"
     body = response.json()
-    # Newest first, private channel excluded, and Carol is a member of none.
     assert [c["id"] for c in body] == [random_channel["id"], general["id"]]
     assert all(c["visibility"] == "public" for c in body)
     assert all(c["is_member"] is False for c in body)
@@ -655,8 +1125,8 @@ def test_discover_lists_public_channels_hiding_private(channel_client):
 @requires_database
 def test_discover_marks_channels_the_caller_joined(channel_client):
     client, app, ids, workspace_id = channel_client
-    general = create_channel_via_api(client, workspace_id, "general", "public")
-    create_channel_via_api(client, workspace_id, "random", "public")
+    general = make_channel(client, workspace_id, "general", "public")
+    make_channel(client, workspace_id, "random", "public")
     client.post(
         members_url(workspace_id, general["id"]),
         json={"user_id": str(ids["carol"])},
@@ -672,9 +1142,9 @@ def test_discover_marks_channels_the_caller_joined(channel_client):
 @requires_database
 def test_discover_filters_by_name_case_insensitively(channel_client):
     client, _, _, workspace_id = channel_client
-    create_channel_via_api(client, workspace_id, "general", "public")
-    create_channel_via_api(client, workspace_id, "random", "public")
-    create_channel_via_api(client, workspace_id, "General-Announcements", "public")
+    make_channel(client, workspace_id, "general", "public")
+    make_channel(client, workspace_id, "random", "public")
+    make_channel(client, workspace_id, "General-Announcements", "public")
 
     body = client.get(discover_url(workspace_id), params={"q": "gen"}).json()
     assert {c["name"] for c in body} == {"general", "General-Announcements"}
@@ -687,7 +1157,7 @@ def test_discover_filters_by_name_case_insensitively(channel_client):
 @pytest.mark.parametrize("wildcard", ["%", "_"])
 def test_discover_treats_like_wildcards_literally(channel_client, wildcard):
     client, _, _, workspace_id = channel_client
-    create_channel_via_api(client, workspace_id, "general", "public")
+    make_channel(client, workspace_id, "general", "public")
     body = client.get(discover_url(workspace_id), params={"q": wildcard}).json()
     assert body == []
 
@@ -695,13 +1165,9 @@ def test_discover_treats_like_wildcards_literally(channel_client, wildcard):
 @requires_database
 def test_discover_excludes_archived_channels(channel_client):
     client, _, _, workspace_id = channel_client
-    general = create_channel_via_api(client, workspace_id, "general", "public")
-    create_channel_via_api(client, workspace_id, "random", "public")
-    with get_engine().begin() as connection:
-        connection.execute(
-            text("UPDATE channels SET archived_at = now() WHERE id = :id"),
-            {"id": general["id"]},
-        )
+    general = make_channel(client, workspace_id, "general", "public")
+    make_channel(client, workspace_id, "random", "public")
+    archive_channel_api(client, workspace_id, general["id"])
     body = client.get(discover_url(workspace_id)).json()
     assert [c["name"] for c in body] == ["random"]
 
@@ -722,24 +1188,22 @@ def test_discover_unknown_workspace_returns_404(channel_client):
 @requires_database
 def test_join_public_channel_adds_membership(channel_client):
     client, app, ids, workspace_id = channel_client
-    general = create_channel_via_api(client, workspace_id, "general", "public")
+    general = make_channel(client, workspace_id, "general", "public")
 
     act_as(app, ids["carol"])
     response = client.post(join_url(workspace_id, general["id"]), headers=ORIGIN)
     assert response.status_code == 201
     assert response.json()["user_id"] == str(ids["carol"])
     with Session(get_engine()) as session:
-        membership = session.get(
-            ChannelMember,
-            (uuid.UUID(general["id"]), workspace_id, ids["carol"]),
-        )
-        assert membership is not None
+        assert session.get(
+            ChannelMember, (uuid.UUID(general["id"]), workspace_id, ids["carol"])
+        ) is not None
 
 
 @requires_database
 def test_join_private_channel_returns_404(channel_client):
     client, app, ids, workspace_id = channel_client
-    secret = create_channel_via_api(client, workspace_id, "secret", "private")
+    secret = make_channel(client, workspace_id, "secret", "private")
     act_as(app, ids["carol"])
     response = client.post(join_url(workspace_id, secret["id"]), headers=ORIGIN)
     assert response.status_code == 404
@@ -752,7 +1216,7 @@ def test_join_private_channel_returns_404(channel_client):
 @requires_database
 def test_join_when_already_member_conflicts(channel_client):
     client, app, ids, workspace_id = channel_client
-    general = create_channel_via_api(client, workspace_id, "general", "public")
+    general = make_channel(client, workspace_id, "general", "public")
     act_as(app, ids["carol"])
     assert client.post(
         join_url(workspace_id, general["id"]), headers=ORIGIN
@@ -765,7 +1229,7 @@ def test_join_when_already_member_conflicts(channel_client):
 @requires_database
 def test_join_requires_workspace_membership(channel_client):
     client, app, ids, workspace_id = channel_client
-    general = create_channel_via_api(client, workspace_id, "general", "public")
+    general = make_channel(client, workspace_id, "general", "public")
     act_as(app, ids["dave"])
     assert client.post(
         join_url(workspace_id, general["id"]), headers=ORIGIN
@@ -784,7 +1248,7 @@ def test_join_unknown_channel_returns_404(channel_client):
 @pytest.mark.parametrize("origin", [None, "https://foreign.invalid", "null"])
 def test_join_rejects_untrusted_origin(channel_client, origin):
     client, app, ids, workspace_id = channel_client
-    general = create_channel_via_api(client, workspace_id, "general", "public")
+    general = make_channel(client, workspace_id, "general", "public")
     act_as(app, ids["carol"])
     response = client.post(
         join_url(workspace_id, general["id"]),

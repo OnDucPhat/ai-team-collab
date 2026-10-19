@@ -1,5 +1,6 @@
-"""Channel endpoints: create (admin or owner) and visibility-scoped listing."""
+"""Session-authenticated channel lifecycle endpoints."""
 
+import logging
 from typing import Annotated
 from uuid import UUID
 
@@ -12,6 +13,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.core.csrf import require_same_origin
 from app.core.database import get_session
@@ -24,8 +26,21 @@ from app.features.channels.schemas import (
     ChannelMembersResponse,
     ChannelResponse,
     CreateChannelRequest,
+    RenameChannelRequest,
 )
 from app.features.workspaces.authorization import WorkspaceForbidden, WorkspaceNotFound
+
+logger = logging.getLogger(__name__)
+
+
+async def notify_viewers(request: Request, channel: ChannelResponse) -> None:
+    try:
+        await request.app.state.realtime.broadcast_channel_list(
+            channel.workspace_id, channel.id
+        )
+    except Exception:
+        # A notification outage must not report a committed write as failed.
+        logger.exception("Channel sidebar notification failed after commit.")
 
 
 class ChannelRoute(APIRoute):
@@ -37,19 +52,7 @@ class ChannelRoute(APIRoute):
                 response = await handler(request)
             except WorkspaceNotFound:
                 response = JSONResponse(
-                    {"detail": "Workspace or member not found."}, status_code=404
-                )
-            except service.ChannelNotFound:
-                response = JSONResponse(
-                    {"detail": "Channel not found."}, status_code=404
-                )
-            except service.ChannelMemberNotFound:
-                response = JSONResponse(
-                    {"detail": "Channel member not found."}, status_code=404
-                )
-            except service.ChannelMemberConflict:
-                response = JSONResponse(
-                    {"detail": "User is already a channel member."}, status_code=409
+                    {"detail": "Workspace not found."}, status_code=404
                 )
             except WorkspaceForbidden:
                 response = JSONResponse(
@@ -74,6 +77,7 @@ router = APIRouter(
         401: {"description": "Authentication required"},
         403: {"description": "Insufficient role or untrusted origin"},
         404: {"description": "Workspace not found or not a member"},
+        409: {"description": "Channel name unavailable or channel archived"},
     },
 )
 CurrentUser = Annotated[AuthenticatedUser, Depends(get_current_user)]
@@ -86,15 +90,23 @@ DatabaseSession = Annotated[Session, Depends(get_session)]
     response_model=ChannelResponse,
     dependencies=[Depends(require_same_origin)],
 )
-def create_channel(
+async def create_channel(
     workspace_id: UUID,
     body: CreateChannelRequest,
     user: CurrentUser,
     session: DatabaseSession,
+    request: Request,
 ) -> ChannelResponse:
-    return service.create_channel(
-        session, workspace_id, user.id, body.name, body.visibility
+    result = await run_in_threadpool(
+        service.create_channel,
+        session,
+        workspace_id,
+        user.id,
+        body.name,
+        body.visibility,
     )
+    await notify_viewers(request, result)
+    return result
 
 
 @router.get("", response_model=list[ChannelResponse])
@@ -114,6 +126,52 @@ def discover_channels(
     return service.discover_channels(session, workspace_id, user.id, q)
 
 
+@router.get("/{channel_id}", response_model=ChannelResponse)
+def get_channel(
+    workspace_id: UUID, channel_id: UUID, user: CurrentUser, session: DatabaseSession
+) -> ChannelResponse:
+    return service.get_channel(session, workspace_id, channel_id, user.id)
+
+
+@router.patch(
+    "/{channel_id}",
+    response_model=ChannelResponse,
+    dependencies=[Depends(require_same_origin)],
+)
+async def rename_channel(
+    workspace_id: UUID,
+    channel_id: UUID,
+    body: RenameChannelRequest,
+    user: CurrentUser,
+    session: DatabaseSession,
+    request: Request,
+) -> ChannelResponse:
+    result = await run_in_threadpool(
+        service.rename_channel, session, workspace_id, channel_id, user.id, body.name
+    )
+    await notify_viewers(request, result)
+    return result
+
+
+@router.post(
+    "/{channel_id}/archive",
+    response_model=ChannelResponse,
+    dependencies=[Depends(require_same_origin)],
+)
+async def archive_channel(
+    workspace_id: UUID,
+    channel_id: UUID,
+    user: CurrentUser,
+    session: DatabaseSession,
+    request: Request,
+) -> ChannelResponse:
+    result = await run_in_threadpool(
+        service.archive_channel, session, workspace_id, channel_id, user.id
+    )
+    await notify_viewers(request, result)
+    return result
+
+
 @router.get("/{channel_id}/members", response_model=ChannelMembersResponse)
 def list_members(
     workspace_id: UUID,
@@ -129,7 +187,7 @@ def list_members(
     status_code=status.HTTP_201_CREATED,
     response_model=ChannelMemberResponse,
     dependencies=[Depends(require_same_origin)],
-    responses={409: {"description": "The user is already a channel member"}},
+    responses={409: {"description": "Already a member, or the channel is archived"}},
 )
 def add_member(
     workspace_id: UUID,
@@ -164,6 +222,7 @@ def join_channel(
     status_code=204,
     response_class=Response,
     dependencies=[Depends(require_same_origin)],
+    responses={409: {"description": "The last member cannot leave a private channel"}},
 )
 def leave_channel(
     workspace_id: UUID,

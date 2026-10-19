@@ -1,0 +1,57 @@
+import { useCallback } from 'react'
+import { useParams } from 'react-router'
+import { ChannelsPage } from '@/features/channels/ChannelsPage'
+import { ChannelRequestError } from '@/features/channels/channelsApi'
+import { WorkspaceSwitcher } from '@/features/workspaces/WorkspaceSwitcher'
+import {
+  listWorkspaces,
+  WorkspaceRequestError,
+} from '@/features/workspaces/workspacesApi'
+
+function ChannelWorkspaceSwitcher({
+  workspace,
+  onUnauthorized,
+}: {
+  workspace: { id: string; name: string }
+  onUnauthorized: () => void
+}) {
+  return (
+    <WorkspaceSwitcher
+      currentWorkspace={workspace}
+      onUnauthorized={onUnauthorized}
+    />
+  )
+}
+
+export function WorkspaceChannelsRoute() {
+  const { workspaceId = '', channelId } = useParams()
+  const loadWorkspace = useCallback(
+    async (signal: AbortSignal) => {
+      try {
+        const workspaces = await listWorkspaces(signal)
+        const workspace = workspaces.find((item) => item.id === workspaceId)
+        if (!workspace) throw new ChannelRequestError(404)
+        return {
+          id: workspace.id,
+          name: workspace.name,
+          canCreatePrivate:
+            workspace.role === 'admin' || workspace.role === 'owner',
+        }
+      } catch (error) {
+        if (error instanceof WorkspaceRequestError)
+          throw new ChannelRequestError(error.status)
+        throw error
+      }
+    },
+    [workspaceId],
+  )
+  return (
+    <ChannelsPage
+      key={workspaceId}
+      workspaceId={workspaceId}
+      channelId={channelId}
+      loadWorkspace={loadWorkspace}
+      Switcher={ChannelWorkspaceSwitcher}
+    />
+  )
+}

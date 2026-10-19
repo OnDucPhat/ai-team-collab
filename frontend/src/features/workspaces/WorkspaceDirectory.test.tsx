@@ -59,5 +59,5 @@ vi.mock('@/features/workspaces/workspacePreferences', () => ({
   getDefaultWorkspace: async () => null,
   setDefaultWorkspace: async (id: string | null) => id,
   workspacePath: (id: string) =>
-    `/app/workspaces/${encodeURIComponent(id)}/members`,
+    `/app/workspaces/${encodeURIComponent(id)}/channels`,
 }))

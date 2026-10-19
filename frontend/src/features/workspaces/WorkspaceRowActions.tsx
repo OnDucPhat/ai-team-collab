@@ -1,6 +1,5 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { Icon } from '@/components/Icon'
-import { workspacePath } from './workspacePreferences'
 import type { Workspace } from './workspacesApi'
 
 export type WorkspaceRowActionsProps = {
@@ -132,7 +131,7 @@ export function WorkspaceRowActions({
           </dl>
           <a
             ref={firstAction}
-            href={workspacePath(workspace.id)}
+            href={`/app/workspaces/${encodeURIComponent(workspace.id)}/members`}
             className="flex min-h-11 items-center font-semibold text-accent-text"
           >
             View members

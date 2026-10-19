@@ -181,6 +181,14 @@ function MembersContent({ workspaceId }: { workspaceId: string }) {
               onUnauthorized={switcherUnauthorized}
             />
           )}
+          {state === 'ready' && (
+            <Link
+              to={`/app/workspaces/${encodeURIComponent(workspaceId)}/channels`}
+              className="min-h-11 content-center text-sm font-semibold text-accent-text"
+            >
+              Channels
+            </Link>
+          )}
           <Link
             to="/profile"
             className="min-h-11 content-center text-sm font-semibold text-accent-text"
