@@ -74,7 +74,7 @@ export function ChannelMembersDialog({
         event.preventDefault()
         onClose()
       }}
-      className="m-auto max-h-[90dvh] w-[min(32rem,calc(100%-3rem))] overflow-y-auto rounded-2xl border border-line bg-paper p-6 text-ink shadow-xl backdrop:bg-black/60 sm:p-8"
+      className="m-auto max-h-channel-dialog-height w-channel-dialog-width overflow-y-auto rounded-2xl border border-line bg-paper p-6 text-ink shadow-xl backdrop:bg-black/60 sm:p-8"
     >
       <h2 id={`${id}-title`} className="font-display text-2xl font-bold">
         Channel members
