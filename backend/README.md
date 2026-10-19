@@ -548,7 +548,7 @@ Files to review when integrating those stories (paths from the repository root):
 | Member list, invitation entry point and navigation (48) | `frontend/src/features/workspaces/WorkspaceMembersPage.tsx`, `WorkspacesPage.tsx`, `membersApi.ts` in the same folder; `frontend/src/app/App.tsx` |
 | Permission, concurrency and interface regression coverage | `backend/tests/test_workspace_members.py`, `frontend/src/app/WorkspaceMembersFlow.test.tsx` |
 
-## Channels (SCRUM-55)
+## Channels (SCRUM-55, SCRUM-57, SCRUM-61)
 
 All routes below use `/workspaces/{workspace_id}/channels`, the existing session
 cookie and `Cache-Control: no-store`. Writes require a matching browser Origin.
@@ -563,20 +563,31 @@ current channel membership, including for admins and owners.
 | --- | --- |
 | `POST` (no suffix) | Accepts `name` and optional `visibility` (`public` by default, or `private`). Returns 201 and creates the channel plus creator membership atomically. |
 | `GET` (no suffix) | Lists visible, active channels, newest first; UUID breaks timestamp ties. |
+| `GET /discover` | Lists non-archived `public` channels, optionally filtered by case-insensitive query `q` (max 100; LIKE wildcards match literally). Adds `is_member` for the caller. Any workspace member may read. |
 | `GET /{channel_id}` | Returns a visible active channel. Missing, cross-workspace, private-inaccessible and archived channels all return 404. |
 | `PATCH /{channel_id}` | Accepts only `name`. Requires management permission; returns the updated channel. |
 | `POST /{channel_id}/archive` | Requires management permission; sets `archived_at` and returns the channel. Repeating an authorized archive succeeds with the original timestamp. |
+| `GET /{channel_id}/members` | Any member who can see the channel reads `{channel, current_user_id, members:[{user_id, display_name, joined_at}]}`. Private channels stay hidden from non-members. |
+| `POST /{channel_id}/members` | Body `{"user_id": "<workspace-member-uuid>"}`. Requires management permission on a visible, non-archived channel; returns 201 `{user_id, display_name, joined_at}`. A non-workspace user returns 404, a duplicate 409, an archived channel 409. |
+| `POST /{channel_id}/join` | The caller self-joins a visible `public` channel and receives `{user_id, display_name, joined_at}`. A private or archived channel returns 404; an existing membership returns 409. |
+| `DELETE /{channel_id}/members/me` | The caller leaves a visible channel (204). The last member of a `private` channel cannot leave and receives 409. |
+| `DELETE /{channel_id}/members/{user_id}` | Requires management permission on a visible, non-archived channel; removes a member (204). A non-member target returns 404, an archived channel 409. |
 
-Responses preserve `id`, `workspace_id`, `name`, `visibility`, `created_by`,
-`created_at`, `archived_at` and add the caller-specific boolean `can_manage`.
+Responses for channel metadata preserve `id`, `workspace_id`, `name`,
+`visibility`, `created_by`, `created_at`, `archived_at` and add the
+caller-specific boolean `can_manage`; discovery rows also add `is_member`.
+Member routes return `{user_id, display_name, joined_at}`.
 The shared `channels.service.can_manage(role)` helper evaluates the current
 workspace role for private creation, management checks and response capabilities.
 `require_channel(..., manage=True)` checks workspace membership and channel
 visibility before applying this helper. Use it inside `transaction(session)` so
 the workspace → membership → channel locks cover the subsequent mutation.
-The default `include_archived=False` rejects archived channels; only the explicit
-rename/archive lifecycle paths opt in to report conflicts or handle archive retry.
-These rules follow ADR-0003 and the
+The default `include_archived=False` rejects archived channels; the rename,
+archive and membership paths opt in (`include_archived=True`) to report the
+archived-channel conflict (409) instead of 404. Adding or removing members, like
+rename and archive, requires management permission on a channel the caller can
+see; self-join and leave need only visibility (leave is blocked for the last
+member of a private channel). These rules follow ADR-0003 and the
 [tech lead's channel clarification](https://github.com/OnDucPhat/ai-team-collab/pull/35#issuecomment-6250915184).
 
 Names are trimmed, 1–100 Unicode code points and reject control characters.
@@ -594,24 +605,27 @@ rename requests cannot introduce collisions. Permission is rechecked after waiti
 for locks. Archive keeps the channel row and memberships; active list/detail hide
 it immediately. Names remain reserved after archive.
 
-This extends PR #31 with member public creation, default visibility, uniqueness,
-detail, rename, archive and management capabilities. No migration is required
-beyond its revision `0008`; existing duplicate names are retained unchanged, while
-new collisions are rejected. The composite membership foreign keys and RLS remain.
-Discovery/join, channel-member management, changing visibility, restore,
-topic/category and messaging belong to separate stories.
+This builds on PR #31 with member public creation, default visibility, uniqueness,
+detail, rename, archive and management capabilities (SCRUM-55), plus channel-member
+management (SCRUM-57) and public-channel discovery and self-join (SCRUM-61). No
+migration is required beyond revision `0008`; existing duplicate names are retained
+unchanged, while new collisions are rejected. The composite membership foreign keys
+and RLS remain. Changing visibility, restore, topic/category and messaging belong to
+separate stories.
 
-After each successful write commits, the API sends `channel.list_changed` with
-only `{workspace_id}` to valid sessions that can currently see that channel.
-The visibility check includes just-archived channels. A notification failure does
-not turn a committed write into an HTTP failure; REST refresh/reconnect reconciles
-state. See the [WebSocket contract](../docs/guides/websocket.md).
+After each successful channel metadata write (create, rename, archive) commits, the
+API sends `channel.list_changed` with only `{workspace_id}` to valid sessions that
+can currently see that channel. The visibility check includes just-archived
+channels. A notification failure does not turn a committed write into an HTTP
+failure; REST refresh/reconnect reconciles state. See the
+[WebSocket contract](../docs/guides/websocket.md).
 
 Database tests cover role-only authority, private creation, demoted creators,
 private isolation, cross-workspace IDs, rollback, legacy names, archive
-retention/idempotence, concurrent create/rename/archive and permission/workspace
-changes while a mutation waits. Run against disposable PostgreSQL 17 using
-`TEST_DATABASE_URL`, never a shared or production database.
+retention/idempotence, concurrent create/rename/archive, permission/workspace
+changes while a mutation waits, and the member-management, discovery and self-join
+contracts above. Run against disposable PostgreSQL 17 using `TEST_DATABASE_URL`,
+never a shared or production database.
 
 ## User profile (SCRUM-44)
 
