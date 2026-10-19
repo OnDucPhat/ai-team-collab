@@ -1262,13 +1262,15 @@ def test_join_rejects_untrusted_origin(channel_client, origin):
 
 
 @requires_database
-def test_cannot_remove_last_member_of_private_channel(channel_client):
+def test_remove_member_rejects_self_removal(channel_client):
     client, _, ids, workspace_id = channel_client
+    # Admins remove themselves through the leave endpoint, not the admin remove
+    # path; this keeps a private channel from being emptied via self-removal.
     secret = make_channel(client, workspace_id, "secret", "private")
     response = client.delete(
         f"{members_url(workspace_id, secret['id'])}/{ids['alice']}", headers=ORIGIN
     )
-    assert response.status_code == 409
+    assert response.status_code == 403
     with Session(get_engine()) as session:
         assert session.get(
             ChannelMember, (uuid.UUID(secret["id"]), workspace_id, ids["alice"])

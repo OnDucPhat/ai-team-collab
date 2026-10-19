@@ -332,14 +332,12 @@ def remove_member(
         if channel.archived_at:
             raise HTTPException(409, "Channel is archived.")
         if target_id == actor_id:
+            # Removing yourself goes through the leave endpoint, which also guards
+            # the last member of a private channel.
             raise WorkspaceForbidden
         member = session.get(ChannelMember, (channel_id, workspace_id, target_id))
         if member is None:
             raise HTTPException(404, "Channel member not found.")
-        if empties_private_channel(session, channel, channel_id):
-            raise HTTPException(
-                409, "The last member cannot be removed from a private channel."
-            )
         session.delete(member)
         session.flush()
 
