@@ -1259,3 +1259,32 @@ def test_join_rejects_untrusted_origin(channel_client, origin):
         assert session.get(
             ChannelMember, (uuid.UUID(general["id"]), workspace_id, ids["carol"])
         ) is None
+
+
+@requires_database
+def test_cannot_remove_last_member_of_private_channel(channel_client):
+    client, _, ids, workspace_id = channel_client
+    secret = make_channel(client, workspace_id, "secret", "private")
+    response = client.delete(
+        f"{members_url(workspace_id, secret['id'])}/{ids['alice']}", headers=ORIGIN
+    )
+    assert response.status_code == 409
+    with Session(get_engine()) as session:
+        assert session.get(
+            ChannelMember, (uuid.UUID(secret["id"]), workspace_id, ids["alice"])
+        ) is not None
+
+
+@requires_database
+def test_remove_non_last_member_of_private_channel_succeeds(channel_client):
+    client, _, ids, workspace_id = channel_client
+    secret = make_channel(client, workspace_id, "secret", "private")
+    client.post(
+        members_url(workspace_id, secret["id"]),
+        json={"user_id": str(ids["carol"])},
+        headers=ORIGIN,
+    )
+    response = client.delete(
+        f"{members_url(workspace_id, secret['id'])}/{ids['carol']}", headers=ORIGIN
+    )
+    assert response.status_code == 204

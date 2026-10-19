@@ -237,6 +237,21 @@ def member_response(member: ChannelMember, display_name: str) -> ChannelMemberRe
     )
 
 
+def empties_private_channel(
+    session: Session, channel: Channel, channel_id: uuid.UUID
+) -> bool:
+    # A private channel with no members is invisible to every workspace role and
+    # cannot be rejoined, so removing or leaving as its last member is refused.
+    if channel.visibility != "private":
+        return False
+    remaining = session.scalar(
+        select(func.count())
+        .select_from(ChannelMember)
+        .where(ChannelMember.channel_id == channel_id)
+    )
+    return remaining <= 1
+
+
 def list_members(
     session: Session,
     workspace_id: uuid.UUID,
@@ -319,6 +334,10 @@ def remove_member(
         member = session.get(ChannelMember, (channel_id, workspace_id, target_id))
         if member is None:
             raise HTTPException(404, "Channel member not found.")
+        if empties_private_channel(session, channel, channel_id):
+            raise HTTPException(
+                409, "The last member cannot be removed from a private channel."
+            )
         session.delete(member)
         session.flush()
 
@@ -336,16 +355,8 @@ def leave_channel(
         member = session.get(ChannelMember, (channel_id, workspace_id, user_id))
         if member is None:
             raise HTTPException(404, "Channel member not found.")
-        if channel.visibility == "private":
-            remaining = session.scalar(
-                select(func.count())
-                .select_from(ChannelMember)
-                .where(ChannelMember.channel_id == channel_id)
-            )
-            if remaining <= 1:
-                raise HTTPException(
-                    409, "The last member cannot leave a private channel."
-                )
+        if empties_private_channel(session, channel, channel_id):
+            raise HTTPException(409, "The last member cannot leave a private channel.")
         session.delete(member)
         session.flush()
 
