@@ -331,6 +331,8 @@ def remove_member(
         )
         if channel.archived_at:
             raise HTTPException(409, "Channel is archived.")
+        if target_id == actor_id:
+            raise WorkspaceForbidden
         member = session.get(ChannelMember, (channel_id, workspace_id, target_id))
         if member is None:
             raise HTTPException(404, "Channel member not found.")
