@@ -51,6 +51,7 @@ def channel_response(channel: Channel, role: str) -> ChannelResponse:
         id=channel.id,
         workspace_id=channel.workspace_id,
         name=channel.name,
+        topic=channel.topic,
         visibility=channel.visibility,
         created_by=channel.created_by,
         created_at=channel.created_at,
@@ -179,6 +180,29 @@ def rename_channel(
             require_available_name(session, workspace_id, name, channel.id)
             channel.name = name
             session.flush()
+        return channel_response(channel, role)
+
+
+def update_topic(
+    session: Session,
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    user_id: uuid.UUID,
+    topic: str | None,
+) -> ChannelResponse:
+    with transaction(session):
+        channel, role = require_channel(
+            session,
+            workspace_id,
+            channel_id,
+            user_id,
+            include_archived=True,
+            manage=True,
+        )
+        if channel.archived_at:
+            raise HTTPException(409, "Channel is archived.")
+        channel.topic = topic
+        session.flush()
         return channel_response(channel, role)
 
 

@@ -36,6 +36,7 @@ class Channel(Base):
         ForeignKey("workspaces.id", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(String(100))
+    topic: Mapped[str | None] = mapped_column(String(250), nullable=True)
     visibility: Mapped[str] = mapped_column(String(10))
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(

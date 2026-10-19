@@ -548,7 +548,7 @@ Files to review when integrating those stories (paths from the repository root):
 | Member list, invitation entry point and navigation (48) | `frontend/src/features/workspaces/WorkspaceMembersPage.tsx`, `WorkspacesPage.tsx`, `membersApi.ts` in the same folder; `frontend/src/app/App.tsx` |
 | Permission, concurrency and interface regression coverage | `backend/tests/test_workspace_members.py`, `frontend/src/app/WorkspaceMembersFlow.test.tsx` |
 
-## Channels (SCRUM-55)
+## Channels (SCRUM-55, SCRUM-58)
 
 All routes below use `/workspaces/{workspace_id}/channels`, the existing session
 cookie and `Cache-Control: no-store`. Writes require a matching browser Origin.
@@ -565,17 +565,19 @@ current channel membership, including for admins and owners.
 | `GET` (no suffix) | Lists visible, active channels, newest first; UUID breaks timestamp ties. |
 | `GET /{channel_id}` | Returns a visible active channel. Missing, cross-workspace, private-inaccessible and archived channels all return 404. |
 | `PATCH /{channel_id}` | Accepts only `name`. Requires management permission; returns the updated channel. |
+| `PATCH /{channel_id}/topic` | Accepts required `topic` (string or null). Requires management permission; returns the updated channel. |
 | `POST /{channel_id}/archive` | Requires management permission; sets `archived_at` and returns the channel. Repeating an authorized archive succeeds with the original timestamp. |
 
 Responses preserve `id`, `workspace_id`, `name`, `visibility`, `created_by`,
-`created_at`, `archived_at` and add the caller-specific boolean `can_manage`.
+`created_at`, `archived_at` and include the caller-specific boolean `can_manage`
+and nullable string `topic`.
 The shared `channels.service.can_manage(role)` helper evaluates the current
 workspace role for private creation, management checks and response capabilities.
 `require_channel(..., manage=True)` checks workspace membership and channel
 visibility before applying this helper. Use it inside `transaction(session)` so
 the workspace → membership → channel locks cover the subsequent mutation.
 The default `include_archived=False` rejects archived channels; only the explicit
-rename/archive lifecycle paths opt in to report conflicts or handle archive retry.
+rename/topic/archive lifecycle paths opt in to report conflicts or handle archive retry.
 These rules follow ADR-0003 and the
 [tech lead's channel clarification](https://github.com/OnDucPhat/ai-team-collab/pull/35#issuecomment-6250915184).
 
@@ -595,11 +597,28 @@ for locks. Archive keeps the channel row and memberships; active list/detail hid
 it immediately. Names remain reserved after archive.
 
 This extends PR #31 with member public creation, default visibility, uniqueness,
-detail, rename, archive and management capabilities. No migration is required
-beyond its revision `0008`; existing duplicate names are retained unchanged, while
-new collisions are rejected. The composite membership foreign keys and RLS remain.
+detail, rename, archive and management capabilities. Existing duplicate names
+are retained unchanged, while new collisions are rejected. The composite
+membership foreign keys and RLS remain.
 Discovery/join, channel-member management, changing visibility, restore,
-topic/category and messaging belong to separate stories.
+description/category and messaging belong to separate stories.
+
+SCRUM-58 adds optional topic metadata, separate from the channel name and any
+future description. Topics are plain text, trimmed and limited to 250 Unicode
+code points. Null or whitespace-only text clears the topic; line separators,
+control characters, missing fields, non-string values and extra fields return
+422. Updating the same topic is valid. Role and visibility checks, archive
+conflicts, transaction locks and notifications match rename. Revision `0009`
+adds only nullable `channels.topic VARCHAR(250)`: existing rows and legacy inserts
+without topic keep null. Old application reads, renames and archive writes remain
+valid after upgrade; application rollback does not downgrade this column.
+
+The header displays topic and groups topic editing, rename, archive and Members
+in one keyboard-accessible menu. The read-only Members dialog consumes
+`GET /{channel_id}/members` from SCRUM-57 / PR #34 (channel summary,
+`current_user_id`, and members with `user_id`, `display_name`, `joined_at`).
+SCRUM-58 must not merge until that dependency is integrated and verified;
+member add/remove/leave controls are separate work.
 
 After each successful write commits, the API sends `channel.list_changed` with
 only `{workspace_id}` to valid sessions that can currently see that channel.

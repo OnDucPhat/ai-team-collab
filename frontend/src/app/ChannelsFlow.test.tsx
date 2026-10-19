@@ -33,12 +33,20 @@ function Location() {
 function SwitchWorkspace() {
   const navigate = useNavigate()
   return (
-    <button
-      type="button"
-      onClick={() => navigate('/app/workspaces/other/channels')}
-    >
-      Open another workspace
-    </button>
+    <>
+      <button
+        type="button"
+        onClick={() => navigate('/app/workspaces/other/channels')}
+      >
+        Open another workspace
+      </button>
+      <button
+        type="button"
+        onClick={() => navigate('/app/workspaces/team/channels/other')}
+      >
+        Open another channel
+      </button>
+    </>
   )
 }
 function mount(path = '/app/workspaces/team/channels/general') {
@@ -92,6 +100,136 @@ it('opens the channel sidebar and keeps the Members link separate', async () => 
   expect(screen.getByRole('button', { name: 'Create channel' })).toBeEnabled()
 })
 
+it('shows and edits a topic through the channel header menu', async () => {
+  const user = userEvent.setup()
+  let topic: string | null = null
+  const fetch = api((path, init) => {
+    if (path === base) return reply([{ ...channelFixtures[0], topic }])
+    if (path === `${base}/general/topic` && init?.method === 'PATCH') {
+      topic = JSON.parse(init.body as string).topic as string | null
+      return reply({ ...channelFixtures[0], topic })
+    }
+  })
+  mount()
+  expect(await screen.findByText('No topic yet.')).toBeVisible()
+  const trigger = screen.getByRole('button', { name: 'Channel actions' })
+  await user.click(trigger)
+  await user.click(screen.getByRole('menuitem', { name: 'Edit topic' }))
+  const dialog = screen.getByRole('dialog', { name: 'Edit topic' })
+  await user.type(
+    within(dialog).getByRole('textbox', { name: 'Channel topic' }),
+    '  Kế hoạch 🚀  ',
+  )
+  await user.click(within(dialog).getByRole('button', { name: 'Save topic' }))
+  expect(await screen.findByText('Kế hoạch 🚀')).toBeVisible()
+  expect(fetch).toHaveBeenCalledWith(
+    `${base}/general/topic`,
+    expect.objectContaining({
+      method: 'PATCH',
+      body: JSON.stringify({ topic: 'Kế hoạch 🚀' }),
+    }),
+  )
+  expect(screen.getByRole('heading', { name: 'General' })).toBeVisible()
+  expect(trigger).toHaveFocus()
+})
+
+it('ignores a late topic response after switching channels', async () => {
+  const user = userEvent.setup()
+  let finish: (response: Response) => void = () => {}
+  let signal: AbortSignal | undefined
+  api((path, init) => {
+    if (path === base)
+      return reply([
+        channelFixtures[0],
+        {
+          ...channelFixtures[0],
+          id: 'other',
+          name: 'Other',
+          topic: 'Other topic',
+        },
+      ])
+    if (path.endsWith('/topic')) {
+      signal = init?.signal as AbortSignal
+      return new Promise((resolve) => {
+        finish = resolve
+      })
+    }
+  })
+  mount()
+  await user.click(
+    await screen.findByRole('button', { name: 'Channel actions' }),
+  )
+  await user.click(screen.getByRole('menuitem', { name: 'Edit topic' }))
+  await user.type(
+    screen.getByRole('textbox', { name: 'Channel topic' }),
+    'Late topic',
+  )
+  await user.click(screen.getByRole('button', { name: 'Save topic' }))
+  await user.click(screen.getByRole('button', { name: 'Open another channel' }))
+  expect(signal?.aborted).toBe(true)
+  expect(await screen.findByText('Other topic')).toBeVisible()
+  await act(async () =>
+    finish(reply({ ...channelFixtures[0], topic: 'Late topic' })),
+  )
+  expect(screen.queryByText('Late topic')).not.toBeInTheDocument()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Channel actions' })).toBeEnabled()
+})
+
+it.each([401, 403, 404])(
+  'clears the Members dialog when its request loses access (%s)',
+  async (status) => {
+    const user = userEvent.setup()
+    api((path) => (path.endsWith('/members') ? reply({}, status) : undefined))
+    mount()
+    await user.click(
+      await screen.findByRole('button', { name: 'Channel actions' }),
+    )
+    await user.click(screen.getByRole('menuitem', { name: 'Members' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      status === 401 ? 'Sign in' : 'permissions changed',
+    )
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    if (status === 401)
+      expect(
+        screen.queryByRole('heading', { name: 'General' }),
+      ).not.toBeInTheDocument()
+  },
+)
+
+it('opens the channel member list separately from workspace members', async () => {
+  const user = userEvent.setup()
+  api((path) =>
+    path === `${base}/general/members`
+      ? reply({
+          channel: { id: 'general', name: 'General', visibility: 'public' },
+          current_user_id: 'ada',
+          members: [
+            {
+              user_id: 'ada',
+              display_name: 'Ada Lovelace',
+              joined_at: '2026-10-19T00:00:00Z',
+            },
+          ],
+        })
+      : undefined,
+  )
+  mount()
+  await user.click(
+    await screen.findByRole('button', { name: 'Channel actions' }),
+  )
+  await user.click(screen.getByRole('menuitem', { name: 'Members' }))
+  const dialog = screen.getByRole('dialog', { name: 'Channel members' })
+  expect(await within(dialog).findByText('Ada Lovelace')).toBeVisible()
+  expect(within(dialog).getByText(/Joined/)).toBeVisible()
+  await user.click(within(dialog).getByRole('button', { name: 'Close' }))
+  expect(screen.getByRole('button', { name: 'Channel actions' })).toHaveFocus()
+  expect(screen.getByRole('link', { name: 'View members' })).toHaveAttribute(
+    'href',
+    '/app/workspaces/team/members',
+  )
+})
+
 it('creates a channel with public default, trims its name and selects it', async () => {
   let created = false
   const newChannel = { ...channelFixtures[0], id: 'planning', name: 'Planning' }
@@ -137,8 +275,9 @@ it('renames a channel and receives sidebar updates from another session', async 
   const user = userEvent.setup()
   mount()
   await user.click(
-    await screen.findByRole('button', { name: 'Rename channel' }),
+    await screen.findByRole('button', { name: 'Channel actions' }),
   )
+  await user.click(screen.getByRole('menuitem', { name: 'Rename channel' }))
   const dialog = screen.getByRole('dialog', { name: 'Rename channel' })
   await user.clear(within(dialog).getByLabelText('Channel name'))
   await user.type(within(dialog).getByLabelText('Channel name'), 'Design')
@@ -170,8 +309,9 @@ it('requires archive confirmation, supports cancellation and removes the channel
   })
   const user = userEvent.setup()
   mount()
-  const trigger = await screen.findByRole('button', { name: 'Archive channel' })
+  const trigger = await screen.findByRole('button', { name: 'Channel actions' })
   await user.click(trigger)
+  await user.click(screen.getByRole('menuitem', { name: 'Archive channel' }))
   await user.click(
     within(screen.getByRole('alertdialog')).getByRole('button', {
       name: 'Cancel',
@@ -182,6 +322,7 @@ it('requires archive confirmation, supports cancellation and removes the channel
     false,
   )
   await user.click(trigger)
+  await user.click(screen.getByRole('menuitem', { name: 'Archive channel' }))
   await user.click(
     within(screen.getByRole('alertdialog')).getByRole('button', {
       name: 'Archive',
@@ -194,6 +335,229 @@ it('requires archive confirmation, supports cancellation and removes the channel
   expect(
     screen.queryByRole('link', { name: 'General' }),
   ).not.toBeInTheDocument()
+})
+
+it('clears a topic without changing the channel name and renders topic text literally', async () => {
+  const user = userEvent.setup()
+  let topic: string | null = '<b>Release planning</b>'
+  api((path, init) => {
+    if (path === base) return reply([{ ...channelFixtures[0], topic }])
+    if (path === `${base}/general/topic`) {
+      topic = JSON.parse(String(init?.body)).topic
+      return reply({ ...channelFixtures[0], topic })
+    }
+  })
+  mount()
+  expect(await screen.findByText('<b>Release planning</b>')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Channel actions' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Edit topic' }))
+  const dialog = screen.getByRole('dialog', { name: 'Edit topic' })
+  await user.clear(
+    within(dialog).getByRole('textbox', { name: 'Channel topic' }),
+  )
+  await user.click(within(dialog).getByRole('button', { name: 'Save topic' }))
+  expect(await screen.findByText('No topic yet.')).toBeVisible()
+  expect(topic).toBeNull()
+  expect(screen.getByRole('heading', { name: 'General' })).toBeVisible()
+})
+
+it('validates topic length, preserves a rejected draft and counts Unicode characters', async () => {
+  const user = userEvent.setup()
+  const fetch = api((path) =>
+    path.endsWith('/topic')
+      ? reply({ detail: 'invalid topic' }, 422)
+      : undefined,
+  )
+  mount()
+  await user.click(
+    await screen.findByRole('button', { name: 'Channel actions' }),
+  )
+  await user.click(screen.getByRole('menuitem', { name: 'Edit topic' }))
+  const dialog = screen.getByRole('dialog', { name: 'Edit topic' })
+  const input = within(dialog).getByRole('textbox', { name: 'Channel topic' })
+  await user.click(input)
+  await user.paste('x'.repeat(251))
+  await user.click(within(dialog).getByRole('button', { name: 'Save topic' }))
+  expect(within(dialog).getByRole('alert')).toHaveTextContent('250 characters')
+  expect(
+    fetch.mock.calls.filter(([path]) => path.endsWith('/topic')),
+  ).toHaveLength(0)
+  await user.clear(input)
+  await user.paste('🚀'.repeat(250))
+  await user.click(within(dialog).getByRole('button', { name: 'Save topic' }))
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+    '250 characters',
+  )
+  expect(input).toHaveValue('🚀'.repeat(250))
+  expect(input).toHaveFocus()
+  expect(
+    fetch.mock.calls.filter(([path]) => path.endsWith('/topic')),
+  ).toHaveLength(1)
+})
+
+it('refreshes topic changes on events and reconnect and closes an editor after permission loss', async () => {
+  const user = userEvent.setup()
+  let topic: string | null = null
+  let canManage = true
+  api((path) =>
+    path === base
+      ? reply([{ ...channelFixtures[0], topic, can_manage: canManage }])
+      : undefined,
+  )
+  mount()
+  await screen.findByText('No topic yet.')
+  topic = 'From another session'
+  act(() =>
+    sockets.options.at(-1)?.onEvent?.({
+      type: 'channel.list_changed',
+      payload: { workspace_id: 'team' },
+    }),
+  )
+  expect(await screen.findByText(topic)).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Channel actions' }))
+  await user.click(screen.getByRole('menuitem', { name: 'Edit topic' }))
+  canManage = false
+  topic = 'Latest topic'
+  act(() => sockets.options.at(-1)?.onReady?.())
+  expect(await screen.findByText(topic)).toBeVisible()
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Channel actions' }))
+  expect(
+    screen.queryByRole('menuitem', { name: 'Edit topic' }),
+  ).not.toBeInTheDocument()
+  expect(screen.getByRole('menuitem', { name: 'Members' })).toBeVisible()
+})
+
+it('reports a saved topic when refresh fails', async () => {
+  const user = userEvent.setup()
+  let saved = false
+  api((path) => {
+    if (path.endsWith('/topic')) {
+      saved = true
+      return reply({ ...channelFixtures[0], topic: 'Saved' })
+    }
+    if (path === base && saved) return reply({}, 500)
+  })
+  mount()
+  await user.click(
+    await screen.findByRole('button', { name: 'Channel actions' }),
+  )
+  await user.click(screen.getByRole('menuitem', { name: 'Edit topic' }))
+  await user.type(
+    screen.getByRole('textbox', { name: 'Channel topic' }),
+    'Saved',
+  )
+  await user.click(screen.getByRole('button', { name: 'Save topic' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Your change was saved',
+  )
+})
+
+it.each([403, 404, 409])(
+  'reconciles a rejected topic update (%s) without a duplicate-name error',
+  async (status) => {
+    const user = userEvent.setup()
+    api((path) =>
+      path.endsWith('/topic')
+        ? reply({ detail: 'Channel is archived.' }, status)
+        : undefined,
+    )
+    mount()
+    await user.click(
+      await screen.findByRole('button', { name: 'Channel actions' }),
+    )
+    await user.click(screen.getByRole('menuitem', { name: 'Edit topic' }))
+    await user.click(screen.getByRole('button', { name: 'Save topic' }))
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'permissions changed',
+    )
+    expect(screen.queryByText(/name is already in use/)).not.toBeInTheDocument()
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  },
+)
+
+it('prevents repeated topic submissions and reconciles an uncertain write', async () => {
+  const user = userEvent.setup()
+  let rejectWrite: () => void = () => {}
+  const fetch = api((path) =>
+    path.endsWith('/topic')
+      ? new Promise((_resolve, reject) => {
+          rejectWrite = () => reject(new TypeError('offline'))
+        })
+      : undefined,
+  )
+  mount()
+  await user.click(
+    await screen.findByRole('button', { name: 'Channel actions' }),
+  )
+  await user.click(screen.getByRole('menuitem', { name: 'Edit topic' }))
+  await user.dblClick(screen.getByRole('button', { name: 'Save topic' }))
+  expect(
+    fetch.mock.calls.filter(([path]) => path.endsWith('/topic')),
+  ).toHaveLength(1)
+  expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled()
+  await act(async () => rejectWrite())
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'could not confirm the change',
+  )
+})
+
+it('loads Members through retry, handles an empty list and ignores a response after closing', async () => {
+  const user = userEvent.setup()
+  let calls = 0
+  let finish: (response: Response) => void = () => {}
+  let signal: AbortSignal | undefined
+  api((path, init) => {
+    if (!path.endsWith('/members')) return
+    calls += 1
+    if (calls === 1) return reply({}, 500)
+    signal = init?.signal as AbortSignal
+    if (calls === 2)
+      return reply({
+        channel: { id: 'general', name: 'General', visibility: 'public' },
+        current_user_id: 'ada',
+        members: [],
+      })
+    return new Promise((resolve) => {
+      finish = resolve
+    })
+  })
+  mount()
+  const openMembers = async () => {
+    await user.click(
+      await screen.findByRole('button', { name: 'Channel actions' }),
+    )
+    await user.click(screen.getByRole('menuitem', { name: 'Members' }))
+  }
+  await openMembers()
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'could not load channel members',
+  )
+  await user.click(screen.getByRole('button', { name: 'Try again' }))
+  expect(await screen.findByText('No members yet.')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Close' }))
+  await openMembers()
+  expect(screen.getByRole('status', { name: '' })).toHaveTextContent(
+    'Loading members',
+  )
+  await user.click(screen.getByRole('button', { name: 'Close' }))
+  expect(signal?.aborted).toBe(true)
+  await act(async () =>
+    finish(
+      reply({
+        channel: { id: 'general', name: 'General', visibility: 'public' },
+        current_user_id: 'ada',
+        members: [
+          {
+            user_id: 'private',
+            display_name: 'Late private name',
+            joined_at: '2026-10-19T00:00:00Z',
+          },
+        ],
+      }),
+    ),
+  )
+  expect(screen.queryByText('Late private name')).not.toBeInTheDocument()
 })
 
 it('shows duplicate validation without discarding the entered name', async () => {
@@ -227,11 +591,12 @@ it('hides management controls when the server denies management', async () => {
   )
   mount()
   await screen.findByRole('heading', { name: 'General' })
+  await userEvent.click(screen.getByRole('button', { name: 'Channel actions' }))
   expect(
-    screen.queryByRole('button', { name: 'Rename channel' }),
+    screen.queryByRole('menuitem', { name: 'Rename channel' }),
   ).not.toBeInTheDocument()
   expect(
-    screen.queryByRole('button', { name: 'Archive channel' }),
+    screen.queryByRole('menuitem', { name: 'Archive channel' }),
   ).not.toBeInTheDocument()
 })
 
@@ -287,16 +652,17 @@ it.each(['member', 'admin', 'owner'])(
         }),
       }),
     )
+    await user.click(screen.getByRole('button', { name: 'Channel actions' }))
     if (canManage)
       expect(
-        screen.getByRole('button', { name: 'Rename channel' }),
+        screen.getByRole('menuitem', { name: 'Rename channel' }),
       ).toBeVisible()
     else {
       expect(
-        screen.queryByRole('button', { name: 'Rename channel' }),
+        screen.queryByRole('menuitem', { name: 'Rename channel' }),
       ).not.toBeInTheDocument()
       expect(
-        screen.queryByRole('button', { name: 'Archive channel' }),
+        screen.queryByRole('menuitem', { name: 'Archive channel' }),
       ).not.toBeInTheDocument()
     }
   },
@@ -507,8 +873,9 @@ it('refreshes management permissions after a rejected rename', async () => {
   const user = userEvent.setup()
   mount()
   await user.click(
-    await screen.findByRole('button', { name: 'Rename channel' }),
+    await screen.findByRole('button', { name: 'Channel actions' }),
   )
+  await user.click(screen.getByRole('menuitem', { name: 'Rename channel' }))
   const dialog = screen.getByRole('dialog', { name: 'Rename channel' })
   await user.click(within(dialog).getByRole('button', { name: 'Save name' }))
   expect(await screen.findByRole('alert')).toHaveTextContent(

@@ -57,11 +57,11 @@ rate violations, `1003` for binary data, `1009` for oversized input, `1011` for 
 verification outage, `1013` for slow clients, or `1012` during manager shutdown.
 Pre-upgrade rejection is HTTP 403; browsers may surface it only as close `1006`.
 
-## Channel list updates (SCRUM-55)
+## Channel list updates (SCRUM-55, SCRUM-58)
 
-Create, rename and archive publish `channel.list_changed` only after the database
+Create, rename, topic updates and archive publish `channel.list_changed` only after the database
 transaction commits. The payload contains just `workspace_id`, with no channel ID,
-name, visibility or content. `broadcast_channel_list(workspace_id, channel_id)`
+name, topic, visibility or content. `broadcast_channel_list(workspace_id, channel_id)`
 checks each connected session again and uses `can_receive_channel_update` to read
 current workspace membership and channel visibility in a short database session.
 Public channels require workspace membership; private channels additionally require
@@ -81,6 +81,12 @@ aborts loads on workspace change, discards stale responses, and stops the client
 on unmount or loss of REST access. Mutations perform their own final refresh so a
 notification cannot overwrite pending form feedback. Session/access errors clear
 the displayed channel data.
+
+The header topic is reloaded from the channel REST response on these events,
+reconnect and focus. No topic text is sent in a WebSocket payload. The read-only
+Members dialog reloads its REST data when the selected channel is refreshed;
+closing it or changing channel aborts its request. Topic forms close when REST
+revokes management permission; channel access loss clears the header and dialogs.
 
 ## Connect the messaging feature
 

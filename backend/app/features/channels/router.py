@@ -23,6 +23,7 @@ from app.features.channels.schemas import (
     ChannelResponse,
     CreateChannelRequest,
     RenameChannelRequest,
+    UpdateChannelTopicRequest,
 )
 from app.features.workspaces.authorization import WorkspaceForbidden, WorkspaceNotFound
 
@@ -134,6 +135,26 @@ async def rename_channel(
 ) -> ChannelResponse:
     result = await run_in_threadpool(
         service.rename_channel, session, workspace_id, channel_id, user.id, body.name
+    )
+    await notify_viewers(request, result)
+    return result
+
+
+@router.patch(
+    "/{channel_id}/topic",
+    response_model=ChannelResponse,
+    dependencies=[Depends(require_same_origin)],
+)
+async def update_topic(
+    workspace_id: UUID,
+    channel_id: UUID,
+    body: UpdateChannelTopicRequest,
+    user: CurrentUser,
+    session: DatabaseSession,
+    request: Request,
+) -> ChannelResponse:
+    result = await run_in_threadpool(
+        service.update_topic, session, workspace_id, channel_id, user.id, body.topic
     )
     await notify_viewers(request, result)
     return result
