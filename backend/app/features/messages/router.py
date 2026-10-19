@@ -1,0 +1,66 @@
+import logging
+from typing import Annotated
+from uuid import UUID
+
+from fastapi import APIRouter, Depends, Query, Request
+from starlette.concurrency import run_in_threadpool
+
+from app.core.csrf import require_same_origin
+from app.core.identity import get_current_user
+from app.features.channels.router import ChannelRoute, CurrentUser, DatabaseSession
+from app.features.messages import service
+from app.features.messages.schemas import (
+    MessagePage,
+    MessageResponse,
+    SendMessageRequest,
+)
+
+logger = logging.getLogger(__name__)
+router = APIRouter(
+    prefix="/workspaces/{workspace_id}/channels/{channel_id}/messages",
+    tags=["messages"],
+    route_class=ChannelRoute,
+    dependencies=[Depends(get_current_user)],
+)
+
+
+@router.get("", response_model=MessagePage)
+def list_messages(
+    workspace_id: UUID,
+    channel_id: UUID,
+    user: CurrentUser,
+    session: DatabaseSession,
+    before: UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> MessagePage:
+    return service.list_messages(
+        session, workspace_id, channel_id, user.id, before, limit
+    )
+
+
+@router.post(
+    "",
+    status_code=201,
+    response_model=MessageResponse,
+    dependencies=[Depends(require_same_origin)],
+)
+async def send_message(
+    workspace_id: UUID,
+    channel_id: UUID,
+    body: SendMessageRequest,
+    user: CurrentUser,
+    session: DatabaseSession,
+    request: Request,
+) -> MessageResponse:
+    result, created = await run_in_threadpool(
+        service.send_message, session, workspace_id, channel_id, user.id, body
+    )
+    if created:
+        try:
+            await request.app.state.realtime.broadcast(
+                channel_id, "message.created", result.model_dump(mode="json")
+            )
+        except Exception:
+            # Delivery is best effort; retrying a committed write must not duplicate it.
+            logger.exception("Message notification failed after commit.")
+    return result

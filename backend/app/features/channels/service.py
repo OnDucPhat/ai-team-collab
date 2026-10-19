@@ -222,3 +222,23 @@ def can_receive_channel_update(
             )
             is not None
         )
+
+
+def can_access_channel(user_id: uuid.UUID, channel_id: uuid.UUID) -> bool:
+    with Session(get_engine()) as session:
+        return (
+            session.scalar(
+                select(Channel.id)
+                .join(
+                    WorkspaceMember,
+                    WorkspaceMember.workspace_id == Channel.workspace_id,
+                )
+                .where(
+                    Channel.id == channel_id,
+                    Channel.archived_at.is_(None),
+                    WorkspaceMember.user_id == user_id,
+                    visible_to(user_id),
+                )
+            )
+            is not None
+        )
