@@ -20,12 +20,38 @@ and 20-second protocol ping interval/timeout. Rebuild containers after updating
 dependencies. Continue using one API worker for the in-memory room manager.
 
 The reusable browser client reconnects with bounded backoff and restores its
-selected room. Channel authorization defaults to denying access until the channel
-feature supplies its shared REST membership check; no chat UI or channel schema
-is introduced here. See [the protocol and integration guide](docs/guides/websocket.md).
+selected room. Channels refresh their sidebar on authorized `channel.list_changed`
+events and reconnect. Message-room authorization still defaults to deny until the
+messaging integration supplies its membership adapter.
+See [the protocol and integration guide](docs/guides/websocket.md).
 The existing production smoke command now also checks WebSocket upgrade, origin
 rejection, reconnect and logout revocation through Caddy. Its temporary services
 use a private Docker bridge so the same check runs on Linux and Docker Desktop.
+
+## Channel management (SCRUM-55)
+
+Opening a workspace from the directory, switcher or default-workspace login lands
+on `/app/workspaces/:workspaceId/channels`; selecting a channel appends its ID.
+The sidebar lists active public channels and private channels the viewer belongs
+to. Every workspace member can create a public channel; only admins and owners
+can create private channels. Only a current admin or owner can rename/archive a
+channel they can see. Creation gives no special management rights, and workspace
+role never bypasses private membership. **View members** keeps its own `/members`
+route, with a link back to Channels.
+
+Channel names are unique without regard to case in a workspace, including archived
+channels. Archiving asks for confirmation, hides the channel and preserves its
+history and membership. Restore, discovery/join, channel-member management and
+messaging remain separate stories. The page supports loading/retry, session and
+permission changes, and clearly distinguishes a saved change from a failed refresh
+or an unconfirmed write.
+
+This extends PR #31's create/list API with member creation, default public
+visibility, duplicate-name checks, detail, rename, archive and `can_manage`.
+There is no new migration: revision `0008` already contains the required columns.
+Existing duplicate names are preserved. See the
+[backend contract](backend/README.md#channels-scrum-55) and
+[WebSocket guide](docs/guides/websocket.md#channel-list-updates-scrum-55).
 
 Read [AGENTS.md](AGENTS.md) before you change the frontend. It lists the frontend
 rules for structure, styling, tests, and Git workflow, for people and for AI coding

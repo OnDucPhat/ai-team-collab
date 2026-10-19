@@ -8,13 +8,12 @@ from typing import Annotated, Literal
 from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
 
 
-class CreateChannelRequest(BaseModel):
+class RenameChannelRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: Annotated[
         str, StringConstraints(strip_whitespace=True, min_length=1, max_length=100)
     ]
-    visibility: Literal["public", "private"]
 
     @field_validator("name", mode="before")
     @classmethod
@@ -27,6 +26,10 @@ class CreateChannelRequest(BaseModel):
         return value
 
 
+class CreateChannelRequest(RenameChannelRequest):
+    visibility: Literal["public", "private"] = "public"
+
+
 class ChannelResponse(BaseModel):
     id: uuid.UUID
     workspace_id: uuid.UUID
@@ -35,3 +38,4 @@ class ChannelResponse(BaseModel):
     created_by: uuid.UUID
     created_at: datetime
     archived_at: datetime | None
+    can_manage: bool

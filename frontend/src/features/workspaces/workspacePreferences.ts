@@ -1,7 +1,7 @@
 import { WorkspaceRequestError } from './workspacesApi'
 
 export function workspacePath(id: string) {
-  return `/app/workspaces/${encodeURIComponent(id)}/members`
+  return `/app/workspaces/${encodeURIComponent(id)}/channels`
 }
 
 async function preference(init: RequestInit): Promise<string | null> {

@@ -44,6 +44,7 @@ Server events:
 | `pong` | `{}`; response to application heartbeat |
 | `channel.joined` | `{channel_id}`; authorized room subscription |
 | `channel.left` | `{channel_id}`; unsubscribed, including access revoked before delivery |
+| `channel.list_changed` | `{workspace_id}`; refetch the workspace's visible active channels over REST |
 | `error` | `{code: "invalid_frame"}` or `{code: "channel_unavailable", channel_id}` |
 | `message.created`, `message.updated`, `message.deleted` | Server-owned message payload, with authoritative `channel_id` added by the manager |
 
@@ -56,10 +57,35 @@ rate violations, `1003` for binary data, `1009` for oversized input, `1011` for 
 verification outage, `1013` for slow clients, or `1012` during manager shutdown.
 Pre-upgrade rejection is HTTP 403; browsers may surface it only as close `1006`.
 
-## Connect the channel and messaging features
+## Channel list updates (SCRUM-55)
 
-Channel creation, visibility-scoped listing and the channel tables are now in the
-merged baseline. The room membership authorization adapter is not yet connected,
+Create, rename and archive publish `channel.list_changed` only after the database
+transaction commits. The payload contains just `workspace_id`, with no channel ID,
+name, visibility or content. `broadcast_channel_list(workspace_id, channel_id)`
+checks each connected session again and uses `can_receive_channel_update` to read
+current workspace membership and channel visibility in a short database session.
+Public channels require workspace membership; private channels additionally require
+channel membership, even for admins/owners. The check includes archived channels
+so viewers receive the event that removes one from their sidebar. The channel ID
+is used for server authorization only. This notification needs no room subscription
+and grants no permission to read messages or join a room.
+
+Delivery is best effort. Notification failures after commit are logged without
+changing a successful REST response; reconnect/focus/manual refresh recover current
+state. Authorization is checked immediately before each send; an event already in
+transit cannot be recalled after concurrent revocation.
+
+`ChannelsPage` owns a client for its mounted workspace. It reloads REST data on
+`onReady` (including reconnect) and matching `channel.list_changed` events. It
+aborts loads on workspace change, discards stale responses, and stops the client
+on unmount or loss of REST access. Mutations perform their own final refresh so a
+notification cannot overwrite pending form feedback. Session/access errors clear
+the displayed channel data.
+
+## Connect the messaging feature
+
+Channel CRUD and list notifications use the shared REST visibility rules. The
+message-room membership authorization adapter is not yet connected,
 so the default `deny_channel_access` still refuses every room join. Authentication,
 heartbeat and reconnect remain usable. Tests inject a guard only inside test
 application instances.
@@ -107,9 +133,8 @@ closes stop retries. A ten-second ready deadline and 20-second application heart
 detect stalled connections. The currently selected room is rejoined after ready;
 commands from the disconnected period are not queued or replayed.
 
-No socket is opened by the landing page or workspace directory: channel/message UI
-integration belongs to those features. Existing screens keep their current loading
-and refresh behavior.
+No socket is opened by the landing page or workspace directory. The Channels page
+uses list notifications only; it does not call `setChannel` or render a chat UI.
 
 ## Deployment and checks
 
@@ -128,7 +153,9 @@ transport.
 Run the normal checks documented in AGENTS.md. Backend socket tests include a real
 login/logout database case when `TEST_DATABASE_URL` points at disposable PostgreSQL.
 Frontend tests exercise backoff, room restoration, lifecycle cleanup and upgrades
-through the actual Vite proxy. The production smoke script uses the built backend
+through the actual Vite proxy, plus sidebar refresh on events/reconnect and ignored
+responses after workspace changes. Channel tests cover notification isolation,
+archive visibility and revoked sessions. The production smoke script uses the built backend
 image and Caddy to verify authenticated connect, reconnect, foreign-Origin rejection
 and logout revocation, alongside the existing HTTP checks. Never use a shared or
 production database for these tests. Smoke services use a private Docker bridge
