@@ -88,21 +88,16 @@ Members dialog reloads its REST data when the selected channel is refreshed;
 closing it or changing channel aborts its request. Topic forms close when REST
 revokes management permission; channel access loss clears the header and dialogs.
 
-## Connect the messaging feature
+## Text messaging (SCRUM-63)
 
-Channel CRUD and list notifications use the shared REST visibility rules. The
-message-room membership authorization adapter is not yet connected,
-so the default `deny_channel_access` still refuses every room join. Authentication,
-heartbeat and reconnect remain usable. Tests inject a guard only inside test
-application instances.
+`create_app` connects rooms to `can_access_channel`, which reads current workspace
+membership, active channel status and the shared REST visibility predicate in a
+short database session. Public channels allow workspace members; private channels
+require channel membership, including for owners/admins. The standalone manager
+still defaults to deny when no adapter is supplied. Joins and each delivery recheck
+access; revoked viewers receive `channel.left` instead of message content.
 
-To enable room subscriptions, pass the shared synchronous authorization adapter to
-`create_app(channel_access=can_access_channel)`. Its signature is
-`(user_id: UUID, channel_id: UUID) -> bool`; it must read current membership using a
-short database session and return false for inaccessible or nonexistent channels.
-Enforce the same `channel_members` and workspace-membership rules as REST
-(ADR-0003). The manager runs this check in a worker thread on joins and deliveries.
-Do not replace it with an allow-all callback or cached membership list.
+See [text messaging](text-messaging.md) for the HTTP contract and migration evidence.
 
 After a message transaction successfully commits, publish from the application's
 event loop:
@@ -133,14 +128,18 @@ REST data after every connection; `onEvent` receives server channel/message even
 There is no public arbitrary-send method. The client derives `/ws` from the page's
 origin and never reads cookies or accepts an external server URL.
 
-Reconnect uses exponential backoff with jitter (initial 0.5–1 second, capped at
-15–30 seconds), at most eight retries without reaching ready. Authentication/policy
+Reconnect uses exponential backoff with jitter (initial 0.5â€“1 second, capped at
+15â€“30 seconds), at most eight retries without reaching ready. Authentication/policy
 closes stop retries. A ten-second ready deadline and 20-second application heartbeat
 detect stalled connections. The currently selected room is rejoined after ready;
 commands from the disconnected period are not queued or replayed.
 
 No socket is opened by the landing page or workspace directory. The Channels page
-uses list notifications only; it does not call `setChannel` or render a chat UI.
+owns its list-notification client; the selected MessageThread owns a room client.
+Both stop on unmount/access loss. This consumes two of the five connections per
+user per process while viewing a conversation. The app layer composes the features.
+MessageThread refreshes history after `channel.joined`, including reconnects, to
+close the snapshot/subscription gap, and reconciles messages by authoritative ID.
 
 ## Deployment and checks
 

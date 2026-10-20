@@ -33,6 +33,7 @@ export type ChannelsPageProps = {
   workspaceId: string
   channelId?: string
   loadWorkspace: (signal: AbortSignal) => Promise<ChannelWorkspace>
+  Conversation?: ComponentType<{ workspaceId: string; channelId: string }>
   Switcher: ComponentType<{
     workspace: { id: string; name: string }
     onUnauthorized: () => void
@@ -50,6 +51,7 @@ export function ChannelsPage({
   channelId,
   loadWorkspace,
   Switcher,
+  Conversation,
 }: ChannelsPageProps) {
   const navigate = useNavigate()
   const [workspace, setWorkspace] = useState<ChannelWorkspace | null>(null)
@@ -323,7 +325,7 @@ export function ChannelsPage({
         setDialogError(
           mode === 'topic'
             ? 'Use up to 250 characters without line breaks or control characters.'
-            : 'Use 1–100 characters without tabs, newlines or control characters.',
+            : 'Use 1â€“100 characters without tabs, newlines or control characters.',
         )
         await refresh('', '', signal)
         return
@@ -408,7 +410,7 @@ export function ChannelsPage({
           aria-label="Channel updates"
           className="mb-4 text-sm text-muted"
         >
-          {state === 'loading' ? 'Loading channels…' : notice}
+          {state === 'loading' ? 'Loading channelsâ€¦' : notice}
         </p>
         {error && (
           <p
@@ -504,14 +506,23 @@ export function ChannelsPage({
               className="min-w-0 p-6 sm:p-8 md:min-h-80"
             >
               {selected ? (
-                <ChannelHeader
-                  key={`${selected.id}:${selected.can_manage}`}
-                  channel={selected}
-                  pending={pending}
-                  onAction={(action, trigger) =>
-                    open(action, trigger, selected)
-                  }
-                />
+                <>
+                  <ChannelHeader
+                    key={`${selected.id}:${selected.can_manage}`}
+                    channel={selected}
+                    pending={pending}
+                    onAction={(action, trigger) =>
+                      open(action, trigger, selected)
+                    }
+                  />
+                  {Conversation && (
+                    <Conversation
+                      key={selected.id}
+                      workspaceId={workspaceId}
+                      channelId={selected.id}
+                    />
+                  )}
+                </>
               ) : (
                 <>
                   <h2 className="font-display text-2xl font-bold">

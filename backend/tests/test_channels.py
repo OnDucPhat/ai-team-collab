@@ -1014,6 +1014,23 @@ def members_url(workspace_id, channel_id):
     return f"/workspaces/{workspace_id}/channels/{channel_id}/members"
 
 
+@requires_database
+def test_discovery_returns_current_topic(channel_client):
+    client, _, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id, "general", "public")
+    assert (
+        client.patch(
+            f"/workspaces/{workspace_id}/channels/{channel['id']}/topic",
+            json={"topic": "Current topic"},
+            headers=ORIGIN,
+        ).status_code
+        == 200
+    )
+    response = client.get(discover_url(workspace_id))
+    assert response.status_code == 200
+    assert response.json()[0]["topic"] == "Current topic"
+
+
 def discover_url(workspace_id):
     return f"/workspaces/{workspace_id}/channels/discover"
 
@@ -1173,14 +1190,20 @@ def test_add_member_to_private_channel_requires_visibility(channel_client):
     url = members_url(workspace_id, channel["id"])
 
     act_as(app, ids["bob"])
-    assert client.post(
-        url, json={"user_id": str(ids["carol"])}, headers=ORIGIN
-    ).status_code == 404
+    assert (
+        client.post(
+            url, json={"user_id": str(ids["carol"])}, headers=ORIGIN
+        ).status_code
+        == 404
+    )
 
     act_as(app, ids["alice"])
-    assert client.post(
-        url, json={"user_id": str(ids["carol"])}, headers=ORIGIN
-    ).status_code == 201
+    assert (
+        client.post(
+            url, json={"user_id": str(ids["carol"])}, headers=ORIGIN
+        ).status_code
+        == 201
+    )
 
 
 @requires_database
@@ -1267,9 +1290,12 @@ def test_leave_channel_removes_self(channel_client):
     response = client.delete(f"{url}/me", headers=ORIGIN)
     assert response.status_code == 204
     with Session(get_engine()) as session:
-        assert session.get(
-            ChannelMember, (uuid.UUID(channel["id"]), workspace_id, ids["carol"])
-        ) is None
+        assert (
+            session.get(
+                ChannelMember, (uuid.UUID(channel["id"]), workspace_id, ids["carol"])
+            )
+            is None
+        )
 
 
 @requires_database
@@ -1409,9 +1435,12 @@ def test_join_public_channel_adds_membership(channel_client):
     assert response.status_code == 201
     assert response.json()["user_id"] == str(ids["carol"])
     with Session(get_engine()) as session:
-        assert session.get(
-            ChannelMember, (uuid.UUID(general["id"]), workspace_id, ids["carol"])
-        ) is not None
+        assert (
+            session.get(
+                ChannelMember, (uuid.UUID(general["id"]), workspace_id, ids["carol"])
+            )
+            is not None
+        )
 
 
 @requires_database
@@ -1422,9 +1451,12 @@ def test_join_private_channel_returns_404(channel_client):
     response = client.post(join_url(workspace_id, secret["id"]), headers=ORIGIN)
     assert response.status_code == 404
     with Session(get_engine()) as session:
-        assert session.get(
-            ChannelMember, (uuid.UUID(secret["id"]), workspace_id, ids["carol"])
-        ) is None
+        assert (
+            session.get(
+                ChannelMember, (uuid.UUID(secret["id"]), workspace_id, ids["carol"])
+            )
+            is None
+        )
 
 
 @requires_database
@@ -1432,12 +1464,14 @@ def test_join_when_already_member_conflicts(channel_client):
     client, app, ids, workspace_id = channel_client
     general = make_channel(client, workspace_id, "general", "public")
     act_as(app, ids["carol"])
-    assert client.post(
-        join_url(workspace_id, general["id"]), headers=ORIGIN
-    ).status_code == 201
-    assert client.post(
-        join_url(workspace_id, general["id"]), headers=ORIGIN
-    ).status_code == 409
+    assert (
+        client.post(join_url(workspace_id, general["id"]), headers=ORIGIN).status_code
+        == 201
+    )
+    assert (
+        client.post(join_url(workspace_id, general["id"]), headers=ORIGIN).status_code
+        == 409
+    )
 
 
 @requires_database
@@ -1445,17 +1479,19 @@ def test_join_requires_workspace_membership(channel_client):
     client, app, ids, workspace_id = channel_client
     general = make_channel(client, workspace_id, "general", "public")
     act_as(app, ids["dave"])
-    assert client.post(
-        join_url(workspace_id, general["id"]), headers=ORIGIN
-    ).status_code == 404
+    assert (
+        client.post(join_url(workspace_id, general["id"]), headers=ORIGIN).status_code
+        == 404
+    )
 
 
 @requires_database
 def test_join_unknown_channel_returns_404(channel_client):
     client, _, _, workspace_id = channel_client
-    assert client.post(
-        join_url(workspace_id, uuid.uuid4()), headers=ORIGIN
-    ).status_code == 404
+    assert (
+        client.post(join_url(workspace_id, uuid.uuid4()), headers=ORIGIN).status_code
+        == 404
+    )
 
 
 @requires_database
@@ -1470,9 +1506,12 @@ def test_join_rejects_untrusted_origin(channel_client, origin):
     )
     assert response.status_code == 403
     with Session(get_engine()) as session:
-        assert session.get(
-            ChannelMember, (uuid.UUID(general["id"]), workspace_id, ids["carol"])
-        ) is None
+        assert (
+            session.get(
+                ChannelMember, (uuid.UUID(general["id"]), workspace_id, ids["carol"])
+            )
+            is None
+        )
 
 
 @requires_database
@@ -1486,9 +1525,12 @@ def test_remove_member_rejects_self_removal(channel_client):
     )
     assert response.status_code == 403
     with Session(get_engine()) as session:
-        assert session.get(
-            ChannelMember, (uuid.UUID(secret["id"]), workspace_id, ids["alice"])
-        ) is not None
+        assert (
+            session.get(
+                ChannelMember, (uuid.UUID(secret["id"]), workspace_id, ids["alice"])
+            )
+            is not None
+        )
 
 
 @requires_database

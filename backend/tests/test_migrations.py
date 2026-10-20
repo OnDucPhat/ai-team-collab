@@ -139,7 +139,7 @@ def test_topic_upgrade_preserves_legacy_channel_reads_and_writes(monkeypatch):
         "VALUES (:channel, :workspace, :name, 'public', :user)"
     )
     try:
-        command.upgrade(config, "0008")
+        command.upgrade(config, "0009")
         with engine.begin() as connection:
             connection.execute(
                 text(
@@ -191,7 +191,7 @@ def test_topic_upgrade_preserves_legacy_channel_reads_and_writes(monkeypatch):
                 )
                 is None
             )
-        command.downgrade(config, "0008")
+        command.downgrade(config, "0009")
         with engine.connect() as connection:
             assert connection.scalar(text("SELECT count(*) FROM channels")) == 2
     finally:

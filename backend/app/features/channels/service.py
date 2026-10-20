@@ -255,6 +255,26 @@ def can_receive_channel_update(
         )
 
 
+def can_access_channel(user_id: uuid.UUID, channel_id: uuid.UUID) -> bool:
+    with Session(get_engine()) as session:
+        return (
+            session.scalar(
+                select(Channel.id)
+                .join(
+                    WorkspaceMember,
+                    WorkspaceMember.workspace_id == Channel.workspace_id,
+                )
+                .where(
+                    Channel.id == channel_id,
+                    Channel.archived_at.is_(None),
+                    WorkspaceMember.user_id == user_id,
+                    visible_to(user_id),
+                )
+            )
+            is not None
+        )
+
+
 def member_response(member: ChannelMember, display_name: str) -> ChannelMemberResponse:
     return ChannelMemberResponse(
         user_id=member.user_id, display_name=display_name, joined_at=member.joined_at
@@ -419,6 +439,7 @@ def discover_channels(
                 id=channel.id,
                 workspace_id=channel.workspace_id,
                 name=channel.name,
+                topic=channel.topic,
                 visibility=channel.visibility,
                 created_by=channel.created_by,
                 created_at=channel.created_at,

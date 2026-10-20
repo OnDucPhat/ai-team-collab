@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from app.core.identity import AuthenticatedUser
-from app.core.realtime import ConnectionManager
+from app.core.realtime import ConnectionManager, deny_channel_access
 from app.features.auth import session
 from app.features.realtime import router
 from app.main import create_app
@@ -22,7 +22,7 @@ def socket_client(monkeypatch):
     monkeypatch.setattr(
         session, "_verified_identity", lambda *_: AuthenticatedUser(user_id)
     )
-    app = create_app()
+    app = create_app(channel_access=deny_channel_access)
     with TestClient(app) as client:
         client.cookies.set("session", session.create_session_token(user_id, 0))
         yield client, app
@@ -60,7 +60,7 @@ def test_connect_ping_disconnect_and_reconnect(socket_client):
     assert app.state.realtime.connection_count == 0
 
 
-def test_rooms_deny_access_until_channel_contract_is_connected(socket_client):
+def test_explicit_deny_adapter_refuses_rooms(socket_client):
     client, _ = socket_client
     with client.websocket_connect("/ws", headers=ORIGIN) as socket:
         socket.receive_json()

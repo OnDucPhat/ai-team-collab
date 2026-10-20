@@ -19,6 +19,7 @@ vi.mock('@/lib/realtime', () => ({
       sockets.options.push(options)
     }
     start() {}
+    setChannel() {}
     stop() {
       sockets.stop()
     }
@@ -78,6 +79,8 @@ function api(
   const fetch = vi.fn(async (path: string, init?: RequestInit) => {
     const result = handler?.(path, init)
     if (result) return result
+    if (path.endsWith('/messages'))
+      return reply({ items: [], next_before: null })
     if (path === '/workspaces') return reply([channelWorkspaceFixture])
     if (path === '/workspaces/default') return reply({ workspace_id: 'team' })
     if (path === base) return reply(channelFixtures)
@@ -285,10 +288,13 @@ it('renames a channel and receives sidebar updates from another session', async 
   expect(await screen.findByRole('heading', { name: 'Design' })).toBeVisible()
   channel = { ...channel, name: 'Updated elsewhere' }
   act(() =>
-    sockets.options.at(-1)?.onEvent?.({
-      type: 'channel.list_changed',
-      payload: { workspace_id: 'team' },
-    }),
+    sockets.options
+      .filter((options) => options.onReady)
+      .at(-1)
+      ?.onEvent?.({
+        type: 'channel.list_changed',
+        payload: { workspace_id: 'team' },
+      }),
   )
   expect(
     await screen.findByRole('heading', { name: 'Updated elsewhere' }),
@@ -408,17 +414,19 @@ it('refreshes topic changes on events and reconnect and closes an editor after p
   await screen.findByText('No topic yet.')
   topic = 'From another session'
   act(() =>
-    sockets.options.at(-1)?.onEvent?.({
-      type: 'channel.list_changed',
-      payload: { workspace_id: 'team' },
-    }),
+    sockets.options
+      .find((options) => options.onReady)
+      ?.onEvent?.({
+        type: 'channel.list_changed',
+        payload: { workspace_id: 'team' },
+      }),
   )
   expect(await screen.findByText(topic)).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Channel actions' }))
   await user.click(screen.getByRole('menuitem', { name: 'Edit topic' }))
   canManage = false
   topic = 'Latest topic'
-  act(() => sockets.options.at(-1)?.onReady?.())
+  act(() => sockets.options.find((options) => options.onReady)?.onReady?.())
   expect(await screen.findByText(topic)).toBeVisible()
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   await user.click(screen.getByRole('button', { name: 'Channel actions' }))
@@ -611,6 +619,8 @@ it.each(['member', 'admin', 'owner'])(
       can_manage: canManage,
     }
     const fetch = api((path, init) => {
+      if (path.endsWith('/messages'))
+        return reply({ items: [], next_before: null })
       if (path === '/workspaces')
         return reply([{ ...channelWorkspaceFixture, role }])
       if (path === base && init?.method === 'POST') {
@@ -684,7 +694,12 @@ it('does not silently create a public channel when private creation permission i
   await user.type(within(dialog).getByLabelText('Channel name'), 'Secret')
   await user.click(within(dialog).getByRole('radio', { name: 'Private' }))
   role = 'member'
-  act(() => sockets.options.at(-1)?.onReady?.())
+  act(() =>
+    sockets.options
+      .filter((options) => options.onReady)
+      .at(-1)
+      ?.onReady?.(),
+  )
   await waitFor(() =>
     expect(
       within(dialog).getByRole('radio', { name: 'Private' }),
@@ -709,7 +724,12 @@ it.each([401, 404])(
     mount()
     await screen.findByRole('heading', { name: 'General' })
     lost = true
-    act(() => sockets.options.at(-1)?.onReady?.())
+    act(() =>
+      sockets.options
+        .filter((options) => options.onReady)
+        .at(-1)
+        ?.onReady?.(),
+    )
     await waitFor(() =>
       expect(
         screen.queryByRole('link', { name: 'General' }),
@@ -801,6 +821,8 @@ it('discards a late response after switching workspaces', async () => {
     resolve = done
   })
   api((path, init) => {
+    if (path.endsWith('/messages'))
+      return reply({ items: [], next_before: null })
     if (path === '/workspaces')
       return reply([
         channelWorkspaceFixture,
@@ -838,25 +860,36 @@ it('removes a remotely archived channel and reloads after reconnect', async () =
   await screen.findByRole('heading', { name: 'General' })
   const calls = fetch.mock.calls.length
   act(() =>
-    sockets.options.at(-1)?.onEvent?.({
-      type: 'channel.list_changed',
-      payload: { workspace_id: 'unrelated' },
-    }),
+    sockets.options
+      .filter((options) => options.onReady)
+      .at(-1)
+      ?.onEvent?.({
+        type: 'channel.list_changed',
+        payload: { workspace_id: 'unrelated' },
+      }),
   )
   expect(fetch.mock.calls).toHaveLength(calls)
   archived = true
   act(() =>
-    sockets.options.at(-1)?.onEvent?.({
-      type: 'channel.list_changed',
-      payload: { workspace_id: 'team' },
-    }),
+    sockets.options
+      .filter((options) => options.onReady)
+      .at(-1)
+      ?.onEvent?.({
+        type: 'channel.list_changed',
+        payload: { workspace_id: 'team' },
+      }),
   )
   expect(await screen.findByText('No channels yet.')).toBeVisible()
   expect(
     screen.queryByRole('button', { name: 'Rename channel' }),
   ).not.toBeInTheDocument()
   archived = false
-  act(() => sockets.options.at(-1)?.onReady?.())
+  act(() =>
+    sockets.options
+      .filter((options) => options.onReady)
+      .at(-1)
+      ?.onReady?.(),
+  )
   expect(await screen.findByRole('heading', { name: 'General' })).toBeVisible()
 })
 
@@ -905,7 +938,12 @@ it('rechecks access when the socket closes and ignores a late write after sessio
   await user.type(within(dialog).getByLabelText('Channel name'), 'New')
   await user.click(within(dialog).getByRole('button', { name: 'Create' }))
   expired = true
-  act(() => sockets.options.at(-1)?.onState?.('closed'))
+  act(() =>
+    sockets.options
+      .filter((options) => options.onReady)
+      .at(-1)
+      ?.onState?.('closed'),
+  )
   expect(await screen.findByRole('link', { name: 'Sign in' })).toBeVisible()
   expired = false
   await act(async () =>
