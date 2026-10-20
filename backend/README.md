@@ -610,7 +610,9 @@ detail, rename, archive and management capabilities (SCRUM-55), plus channel-mem
 management (SCRUM-57) and public-channel discovery and self-join (SCRUM-61). No
 migration is required beyond revision `0008`; existing duplicate names are retained
 unchanged, while new collisions are rejected. The composite membership foreign keys
-and RLS remain. Changing visibility, restore, topic/category and messaging belong to
+and RLS remain. [Channel categories](../docs/guides/channel-categories.md) add shared
+category/sort metadata through a separate authorized organization endpoint.
+Changing visibility, restore, topic and messaging belong to
 separate stories.
 
 After each successful channel metadata write (create, rename, archive) commits, the

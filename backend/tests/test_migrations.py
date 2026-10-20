@@ -125,6 +125,73 @@ def test_models_match_the_migrations(migrated_engine):
 
 
 @requires_database
+def test_category_expansion_supports_legacy_channel_writes(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+    config = alembic_config()
+    engine = create_engine(database_url())
+    user, workspace, channel = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    values = {"u": user, "w": workspace, "c": channel}
+    try:
+        command.upgrade(config, "0008")
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO users (id,email,password_hash,display_name) "
+                    "VALUES (:u,'legacy@example.com','hash','Legacy')"
+                ),
+                values,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO workspaces (id,name,created_by) "
+                    "VALUES (:w,'Legacy',:u)"
+                ),
+                values,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO channels (id,workspace_id,name,visibility,created_by) "
+                    "VALUES (:c,:w,'Before','public',:u)"
+                ),
+                values,
+            )
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            row = connection.execute(
+                text("SELECT category,sort FROM channels WHERE id=:c"), values
+            ).one()
+            assert tuple(row) == (None, 0)
+            connection.execute(
+                text("UPDATE channels SET category='Work',sort=7 WHERE id=:c"), values
+            )
+            connection.execute(
+                text(
+                    "UPDATE channels SET name='Legacy rename',archived_at=now() "
+                    "WHERE id=:c"
+                ),
+                values,
+            )
+            row = connection.execute(
+                text("SELECT category,sort FROM channels WHERE id=:c"), values
+            ).one()
+            assert tuple(row) == ("Work", 7)
+            connection.execute(
+                text(
+                    "INSERT INTO channels (workspace_id,name,visibility,created_by) "
+                    "VALUES (:w,'After','public',:u)"
+                ),
+                values,
+            )
+            row = connection.execute(
+                text("SELECT category,sort FROM channels WHERE name='After'")
+            ).one()
+            assert tuple(row) == (None, 0)
+    finally:
+        engine.dispose()
+        command.downgrade(config, "base")
+
+
+@requires_database
 def test_downgrade_removes_users(monkeypatch):
     monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
     config = alembic_config()

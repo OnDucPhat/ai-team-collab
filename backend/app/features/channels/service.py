@@ -58,6 +58,8 @@ def channel_response(channel: Channel, role: str) -> ChannelResponse:
         id=channel.id,
         workspace_id=channel.workspace_id,
         name=channel.name,
+        category=channel.category,
+        sort=channel.sort,
         visibility=channel.visibility,
         created_by=channel.created_by,
         created_at=channel.created_at,
@@ -151,9 +153,19 @@ def list_channels(
                 Channel.archived_at.is_(None),
                 visible_to(user_id),
             )
-            .order_by(Channel.created_at.desc(), Channel.id.desc())
+            .order_by(Channel.sort, Channel.created_at.desc(), Channel.id.desc())
+        ).all()
+        # Sort only the visible projection. Category names and relative positions
+        # must never be derived from channels this viewer cannot access.
+        ordered = sorted(
+            channels,
+            key=lambda channel: (
+                channel.category is None,
+                (channel.category or "").casefold(),
+                channel.category or "",
+            ),
         )
-        return [channel_response(channel, role) for channel in channels]
+        return [channel_response(channel, role) for channel in ordered]
 
 
 def get_channel(
@@ -186,6 +198,31 @@ def rename_channel(
             require_available_name(session, workspace_id, name, channel.id)
             channel.name = name
             session.flush()
+        return channel_response(channel, role)
+
+
+def organize_channel(
+    session: Session,
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    user_id: uuid.UUID,
+    category: str | None,
+    sort: int,
+) -> ChannelResponse:
+    with transaction(session):
+        channel, role = require_channel(
+            session,
+            workspace_id,
+            channel_id,
+            user_id,
+            include_archived=True,
+            manage=True,
+        )
+        if channel.archived_at:
+            raise HTTPException(409, "Channel is archived.")
+        channel.category = category
+        channel.sort = sort
+        session.flush()
         return channel_response(channel, role)
 
 
@@ -395,6 +432,8 @@ def discover_channels(
                 id=channel.id,
                 workspace_id=channel.workspace_id,
                 name=channel.name,
+                category=channel.category,
+                sort=channel.sort,
                 visibility=channel.visibility,
                 created_by=channel.created_by,
                 created_at=channel.created_at,

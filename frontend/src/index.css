@@ -1,6 +1,8 @@
 @import 'tailwindcss';
 
 @theme {
+  --spacing-channel-dialog: min(32rem, calc(100vw - 3rem));
+  --spacing-channel-dialog-max-height: 90dvh;
   --color-profile-surface: #ffffff;
   --color-profile-subtle: #f0f1ed;
   --color-profile-danger: #b42318;

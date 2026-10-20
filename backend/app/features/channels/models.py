@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Integer,
     String,
     UniqueConstraint,
     Uuid,
@@ -24,6 +25,7 @@ class Channel(Base):
     __table_args__ = (
         CheckConstraint("length(trim(name)) > 0", name="name_not_blank"),
         CheckConstraint("visibility IN ('public', 'private')", name="visibility_valid"),
+        CheckConstraint("sort >= 0", name="sort_nonnegative"),
         # A composite foreign key from channel_members points here, so (id,
         # workspace_id) needs a unique key even though id alone is the primary key.
         UniqueConstraint("id", "workspace_id", name="uq_channels_id_workspace_id"),
@@ -36,6 +38,8 @@ class Channel(Base):
         ForeignKey("workspaces.id", ondelete="CASCADE")
     )
     name: Mapped[str] = mapped_column(String(100))
+    category: Mapped[str | None] = mapped_column(String(100), nullable=True)
+    sort: Mapped[int] = mapped_column(Integer, server_default=text("0"))
     visibility: Mapped[str] = mapped_column(String(10))
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(

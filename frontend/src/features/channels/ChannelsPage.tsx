@@ -7,15 +7,17 @@ import {
 } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Button } from '@/components/Button'
-import { cn } from '@/lib/cn'
 import { RealtimeClient } from '@/lib/realtime'
 import { ChannelDialog } from './components/ChannelDialog'
+import { ChannelOrganizationDialog } from './components/ChannelOrganizationDialog'
+import { ChannelSidebar } from './components/ChannelSidebar'
 import {
   archiveChannel,
   ChannelRequestError,
   channelsPath,
   createChannel,
   listChannels,
+  organizeChannel,
   renameChannel,
   type Channel,
 } from './channelsApi'
@@ -37,7 +39,7 @@ export type ChannelsPageProps = {
 }
 type LoadState = 'loading' | 'ready' | 'error' | 'unauthorized' | 'unavailable'
 type DialogState = {
-  mode: 'create' | 'rename' | 'archive'
+  mode: 'create' | 'rename' | 'archive' | 'organize'
   channel?: Channel
   trigger: HTMLElement
 }
@@ -58,12 +60,36 @@ export function ChannelsPage({
   const [dialogError, setDialogError] = useState('')
   const [pending, setPending] = useState(false)
   const [connection, setConnection] = useState('Connecting')
+  const [collapsed, setCollapsed] = useState<Set<string | null>>(
+    () => new Set(),
+  )
+  const organizationRequest = useRef<{
+    controller: AbortController
+    channelId: string
+  } | null>(null)
   const lifecycle = useRef<AbortController | null>(null)
   const request = useRef<AbortController | null>(null)
   const submitting = useRef(false)
   const socket = useRef<RealtimeClient | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const selected = channels.find((channel) => channel.id === channelId)
+  const [previousChannelId, setPreviousChannelId] = useState(channelId)
+  if (previousChannelId !== channelId) {
+    setPreviousChannelId(channelId)
+    if (dialog?.mode === 'organize') {
+      setDialog(null)
+      setPending(false)
+    }
+  }
+
+  useEffect(() => {
+    const current = organizationRequest.current
+    if (current && current.channelId !== channelId) {
+      current.controller.abort()
+      organizationRequest.current = null
+      submitting.current = false
+    }
+  }, [channelId])
 
   const accessError = useCallback((reason: unknown) => {
     if (
@@ -110,6 +136,18 @@ export function ChannelsPage({
         setState('ready')
         setError(feedback)
         setNotice(success)
+        const organizing = organizationRequest.current
+        if (
+          organizing &&
+          !items.some(
+            (item) => item.id === organizing.channelId && item.can_manage,
+          )
+        ) {
+          organizing.controller.abort()
+          organizationRequest.current = null
+          submitting.current = false
+          setPending(false)
+        }
         setDialog((current) =>
           current?.channel &&
           !items.some(
@@ -197,9 +235,26 @@ export function ChannelsPage({
     setDialog({ mode, trigger, channel })
   }
 
-  async function save(name: string, visibility: Channel['visibility']) {
-    const signal = lifecycle.current?.signal
-    if (!dialog || submitting.current || !signal || signal.aborted) return
+  async function save(
+    name: string,
+    visibility: Channel['visibility'],
+    organization?: { category: string | null; sort: number },
+  ) {
+    const lifecycleSignal = lifecycle.current?.signal
+    if (
+      !dialog ||
+      submitting.current ||
+      !lifecycleSignal ||
+      lifecycleSignal.aborted
+    )
+      return
+    const controller = new AbortController()
+    const signal = AbortSignal.any([lifecycleSignal, controller.signal])
+    if (dialog.mode === 'organize')
+      organizationRequest.current = {
+        controller,
+        channelId: dialog.channel!.id,
+      }
     submitting.current = true
     request.current?.abort()
     setPending(true)
@@ -209,11 +264,19 @@ export function ChannelsPage({
     const mode = dialog.mode
     try {
       const result =
-        mode === 'create'
-          ? await createChannel(workspaceId, name, visibility, signal)
-          : mode === 'rename' && target
-            ? await renameChannel(workspaceId, target.id, name, signal)
-            : await archiveChannel(workspaceId, target!.id, signal)
+        mode === 'organize' && target && organization
+          ? await organizeChannel(
+              workspaceId,
+              target.id,
+              organization.category,
+              organization.sort,
+              signal,
+            )
+          : mode === 'create'
+            ? await createChannel(workspaceId, name, visibility, signal)
+            : mode === 'rename' && target
+              ? await renameChannel(workspaceId, target.id, name, signal)
+              : await archiveChannel(workspaceId, target!.id, signal)
       if (signal.aborted) return
       setDialog(null)
       if (mode === 'create') navigate(channelsPath(workspaceId, result.id))
@@ -224,7 +287,9 @@ export function ChannelsPage({
           ? 'Channel created.'
           : mode === 'rename'
             ? 'Channel renamed.'
-            : 'Channel archived.',
+            : mode === 'organize'
+              ? 'Channel organized.'
+              : 'Channel archived.',
       )
       if (!signal.aborted) heading.current?.focus()
     } catch (reason) {
@@ -237,7 +302,8 @@ export function ChannelsPage({
         reason instanceof ChannelRequestError &&
         reason.status === 409 &&
         reason.detail !== 'Channel is archived.' &&
-        mode !== 'archive'
+        mode !== 'archive' &&
+        mode !== 'organize'
       ) {
         setDialogError(
           'This name is already in use. Choose another channel name.',
@@ -247,7 +313,9 @@ export function ChannelsPage({
       }
       if (reason instanceof ChannelRequestError && reason.status === 422) {
         setDialogError(
-          'Use 1–100 characters without tabs, newlines or control characters.',
+          mode === 'organize'
+            ? 'Use a category of up to 100 characters and a whole sort order from 0 to 2147483647.'
+            : 'Use 1–100 characters without tabs, newlines or control characters.',
         )
         await refresh()
         return
@@ -261,6 +329,8 @@ export function ChannelsPage({
           : 'We could not confirm the change. Check the refreshed list before trying again.',
       )
     } finally {
+      if (organizationRequest.current?.controller === controller)
+        organizationRequest.current = null
       if (!signal.aborted) {
         submitting.current = false
         setPending(false)
@@ -362,7 +432,7 @@ export function ChannelsPage({
         )}
         {state === 'ready' && (
           <div className="grid overflow-hidden rounded-2xl border border-line md:grid-cols-[17rem_minmax(0,1fr)]">
-            <aside className="border-b border-line p-4 sm:p-6 md:border-r md:border-b-0">
+            <aside className="min-w-0 border-b border-line p-4 sm:p-6 md:border-r md:border-b-0">
               <div className="flex items-center justify-between gap-3">
                 <h2 className="font-semibold">Channels</h2>
                 <button
@@ -383,44 +453,20 @@ export function ChannelsPage({
               >
                 Create channel
               </Button>
-              <nav aria-label="Channels" className="mt-5">
-                {channels.length === 0 ? (
-                  <p className="py-4 text-sm text-muted">No channels yet.</p>
-                ) : (
-                  <ul className="space-y-1">
-                    {channels.map((channel) => (
-                      <li key={channel.id}>
-                        <Link
-                          to={channelsPath(workspaceId, channel.id)}
-                          aria-current={
-                            channelId === channel.id ? 'page' : undefined
-                          }
-                          className={cn(
-                            'flex min-h-12 items-center gap-3 rounded-lg px-3 py-2 text-sm hover:bg-periwinkle/20',
-                            channelId === channel.id &&
-                              'bg-periwinkle/30 font-semibold',
-                          )}
-                        >
-                          <span
-                            aria-hidden="true"
-                            className="text-lg text-accent-text"
-                          >
-                            #
-                          </span>
-                          <span className="min-w-0 wrap-anywhere">
-                            {channel.name}
-                          </span>
-                          {channel.visibility === 'private' && (
-                            <span className="ml-auto text-xs text-muted">
-                              Private
-                            </span>
-                          )}
-                        </Link>
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </nav>
+              <ChannelSidebar
+                workspaceId={workspaceId}
+                channelId={channelId}
+                channels={channels}
+                collapsed={collapsed}
+                onToggle={(category) =>
+                  setCollapsed((previous) => {
+                    const next = new Set(previous)
+                    if (next.has(category)) next.delete(category)
+                    else next.add(category)
+                    return next
+                  })
+                }
+              />
             </aside>
             <section
               aria-label="Selected channel"
@@ -443,6 +489,16 @@ export function ChannelsPage({
                   </p>
                   {selected.can_manage && (
                     <div className="mt-8 flex flex-wrap gap-3">
+                      <button
+                        type="button"
+                        disabled={pending}
+                        onClick={(event) =>
+                          open('organize', event.currentTarget, selected)
+                        }
+                        className="min-h-12 rounded-full border border-muted px-6 font-semibold disabled:opacity-60"
+                      >
+                        Organize channel
+                      </button>
                       <Button
                         type="button"
                         variant="primary"
@@ -482,7 +538,22 @@ export function ChannelsPage({
           </div>
         )}
       </main>
-      {dialog && (
+      {dialog?.mode === 'organize' &&
+        dialog.channel &&
+        dialog.channel.id === channelId && (
+          <ChannelOrganizationDialog
+            key={dialog.channel.id}
+            channel={dialog.channel}
+            pending={pending}
+            error={dialogError}
+            returnFocus={dialog.trigger}
+            onCancel={() => setDialog(null)}
+            onSubmit={(category, sort) =>
+              void save('', 'public', { category, sort })
+            }
+          />
+        )}
+      {dialog && dialog.mode !== 'organize' && (
         <ChannelDialog
           mode={dialog.mode}
           channel={dialog.channel}
