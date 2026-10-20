@@ -197,6 +197,61 @@ def test_live_delivery_and_revoked_private_membership(channel_client, monkeypatc
 
 
 @requires_database
+def test_member_removal_api_revokes_message_and_room_access(
+    channel_client, monkeypatch
+):
+    from app.features.auth.session import create_session_token
+
+    client, app, ids, workspace = channel_client
+    monkeypatch.setenv("SESSION_SECRET", "messages-test-secret-at-least-32-bytes")
+    channel = make_channel(client, workspace, visibility="private")
+    channel_path = f"/workspaces/{workspace}/channels/{channel['id']}"
+    assert (
+        client.post(
+            channel_path + "/members",
+            json={"user_id": str(ids["carol"])},
+            headers=ORIGIN,
+        ).status_code
+        == 201
+    )
+    client.cookies.set("session", create_session_token(ids["carol"], 1))
+    with client.websocket_connect("/ws", headers=ORIGIN) as socket:
+        assert socket.receive_json()["type"] == "connection.ready"
+        socket.send_json(
+            {"type": "channel.join", "payload": {"channel_id": channel["id"]}}
+        )
+        assert socket.receive_json()["type"] == "channel.joined"
+        assert (
+            client.delete(
+                channel_path + f"/members/{ids['carol']}", headers=ORIGIN
+            ).status_code
+            == 204
+        )
+        assert (
+            client.post(
+                path(workspace, channel["id"]),
+                json={
+                    "content": "After removal",
+                    "client_request_id": str(uuid.uuid4()),
+                },
+                headers=ORIGIN,
+            ).status_code
+            == 201
+        )
+        assert socket.receive_json()["type"] == "channel.left"
+    act_as(app, ids["carol"])
+    assert client.get(path(workspace, channel["id"])).status_code == 404
+    assert (
+        client.post(
+            path(workspace, channel["id"]),
+            json={"content": "No access", "client_request_id": str(uuid.uuid4())},
+            headers=ORIGIN,
+        ).status_code
+        == 404
+    )
+
+
+@requires_database
 def test_concurrent_retry_creates_one_message(channel_client):
     from concurrent.futures import ThreadPoolExecutor
     from threading import Barrier

@@ -5,12 +5,19 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_engine
+from app.features.auth.models import User
 from app.features.channels.models import Channel, ChannelMember
-from app.features.channels.schemas import ChannelResponse
+from app.features.channels.schemas import (
+    ChannelDiscoveryResponse,
+    ChannelMemberResponse,
+    ChannelMembersResponse,
+    ChannelResponse,
+    ChannelSummary,
+)
 from app.features.workspaces.authorization import (
     WorkspaceForbidden,
     require_workspace_role,
@@ -242,3 +249,201 @@ def can_access_channel(user_id: uuid.UUID, channel_id: uuid.UUID) -> bool:
             )
             is not None
         )
+
+
+def member_response(member: ChannelMember, display_name: str) -> ChannelMemberResponse:
+    return ChannelMemberResponse(
+        user_id=member.user_id, display_name=display_name, joined_at=member.joined_at
+    )
+
+
+def empties_private_channel(
+    session: Session, channel: Channel, channel_id: uuid.UUID
+) -> bool:
+    # A private channel with no members is invisible to every workspace role and
+    # cannot be rejoined, so removing or leaving as its last member is refused.
+    if channel.visibility != "private":
+        return False
+    remaining = session.scalar(
+        select(func.count())
+        .select_from(ChannelMember)
+        .where(ChannelMember.channel_id == channel_id)
+    )
+    return remaining <= 1
+
+
+def list_members(
+    session: Session,
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> ChannelMembersResponse:
+    with transaction(session):
+        channel, _ = require_channel(session, workspace_id, channel_id, user_id)
+        rows = session.execute(
+            select(ChannelMember, User.display_name)
+            .join(User, User.id == ChannelMember.user_id)
+            .where(ChannelMember.channel_id == channel_id)
+            .order_by(ChannelMember.joined_at, ChannelMember.user_id)
+        )
+        return ChannelMembersResponse(
+            channel=ChannelSummary(
+                id=channel.id, name=channel.name, visibility=channel.visibility
+            ),
+            current_user_id=user_id,
+            members=[member_response(member, name) for member, name in rows],
+        )
+
+
+def add_member(
+    session: Session,
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    target_id: uuid.UUID,
+) -> ChannelMemberResponse:
+    with transaction(session):
+        channel, _ = require_channel(
+            session,
+            workspace_id,
+            channel_id,
+            actor_id,
+            include_archived=True,
+            manage=True,
+        )
+        if channel.archived_at:
+            raise HTTPException(409, "Channel is archived.")
+        target_in_workspace = session.scalar(
+            select(WorkspaceMember).where(
+                WorkspaceMember.workspace_id == workspace_id,
+                WorkspaceMember.user_id == target_id,
+            )
+        )
+        if target_in_workspace is None:
+            raise HTTPException(404, "User is not a workspace member.")
+        if session.get(ChannelMember, (channel_id, workspace_id, target_id)):
+            raise HTTPException(409, "User is already a channel member.")
+        member = ChannelMember(
+            channel_id=channel_id, workspace_id=workspace_id, user_id=target_id
+        )
+        session.add(member)
+        session.flush()
+        session.refresh(member)
+        name = session.scalar(select(User.display_name).where(User.id == target_id))
+        return member_response(member, name)
+
+
+def remove_member(
+    session: Session,
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    actor_id: uuid.UUID,
+    target_id: uuid.UUID,
+) -> None:
+    with transaction(session):
+        channel, _ = require_channel(
+            session,
+            workspace_id,
+            channel_id,
+            actor_id,
+            include_archived=True,
+            manage=True,
+        )
+        if channel.archived_at:
+            raise HTTPException(409, "Channel is archived.")
+        if target_id == actor_id:
+            # Removing yourself goes through the leave endpoint, which also guards
+            # the last member of a private channel.
+            raise WorkspaceForbidden
+        member = session.get(ChannelMember, (channel_id, workspace_id, target_id))
+        if member is None:
+            raise HTTPException(404, "Channel member not found.")
+        session.delete(member)
+        session.flush()
+
+
+def leave_channel(
+    session: Session,
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> None:
+    with transaction(session):
+        channel, _ = require_channel(
+            session, workspace_id, channel_id, user_id, include_archived=True
+        )
+        member = session.get(ChannelMember, (channel_id, workspace_id, user_id))
+        if member is None:
+            raise HTTPException(404, "Channel member not found.")
+        if empties_private_channel(session, channel, channel_id):
+            raise HTTPException(409, "The last member cannot leave a private channel.")
+        session.delete(member)
+        session.flush()
+
+
+def discover_channels(
+    session: Session,
+    workspace_id: uuid.UUID,
+    user_id: uuid.UUID,
+    query: str | None,
+) -> list[ChannelDiscoveryResponse]:
+    with transaction(session):
+        _, role = require_workspace_role(session, workspace_id, user_id, "member")
+        member_ids = set(
+            session.scalars(
+                select(ChannelMember.channel_id).where(
+                    ChannelMember.workspace_id == workspace_id,
+                    ChannelMember.user_id == user_id,
+                )
+            )
+        )
+        statement = select(Channel).where(
+            Channel.workspace_id == workspace_id,
+            Channel.visibility == "public",
+            Channel.archived_at.is_(None),
+        )
+        term = (query or "").strip()
+        if term:
+            # Escape LIKE wildcards so a user's "%" or "_" matches literally.
+            escaped = term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+            statement = statement.where(Channel.name.ilike(f"%{escaped}%", escape="\\"))
+        channels = session.scalars(
+            statement.order_by(Channel.created_at.desc(), Channel.id.desc())
+        )
+        return [
+            ChannelDiscoveryResponse(
+                id=channel.id,
+                workspace_id=channel.workspace_id,
+                name=channel.name,
+                visibility=channel.visibility,
+                created_by=channel.created_by,
+                created_at=channel.created_at,
+                archived_at=channel.archived_at,
+                can_manage=can_manage(role),
+                is_member=channel.id in member_ids,
+            )
+            for channel in channels
+        ]
+
+
+def join_channel(
+    session: Session,
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    user_id: uuid.UUID,
+) -> ChannelMemberResponse:
+    with transaction(session):
+        channel, _ = require_channel(session, workspace_id, channel_id, user_id)
+        if channel.visibility != "public":
+            # Only public channels are self-joinable; a private one stays hidden.
+            raise HTTPException(404, "Channel not found.")
+        if session.get(ChannelMember, (channel_id, workspace_id, user_id)):
+            raise HTTPException(409, "You are already a channel member.")
+        member = ChannelMember(
+            channel_id=channel_id, workspace_id=workspace_id, user_id=user_id
+        )
+        session.add(member)
+        session.flush()
+        session.refresh(member)
+        name = session.scalar(select(User.display_name).where(User.id == user_id))
+        return member_response(member, name)
