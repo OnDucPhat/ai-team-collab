@@ -32,7 +32,7 @@ def test_messages_require_authentication(method):
     assert response.status_code == 401
 
 
-@pytest.mark.parametrize("content", ["", " \n\t", "x" * 4001, "a\x00b", 123, None])
+@pytest.mark.parametrize("content", ["", " \n\t", "x" * 5001, "a\x00b", 123, None])
 def test_invalid_message_is_rejected(content):
     app = create_app()
     app.dependency_overrides[get_session] = lambda: None
@@ -79,10 +79,12 @@ def test_send_persist_retry_and_history(channel_client):
 @pytest.mark.parametrize(
     "visibility,actor,allowed",
     [
-        ("public", "carol", True),
+        ("public", "carol", False),
         ("private", "bob", False),
         ("private", "alice", True),
         ("public", "dave", False),
+        ("public", "bob", False),
+        ("public", "alice", True),
     ],
 )
 def test_message_visibility_and_room_access(channel_client, visibility, actor, allowed):
@@ -197,14 +199,15 @@ def test_live_delivery_and_revoked_private_membership(channel_client, monkeypatc
 
 
 @requires_database
+@pytest.mark.parametrize("visibility", ["public", "private"])
 def test_member_removal_api_revokes_message_and_room_access(
-    channel_client, monkeypatch
+    channel_client, monkeypatch, visibility
 ):
     from app.features.auth.session import create_session_token
 
     client, app, ids, workspace = channel_client
     monkeypatch.setenv("SESSION_SECRET", "messages-test-secret-at-least-32-bytes")
-    channel = make_channel(client, workspace, visibility="private")
+    channel = make_channel(client, workspace, visibility=visibility)
     channel_path = f"/workspaces/{workspace}/channels/{channel['id']}"
     assert (
         client.post(
@@ -300,3 +303,128 @@ def test_additive_migration_preserves_old_channel_writes(channel_client):
         == 200
     )
     assert client.get(path(workspace, channel["id"])).json()["items"] == []
+
+
+@requires_database
+def test_public_join_and_leave_control_message_and_socket_access(
+    channel_client, monkeypatch
+):
+    from app.features.auth.session import create_session_token
+    from app.features.channels.service import can_access_channel
+
+    client, app, ids, workspace = channel_client
+    monkeypatch.setenv("SESSION_SECRET", "messages-test-secret-at-least-32-bytes")
+    channel = make_channel(client, workspace)
+    endpoint = path(workspace, channel["id"])
+    base = endpoint.removesuffix("/messages")
+    act_as(app, ids["carol"])
+    client.cookies.set("session", create_session_token(ids["carol"], 1))
+    with client.websocket_connect("/ws", headers=ORIGIN) as socket:
+        assert socket.receive_json()["type"] == "connection.ready"
+        join = {"type": "channel.join", "payload": {"channel_id": channel["id"]}}
+        socket.send_json(join)
+        assert socket.receive_json()["payload"]["code"] == "channel_unavailable"
+        assert client.get(base).status_code == 200
+        assert client.get(endpoint).status_code == 404
+        assert client.post(base + "/join", headers=ORIGIN).status_code == 201
+        socket.send_json(join)
+        assert socket.receive_json()["type"] == "channel.joined"
+        body = {"content": "Joined", "client_request_id": str(uuid.uuid4())}
+        assert client.post(endpoint, json=body, headers=ORIGIN).status_code == 201
+        assert socket.receive_json()["type"] == "message.created"
+        assert client.delete(base + "/members/me", headers=ORIGIN).status_code == 204
+        assert client.get(base).status_code == 200
+        assert client.get(endpoint).status_code == 404
+        assert client.post(endpoint, json=body, headers=ORIGIN).status_code == 404
+        assert not can_access_channel(ids["carol"], uuid.UUID(channel["id"]))
+        act_as(app, ids["alice"])
+        assert (
+            client.post(
+                endpoint,
+                json={**body, "client_request_id": str(uuid.uuid4())},
+                headers=ORIGIN,
+            ).status_code
+            == 201
+        )
+        assert socket.receive_json()["type"] == "channel.left"
+        socket.send_json(join)
+        assert socket.receive_json()["payload"]["code"] == "channel_unavailable"
+
+
+@requires_database
+@pytest.mark.parametrize("character", ["x", "👋"])
+def test_message_length_boundary_persists_and_broadcasts(
+    channel_client, monkeypatch, character
+):
+    from app.features.auth.session import create_session_token
+
+    client, _, ids, workspace = channel_client
+    monkeypatch.setenv("SESSION_SECRET", "messages-test-secret-at-least-32-bytes")
+    channel = make_channel(client, workspace)
+    client.cookies.set("session", create_session_token(ids["alice"], 1))
+    endpoint = path(workspace, channel["id"])
+    with client.websocket_connect("/ws", headers=ORIGIN) as socket:
+        socket.receive_json()
+        socket.send_json(
+            {"type": "channel.join", "payload": {"channel_id": channel["id"]}}
+        )
+        assert socket.receive_json()["type"] == "channel.joined"
+        content = character * 5000
+        sent = client.post(
+            endpoint,
+            json={"content": content, "client_request_id": str(uuid.uuid4())},
+            headers=ORIGIN,
+        )
+        assert sent.status_code == 201
+        assert socket.receive_json()["payload"]["content"] == content
+        assert client.get(endpoint).json()["items"][0]["content"] == content
+        assert (
+            client.post(
+                endpoint,
+                json={
+                    "content": content + character,
+                    "client_request_id": str(uuid.uuid4()),
+                },
+                headers=ORIGIN,
+            ).status_code
+            == 422
+        )
+
+
+@requires_database
+def test_initial_schema_has_nullable_parent_message_link(channel_client):
+    from sqlalchemy import inspect
+    from sqlalchemy.exc import IntegrityError
+    from sqlalchemy.orm import Session
+
+    from app.features.messages.models import Message
+
+    client, _, _, workspace = channel_client
+    channel = make_channel(client, workspace)
+    endpoint = path(workspace, channel["id"])
+    parent, child = [
+        client.post(
+            endpoint,
+            json={"content": content, "client_request_id": str(uuid.uuid4())},
+            headers=ORIGIN,
+        ).json()
+        for content in ["Parent", "Child"]
+    ]
+    columns = {
+        column["name"]: column
+        for column in inspect(get_engine()).get_columns("messages")
+    }
+    assert columns["parent_message_id"]["nullable"]
+    with Session(get_engine()) as session:
+        message = session.get(Message, uuid.UUID(child["id"]))
+        assert message.parent_message_id is None
+        message.parent_message_id = uuid.UUID(parent["id"])
+        session.commit()
+        session.expire_all()
+        assert session.get(
+            Message, uuid.UUID(child["id"])
+        ).parent_message_id == uuid.UUID(parent["id"])
+        message.parent_message_id = uuid.uuid4()
+        with pytest.raises(IntegrityError):
+            session.commit()
+        session.rollback()
