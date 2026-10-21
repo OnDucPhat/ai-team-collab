@@ -1,0 +1,220 @@
+import { act, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import type { RealtimeOptions } from '@/lib/realtime'
+import { MessageThread } from './MessageThread'
+
+let realtime: RealtimeOptions
+const stop = vi.fn()
+vi.mock('@/lib/realtime', () => ({
+  RealtimeClient: class {
+    constructor(options: RealtimeOptions) {
+      realtime = options
+    }
+    start() {}
+    stop = stop
+    setChannel() {}
+  },
+}))
+const message = {
+  id: 'm1',
+  channel_id: 'c1',
+  author_id: 'u1',
+  author_name: 'Ada',
+  content: 'Hello team',
+  created_at: '2026-10-19T01:00:00Z',
+}
+const page = (items = [message]) => Response.json({ items, next_before: null })
+const fetchMock = vi.fn()
+beforeEach(() => {
+  vi.stubGlobal('fetch', fetchMock)
+  fetchMock.mockResolvedValue(page())
+})
+afterEach(() => {
+  vi.restoreAllMocks()
+  vi.unstubAllGlobals()
+  fetchMock.mockReset()
+})
+
+it('loads text history and sends plain multiline text once', async () => {
+  const user = userEvent.setup()
+  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  expect(await screen.findByText('Hello team')).toBeVisible()
+  const composer = screen.getByRole('textbox', { name: 'Message' })
+  await user.type(composer, 'Hi{Shift>}{Enter}{/Shift}team')
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ ...message, id: 'm2', content: 'Hi\nteam' }),
+  )
+  await user.click(screen.getByRole('button', { name: 'Send message' }))
+  expect(await screen.findByText('Hi team')).toBeVisible()
+  expect(composer).toHaveValue('')
+  const [, request] = fetchMock.mock.calls.find(
+    ([, init]) => init.method === 'POST',
+  )!
+  expect(JSON.parse(request.body)).toEqual({
+    content: 'Hi\nteam',
+    client_request_id: expect.any(String),
+  })
+})
+
+it('keeps failed text and retries with the same request identity', async () => {
+  const user = userEvent.setup()
+  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Retry me')
+  fetchMock.mockRejectedValueOnce(new Error('offline'))
+  await user.click(screen.getByRole('button', { name: 'Send message' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'could not confirm',
+  )
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
+    'Retry me',
+  )
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ ...message, id: 'm2', content: 'Retry me' }),
+  )
+  await user.click(screen.getByRole('button', { name: 'Send message' }))
+  await waitFor(() =>
+    expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(''),
+  )
+  const posts = fetchMock.mock.calls.filter(
+    ([, init]) => init.method === 'POST',
+  )
+  expect(posts[0][1].body).toBe(posts[1][1].body)
+})
+
+it('reconciles duplicate live messages and reloads on room join', async () => {
+  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  act(() => {
+    realtime.onEvent?.({ type: 'message.created', payload: message })
+    realtime.onEvent?.({
+      type: 'message.created',
+      payload: { ...message, id: 'm2', content: 'Live message' },
+    })
+  })
+  expect(screen.getAllByText('Hello team')).toHaveLength(1)
+  expect(screen.getByText('Live message')).toBeVisible()
+  fetchMock.mockResolvedValueOnce(page())
+  act(() =>
+    realtime.onEvent?.({
+      type: 'channel.joined',
+      payload: { channel_id: 'c1' },
+    }),
+  )
+  await waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(2))
+})
+
+it('clears protected content when access is revoked', async () => {
+  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  act(() =>
+    realtime.onEvent?.({ type: 'channel.left', payload: { channel_id: 'c1' } }),
+  )
+  expect(screen.queryByText('Hello team')).not.toBeInTheDocument()
+  expect(screen.getByRole('textbox', { name: 'Message' })).toBeDisabled()
+})
+
+it('keeps live messages that arrive during a history refresh', async () => {
+  let finish!: (response: Response) => void
+  fetchMock.mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve
+      }),
+  )
+  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  act(() =>
+    realtime.onEvent?.({
+      type: 'message.created',
+      payload: { ...message, id: 'm2', content: 'During load' },
+    }),
+  )
+  await act(async () => finish(page()))
+  expect(screen.getByText('Hello team')).toBeVisible()
+  expect(screen.getByText('During load')).toBeVisible()
+})
+
+it('ignores a delayed history response after switching conversations', async () => {
+  let finish!: (response: Response) => void
+  fetchMock.mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve
+      }),
+  )
+  const view = render(
+    <MessageThread key="c1" workspaceId="w1" channelId="c1" />,
+  )
+  fetchMock.mockResolvedValueOnce(page([]))
+  view.rerender(<MessageThread key="c2" workspaceId="w1" channelId="c2" />)
+  await screen.findByText('No messages yet. Start the conversation.')
+  await act(async () => finish(page()))
+  expect(screen.queryByText('Hello team')).not.toBeInTheDocument()
+  expect(stop).toHaveBeenCalled()
+})
+
+it('blocks blank and oversized messages and sends with Enter', async () => {
+  const user = userEvent.setup()
+  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  const input = screen.getByRole('textbox', { name: 'Message' })
+  expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+  await user.click(input)
+  await user.paste('x'.repeat(5001))
+  expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+  await user.clear(input)
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ ...message, id: 'm2', content: 'Enter sends' }),
+  )
+  await user.type(input, 'Enter sends{Enter}')
+  expect(await screen.findByText('Enter sends')).toBeVisible()
+  expect(input).toHaveValue('')
+})
+
+it('loads older history without duplicating messages', async () => {
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ items: [message], next_before: message.id }),
+  )
+  const user = userEvent.setup()
+  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  fetchMock.mockResolvedValueOnce(
+    page([
+      {
+        ...message,
+        id: 'old',
+        content: 'Earlier',
+        created_at: '2026-10-18T01:00:00Z',
+      },
+    ]),
+  )
+  await user.click(screen.getByRole('button', { name: 'Load older messages' }))
+  expect(await screen.findByText('Earlier')).toBeVisible()
+  expect(screen.getAllByText('Hello team')).toHaveLength(1)
+  expect(fetchMock.mock.calls.at(-1)?.[0]).toContain('?before=m1')
+})
+
+it.each(['x', '👋'])(
+  'sends exactly 5,000 code points (%s)',
+  async (character) => {
+    const user = userEvent.setup()
+    render(<MessageThread workspaceId="w1" channelId="c1" />)
+    await screen.findByText('Hello team')
+    const input = screen.getByRole('textbox', { name: 'Message' })
+    await user.click(input)
+    const content = character.repeat(5000)
+    await user.paste(content)
+    expect(screen.getByText(/5000\/5,000/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled()
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ ...message, id: 'boundary', content }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Send message' }))
+    await waitFor(() => expect(input).toHaveValue(''))
+    const posts = fetchMock.mock.calls.filter(
+      ([, init]) => init.method === 'POST',
+    )
+    expect(JSON.parse(posts[0][1].body).content).toBe(content)
+  },
+)

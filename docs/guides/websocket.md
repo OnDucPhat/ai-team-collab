@@ -82,21 +82,16 @@ on unmount or loss of REST access. Mutations perform their own final refresh so 
 notification cannot overwrite pending form feedback. Session/access errors clear
 the displayed channel data.
 
-## Connect the messaging feature
+## Text messaging (SCRUM-63)
 
-Channel CRUD and list notifications use the shared REST visibility rules. The
-message-room membership authorization adapter is not yet connected,
-so the default `deny_channel_access` still refuses every room join. Authentication,
-heartbeat and reconnect remain usable. Tests inject a guard only inside test
-application instances.
+`create_app` connects rooms to `can_access_channel`, which reads current workspace
+membership, active channel status and the shared message REST membership predicate
+in a short database session. Both public and private channels require channel
+membership, including for owners/admins; metadata visibility is separate. The standalone manager
+still defaults to deny when no adapter is supplied. Joins and each delivery recheck
+access; revoked viewers receive `channel.left` instead of message content.
 
-To enable room subscriptions, pass the shared synchronous authorization adapter to
-`create_app(channel_access=can_access_channel)`. Its signature is
-`(user_id: UUID, channel_id: UUID) -> bool`; it must read current membership using a
-short database session and return false for inaccessible or nonexistent channels.
-Enforce the same `channel_members` and workspace-membership rules as REST
-(ADR-0003). The manager runs this check in a worker thread on joins and deliveries.
-Do not replace it with an allow-all callback or cached membership list.
+See [text messaging](text-messaging.md) for the HTTP contract and migration evidence.
 
 After a message transaction successfully commits, publish from the application's
 event loop:
@@ -134,7 +129,11 @@ detect stalled connections. The currently selected room is rejoined after ready;
 commands from the disconnected period are not queued or replayed.
 
 No socket is opened by the landing page or workspace directory. The Channels page
-uses list notifications only; it does not call `setChannel` or render a chat UI.
+owns its list-notification client; the selected MessageThread owns a room client.
+Both stop on unmount/access loss. This consumes two of the five connections per
+user per process while viewing a conversation. The app layer composes the features.
+MessageThread refreshes history after `channel.joined`, including reconnects, to
+close the snapshot/subscription gap, and reconciles messages by authoritative ID.
 
 ## Deployment and checks
 

@@ -30,6 +30,7 @@ export type ChannelsPageProps = {
   workspaceId: string
   channelId?: string
   loadWorkspace: (signal: AbortSignal) => Promise<ChannelWorkspace>
+  Conversation?: ComponentType<{ workspaceId: string; channelId: string }>
   Switcher: ComponentType<{
     workspace: { id: string; name: string }
     onUnauthorized: () => void
@@ -47,6 +48,7 @@ export function ChannelsPage({
   channelId,
   loadWorkspace,
   Switcher,
+  Conversation,
 }: ChannelsPageProps) {
   const navigate = useNavigate()
   const [workspace, setWorkspace] = useState<ChannelWorkspace | null>(null)
@@ -441,6 +443,13 @@ export function ChannelsPage({
                       ? 'Only channel members can see this channel.'
                       : 'Everyone in this workspace can see this channel.'}
                   </p>
+                  {Conversation && (
+                    <Conversation
+                      key={selected.id}
+                      workspaceId={workspaceId}
+                      channelId={selected.id}
+                    />
+                  )}
                   {selected.can_manage && (
                     <div className="mt-8 flex flex-wrap gap-3">
                       <Button

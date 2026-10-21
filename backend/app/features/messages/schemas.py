@@ -1,0 +1,33 @@
+from datetime import datetime
+from uuid import UUID
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+
+class SendMessageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content: str = Field(min_length=1, max_length=5000)
+    client_request_id: UUID
+
+    @field_validator("content")
+    @classmethod
+    def valid_content(cls, value: str) -> str:
+        if not value.strip() or any(
+            ord(char) < 32 and char not in "\n\r\t" for char in value
+        ):
+            raise ValueError("Use nonblank text without control characters.")
+        return value
+
+
+class MessageResponse(BaseModel):
+    id: UUID
+    channel_id: UUID
+    author_id: UUID
+    author_name: str
+    content: str
+    created_at: datetime
+
+
+class MessagePage(BaseModel):
+    items: list[MessageResponse]
+    next_before: UUID | None

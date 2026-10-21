@@ -23,8 +23,7 @@ SEND_TIMEOUT = 5
 
 
 def deny_channel_access(user_id: UUID, channel_id: UUID) -> bool:
-    # Room membership authorization is not yet connected. Never infer channel
-    # access from workspace ownership or a browser-supplied channel identifier.
+    # Managers without an explicit authorization adapter must fail closed.
     return False
 
 
