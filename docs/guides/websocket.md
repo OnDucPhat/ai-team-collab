@@ -91,9 +91,9 @@ revokes management permission; channel access loss clears the header and dialogs
 ## Text messaging (SCRUM-63)
 
 `create_app` connects rooms to `can_access_channel`, which reads current workspace
-membership, active channel status and the shared REST visibility predicate in a
-short database session. Public channels allow workspace members; private channels
-require channel membership, including for owners/admins. The standalone manager
+membership, active channel status and the shared message REST membership predicate
+in a short database session. Both public and private channels require channel
+membership, including for owners/admins; metadata visibility is separate. The standalone manager
 still defaults to deny when no adapter is supplied. Joins and each delivery recheck
 access; revoked viewers receive `channel.left` instead of message content.
 

@@ -156,7 +156,7 @@ export function MessageThread({ workspaceId, channelId }: MessageThreadProps) {
       signal.aborted ||
       pending.current ||
       !draft.trim() ||
-      [...draft].length > 4000
+      [...draft].length > 5000
     )
       return
     const attempt =
@@ -319,7 +319,7 @@ export function MessageThread({ workspaceId, channelId }: MessageThreadProps) {
         <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
           <p id="message-help" className="text-xs text-muted">
             Enter to send · Shift+Enter for a new line · {[...draft].length}
-            /4,000
+            /5,000
           </p>
           <Button
             type="submit"
@@ -328,7 +328,7 @@ export function MessageThread({ workspaceId, channelId }: MessageThreadProps) {
               sending ||
               unavailable ||
               !draft.trim() ||
-              [...draft].length > 4000
+              [...draft].length > 5000
             }
           >
             {sending ? 'Sending…' : 'Send message'}

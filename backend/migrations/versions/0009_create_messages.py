@@ -21,6 +21,7 @@ def upgrade() -> None:
         ),
         sa.Column("channel_id", sa.Uuid(), nullable=False),
         sa.Column("author_id", sa.Uuid(), nullable=False),
+        sa.Column("parent_message_id", sa.Uuid(), nullable=True),
         sa.Column("client_request_id", sa.Uuid(), nullable=False),
         sa.Column("content", sa.Text(), nullable=False),
         sa.Column(
@@ -39,11 +40,17 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(
             ["author_id"], ["users.id"], name=op.f("fk_messages_author_id_users")
         ),
+        sa.ForeignKeyConstraint(
+            ["parent_message_id"],
+            ["messages.id"],
+            ondelete="SET NULL",
+            name=op.f("fk_messages_parent_message_id_messages"),
+        ),
         sa.UniqueConstraint(
             "channel_id", "author_id", "client_request_id", name="uq_messages_retry"
         ),
         sa.CheckConstraint(
-            "length(trim(content)) BETWEEN 1 AND 4000",
+            "length(trim(content)) BETWEEN 1 AND 5000",
             name=op.f("ck_messages_content_length"),
         ),
     )

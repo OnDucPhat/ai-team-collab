@@ -161,7 +161,7 @@ it('blocks blank and oversized messages and sends with Enter', async () => {
   const input = screen.getByRole('textbox', { name: 'Message' })
   expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
   await user.click(input)
-  await user.paste('x'.repeat(4001))
+  await user.paste('x'.repeat(5001))
   expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
   await user.clear(input)
   fetchMock.mockResolvedValueOnce(
@@ -194,3 +194,27 @@ it('loads older history without duplicating messages', async () => {
   expect(screen.getAllByText('Hello team')).toHaveLength(1)
   expect(fetchMock.mock.calls.at(-1)?.[0]).toContain('?before=m1')
 })
+
+it.each(['x', '👋'])(
+  'sends exactly 5,000 code points (%s)',
+  async (character) => {
+    const user = userEvent.setup()
+    render(<MessageThread workspaceId="w1" channelId="c1" />)
+    await screen.findByText('Hello team')
+    const input = screen.getByRole('textbox', { name: 'Message' })
+    await user.click(input)
+    const content = character.repeat(5000)
+    await user.paste(content)
+    expect(screen.getByText(/5000\/5,000/)).toBeVisible()
+    expect(screen.getByRole('button', { name: 'Send message' })).toBeEnabled()
+    fetchMock.mockResolvedValueOnce(
+      Response.json({ ...message, id: 'boundary', content }),
+    )
+    await user.click(screen.getByRole('button', { name: 'Send message' }))
+    await waitFor(() => expect(input).toHaveValue(''))
+    const posts = fetchMock.mock.calls.filter(
+      ([, init]) => init.method === 'POST',
+    )
+    expect(JSON.parse(posts[0][1].body).content).toBe(content)
+  },
+)

@@ -35,7 +35,9 @@ def send_message(
     with transaction(session):
         # The shared workspace/channel locks serialize sends with permission and
         # archive changes, and make a retried request safe under concurrency.
-        require_channel(session, workspace_id, channel_id, user_id)
+        require_channel(
+            session, workspace_id, channel_id, user_id, require_membership=True
+        )
         message = session.scalar(
             select(Message).where(
                 Message.channel_id == channel_id,
@@ -68,7 +70,9 @@ def list_messages(
     limit: int,
 ) -> MessagePage:
     with transaction(session):
-        require_channel(session, workspace_id, channel_id, user_id)
+        require_channel(
+            session, workspace_id, channel_id, user_id, require_membership=True
+        )
         query = (
             select(Message, User.display_name)
             .join(User, User.id == Message.author_id)
