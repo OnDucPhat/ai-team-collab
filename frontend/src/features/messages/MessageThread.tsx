@@ -1,5 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { Button } from '@/components/Button'
+import { ReplyPanel } from './ReplyPanel'
+import { MessageItem } from './MessageItem'
+import { MessageComposer } from './MessageComposer'
 import { RealtimeClient } from '@/lib/realtime'
 import {
   isMessage,
@@ -12,15 +14,33 @@ import {
 export type MessageThreadProps = { workspaceId: string; channelId: string }
 
 function mergeMessages(...groups: Message[][]) {
-  return [
-    ...new Map(groups.flat().map((item) => [item.id, item])).values(),
-  ].sort(
+  const merged = new Map<string, Message>()
+  for (const item of groups.flat()) {
+    const previous = merged.get(item.id)
+    merged.set(item.id, {
+      ...item,
+      reply_count: Math.max(previous?.reply_count ?? 0, item.reply_count ?? 0),
+    })
+  }
+  return [...merged.values()].sort(
     (a, b) =>
       a.created_at.localeCompare(b.created_at) || a.id.localeCompare(b.id),
   )
 }
 
-export function MessageThread({ workspaceId, channelId }: MessageThreadProps) {
+export function MessageThread(props: MessageThreadProps) {
+  return (
+    <MessageConversation
+      key={`${props.workspaceId}:${props.channelId}`}
+      {...props}
+    />
+  )
+}
+
+function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
+  const [parent, setParent] = useState<Message | null>(null)
+  const [threadRevision, setThreadRevision] = useState(0)
+  const replyTrigger = useRef<HTMLButtonElement | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
@@ -64,12 +84,53 @@ export function MessageThread({ workspaceId, channelId }: MessageThreadProps) {
           event.payload.channel_id !== channelId
         )
           return
-        if (event.type === 'message.created' && isMessage(event.payload)) {
+        if (
+          event.type === 'message.thread_updated' &&
+          isMessage(event.payload) &&
+          !event.payload.parent_message_id
+        ) {
+          const update = event.payload
+          incoming.current.push(update)
+          setMessages((current) =>
+            current.map((item) =>
+              item.id === update.id
+                ? {
+                    ...update,
+                    reply_count: Math.max(
+                      item.reply_count ?? 0,
+                      update.reply_count ?? 0,
+                    ),
+                  }
+                : item,
+            ),
+          )
+          setParent((current) =>
+            current?.id === update.id
+              ? {
+                  ...update,
+                  reply_count: Math.max(
+                    current.reply_count ?? 0,
+                    update.reply_count ?? 0,
+                  ),
+                }
+              : current,
+          )
+        } else if (
+          event.type === 'message.created' &&
+          isMessage(event.payload) &&
+          event.payload.parent_message_id
+        ) {
+          setThreadRevision((current) => current + 1)
+        } else if (
+          event.type === 'message.created' &&
+          isMessage(event.payload)
+        ) {
           incoming.current.push(event.payload)
           setMessages((current) =>
             mergeMessages(current, [event.payload as Message]),
           )
         } else if (event.type === 'channel.joined') {
+          setThreadRevision((current) => current + 1)
           // Fetch after the join acknowledgement so messages cannot fall into a
           // gap between the initial HTTP snapshot and room subscription.
           void refresh.current()
@@ -87,6 +148,8 @@ export function MessageThread({ workspaceId, channelId }: MessageThreadProps) {
       request?.abort()
       controller.abort()
       client.stop()
+      setParent(null)
+      retry.current = null
       setMessages([])
       setDraft('')
       setUnavailable(true)
@@ -294,82 +357,52 @@ export function MessageThread({ workspaceId, channelId }: MessageThreadProps) {
         className="max-h-96 space-y-5 overflow-y-auto py-4 [overflow-anchor:none]"
       >
         {messages.map((message) => (
-          <article
+          <MessageItem
             key={message.id}
-            className="rounded-xl border border-line p-4"
-          >
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <span className="font-semibold wrap-anywhere">
-                {message.author_name}
-              </span>
-              <time
-                dateTime={message.created_at}
-                className="text-xs text-muted"
-              >
-                {new Date(message.created_at).toLocaleString()}
-              </time>
-            </div>
-            <p className="mt-2 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap">
-              {message.content}
-            </p>
-          </article>
+            message={message}
+            onReply={(trigger) => {
+              replyTrigger.current = trigger
+              setParent(message)
+            }}
+          />
         ))}
       </div>
+      {parent && !unavailable && (
+        <ReplyPanel
+          key={`${workspaceId}:${channelId}:${parent.id}`}
+          workspaceId={workspaceId}
+          channelId={channelId}
+          parent={parent}
+          revision={threadRevision}
+          onRevoke={() => revoke.current()}
+          onClose={() => {
+            setParent(null)
+            replyTrigger.current?.focus()
+          }}
+          onParent={(update) => {
+            setMessages((current) =>
+              current.map((item) => (item.id === update.id ? update : item)),
+            )
+            setParent((current) =>
+              current?.id === update.id ? update : current,
+            )
+          }}
+        />
+      )}
       {!loading && !unavailable && messages.length === 0 && (
         <p className="py-5 text-sm text-muted">
           No messages yet. Start the conversation.
         </p>
       )}
-      <form
-        onSubmit={(event) => {
-          event.preventDefault()
-          void send()
-        }}
-        className="mt-4"
-      >
-        <label htmlFor="message-composer" className="text-sm font-semibold">
-          Message
-        </label>
-        <textarea
-          ref={composer}
-          id="message-composer"
-          value={draft}
-          disabled={unavailable}
-          readOnly={sending}
-          rows={3}
-          aria-describedby="message-help"
-          onChange={(event) => setDraft(event.target.value)}
-          onKeyDown={(event) => {
-            if (
-              event.key === 'Enter' &&
-              !event.shiftKey &&
-              !event.nativeEvent.isComposing
-            ) {
-              event.preventDefault()
-              void send()
-            }
-          }}
-          className="mt-2 block w-full resize-y rounded-xl border border-muted bg-paper p-3 text-sm text-ink disabled:opacity-60"
-        />
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
-          <p id="message-help" className="text-xs text-muted">
-            Enter to send · Shift+Enter for a new line · {[...draft].length}
-            /5,000
-          </p>
-          <Button
-            type="submit"
-            variant="primary"
-            disabled={
-              sending ||
-              unavailable ||
-              !draft.trim() ||
-              [...draft].length > 5000
-            }
-          >
-            {sending ? 'Sending…' : 'Send message'}
-          </Button>
-        </div>
-      </form>
+      <MessageComposer
+        kind="Message"
+        draft={draft}
+        sending={sending}
+        unavailable={unavailable}
+        inputRef={composer}
+        onDraft={setDraft}
+        onSend={() => void send()}
+      />
     </section>
   )
 }

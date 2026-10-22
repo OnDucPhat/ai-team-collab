@@ -1,4 +1,4 @@
-# Send and receive text messages (SCRUM-63)
+# Text messages and threaded replies (SCRUM-63/64)
 
 Select a channel to view its latest 50 messages. Send with Enter or the Send message
 button; Shift+Enter inserts a newline. Text is rendered literally, including HTML,
@@ -28,7 +28,8 @@ Origin header. No frontend database keys or direct DB access.
   `{items: Message[], next_before: UUID | null}`. Each page is oldest-first; the
   cursor selects strictly older `(created_at, id)` rows within this channel.
   A foreign/nonexistent cursor returns 404. New sends cannot shift older pages.
-- `Message`: `{id, channel_id, author_id, author_name, content, created_at}`.
+- `Message`: `{id, channel_id, author_id, author_name, content, created_at, parent_message_id, reply_count}`.
+  Root parent IDs are null; replies carry their root ID. Counts are computed by the server.
   Author names reflect the current profile when history is loaded.
 
 After commit, the server publishes `message.created` with the same message shape.
@@ -46,8 +47,7 @@ not alter existing tables, columns, data or endpoints. Row-level security is
 on with no client policies; the backend database role remains the sole access
 path. Messages reference channels (cascade on channel deletion) and users. The
 nullable `parent_message_id` self-reference reserves the thread relationship
-required by US-4.2; deleting a parent clears the link. Current sends leave it null; reply
-endpoints and thread UI remain a separate story.
+required by US-4.2; deleting a parent clears the link. Root sends leave it null; one-level replies reuse it without a schema change.
 Archiving a channel retains its messages but blocks reads, sends and room joins.
 
 The current and previous retained applications can continue using their existing
@@ -68,3 +68,36 @@ Revision 0009 is still unmerged and has not entered the develop auto-deployment
 path. These schema corrections update that initial migration. A disposable local
 database that already applied the earlier PR version must be recreated before
 reapplying it; Alembic does not rerun a revision already marked as applied.
+
+
+## One-level replies (SCRUM-64)
+
+Root history excludes replies. Choose Reply (or the reply count) to open a thread
+with the parent, paginated reply history and its own composer. Escape or Close
+replies closes the panel and returns keyboard focus to its trigger. Changing
+channel/parent or losing access clears the thread and its draft and aborts pending
+requests. Failed sends retain the exact draft and retry identity.
+
+`GET /messages/{parent_message_id}/replies` accepts the same bounded `before`/`limit`
+parameters and chronological page ordering as root history. It returns
+`{items, next_before, parent}`: `parent` is an additive canonical root snapshot so
+refreshing an older thread can reconcile its count without discarding or scrolling
+the loaded root history. The main history page shape is unchanged. Counts use SQL
+aggregates in a bounded query set, rather than fetching all replies or one query
+per root. Reply cursors must belong to this exact parent; root cursors must be roots.
+
+`POST /messages/{parent_message_id}/replies` accepts the existing send body and
+returns the reply. Both methods check current channel/workspace membership before
+looking up the root. Missing, foreign-channel and nested parents return 404. Same
+origin, archived-channel denial and the 5,000-code-point validation apply. Retry
+identity includes the parent: reusing an author/channel request ID for another
+thread or a root, even with identical text, returns 409.
+
+A created reply broadcasts `message.created` with its parent ID followed by
+`message.thread_updated` with the parent snapshot. Replies never appear as root
+bubbles. Live snapshots merge counts monotonically to tolerate reversed delivery;
+a bounded canonical thread refresh reconciles the parent and replies on focus,
+reconnect and explicit refresh. HTTP sends and WebSocket events reconcile by ID,
+without incrementing counts twice. Notification failure does not undo a committed
+reply. Frontend parsers continue to accept older fixtures without the two new
+message fields (equivalent to null parent and zero count).

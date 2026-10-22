@@ -26,8 +26,14 @@ class MessageResponse(BaseModel):
     author_name: str
     content: str
     created_at: datetime
+    parent_message_id: UUID | None
+    reply_count: int
 
 
 class MessagePage(BaseModel):
     items: list[MessageResponse]
     next_before: UUID | None
+
+
+class ReplyPage(MessagePage):
+    parent: MessageResponse

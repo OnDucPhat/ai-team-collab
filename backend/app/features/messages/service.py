@@ -1,7 +1,7 @@
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import select, tuple_
+from sqlalchemy import func, select, tuple_
 from sqlalchemy.orm import Session
 
 from app.features.auth.models import User
@@ -10,11 +10,14 @@ from app.features.messages.models import Message
 from app.features.messages.schemas import (
     MessagePage,
     MessageResponse,
+    ReplyPage,
     SendMessageRequest,
 )
 
 
-def response(message: Message, author_name: str) -> MessageResponse:
+def response(
+    message: Message, author_name: str, reply_count: int = 0
+) -> MessageResponse:
     return MessageResponse(
         id=message.id,
         channel_id=message.channel_id,
@@ -22,6 +25,8 @@ def response(message: Message, author_name: str) -> MessageResponse:
         author_name=author_name,
         content=message.content,
         created_at=message.created_at,
+        parent_message_id=message.parent_message_id,
+        reply_count=reply_count,
     )
 
 
@@ -31,6 +36,7 @@ def send_message(
     channel_id: UUID,
     user_id: UUID,
     body: SendMessageRequest,
+    parent_message_id: UUID | None = None,
 ) -> tuple[MessageResponse, bool]:
     with transaction(session):
         # The shared workspace/channel locks serialize sends with permission and
@@ -38,6 +44,8 @@ def send_message(
         require_channel(
             session, workspace_id, channel_id, user_id, require_membership=True
         )
+        if parent_message_id is not None:
+            require_parent(session, channel_id, parent_message_id)
         message = session.scalar(
             select(Message).where(
                 Message.channel_id == channel_id,
@@ -46,7 +54,10 @@ def send_message(
             )
         )
         created = message is None
-        if message is not None and message.content != body.content:
+        if message is not None and (
+            message.content != body.content
+            or message.parent_message_id != parent_message_id
+        ):
             raise HTTPException(409, "This request already sent different text.")
         if message is None:
             message = Message(
@@ -54,11 +65,15 @@ def send_message(
                 author_id=user_id,
                 client_request_id=body.client_request_id,
                 content=body.content,
+                parent_message_id=parent_message_id,
             )
             session.add(message)
             session.flush()
         name = session.scalar(select(User.display_name).where(User.id == user_id))
-        return response(message, name), created
+        count = session.scalar(
+            select(func.count()).where(Message.parent_message_id == message.id)
+        )
+        return response(message, name, count), created
 
 
 def list_messages(
@@ -68,20 +83,28 @@ def list_messages(
     user_id: UUID,
     before: UUID | None,
     limit: int,
+    parent_message_id: UUID | None = None,
 ) -> MessagePage:
     with transaction(session):
         require_channel(
             session, workspace_id, channel_id, user_id, require_membership=True
         )
+        if parent_message_id is not None:
+            require_parent(session, channel_id, parent_message_id)
         query = (
             select(Message, User.display_name)
             .join(User, User.id == Message.author_id)
-            .where(Message.channel_id == channel_id)
+            .where(
+                Message.channel_id == channel_id,
+                Message.parent_message_id == parent_message_id,
+            )
         )
         if before is not None:
             cursor = session.scalar(
                 select(Message).where(
-                    Message.id == before, Message.channel_id == channel_id
+                    Message.id == before,
+                    Message.channel_id == channel_id,
+                    Message.parent_message_id == parent_message_id,
                 )
             )
             if cursor is None:
@@ -94,7 +117,74 @@ def list_messages(
                 limit + 1
             )
         ).all()
-        items = [response(message, name) for message, name in reversed(rows[:limit])]
-        return MessagePage(
-            items=items, next_before=items[0].id if len(rows) > limit else None
+        page_rows = rows[:limit]
+        counts = (
+            dict(
+                session.execute(
+                    select(Message.parent_message_id, func.count())
+                    .where(
+                        Message.parent_message_id.in_(
+                            [message.id for message, _ in page_rows]
+                        )
+                    )
+                    .group_by(Message.parent_message_id)
+                ).all()
+            )
+            if page_rows and parent_message_id is None
+            else {}
         )
+        items = [
+            response(message, name, counts.get(message.id, 0))
+            for message, name in reversed(page_rows)
+        ]
+        next_before = items[0].id if len(rows) > limit else None
+        if parent_message_id is not None:
+            parent = require_parent(session, channel_id, parent_message_id)
+            name = session.scalar(
+                select(User.display_name).where(User.id == parent.author_id)
+            )
+            count = session.scalar(
+                select(func.count()).where(
+                    Message.parent_message_id == parent_message_id
+                )
+            )
+            return ReplyPage(
+                items=items,
+                next_before=next_before,
+                parent=response(parent, name, count),
+            )
+        return MessagePage(items=items, next_before=next_before)
+
+
+def require_parent(session: Session, channel_id: UUID, parent_id: UUID) -> Message:
+    parent = session.scalar(
+        select(Message).where(
+            Message.id == parent_id,
+            Message.channel_id == channel_id,
+            Message.parent_message_id.is_(None),
+        )
+    )
+    if parent is None:
+        raise HTTPException(404, "Thread not found.")
+    return parent
+
+
+def parent_snapshot(
+    session: Session,
+    workspace_id: UUID,
+    channel_id: UUID,
+    user_id: UUID,
+    parent_id: UUID,
+) -> MessageResponse:
+    with transaction(session):
+        require_channel(
+            session, workspace_id, channel_id, user_id, require_membership=True
+        )
+        parent = require_parent(session, channel_id, parent_id)
+        name = session.scalar(
+            select(User.display_name).where(User.id == parent.author_id)
+        )
+        count = session.scalar(
+            select(func.count()).where(Message.parent_message_id == parent_id)
+        )
+        return response(parent, name, count)

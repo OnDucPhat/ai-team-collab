@@ -329,3 +329,166 @@ it('retries the same older cursor after failure using the keyboard fallback', as
   expect(fetchMock.mock.calls[2][0]).toBe(fetchMock.mock.calls[1][0])
   expect(screen.getByText('Hello team')).toBeVisible()
 })
+
+it('opens replies and closes with focus returned', async () => {
+  const user = userEvent.setup()
+  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  fetchMock.mockResolvedValueOnce(page([]))
+  const trigger = screen.getByRole('button', { name: 'Reply' })
+  await user.click(trigger)
+  expect(
+    await screen.findByRole('dialog', { name: 'Thread replies' }),
+  ).toBeVisible()
+  await user.type(
+    screen.getByRole('textbox', { name: 'Reply' }),
+    'Thread draft',
+  )
+  fetchMock.mockRejectedValueOnce(new Error('offline'))
+  await user.click(screen.getByRole('button', { name: 'Send reply' }))
+  expect(await screen.findByText(/could not confirm reply/)).toBeVisible()
+  expect(screen.getByRole('textbox', { name: 'Reply' })).toHaveValue(
+    'Thread draft',
+  )
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(trigger).toHaveFocus()
+})
+
+it('never renders live replies as root messages and keeps newest thread count', async () => {
+  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  act(() => {
+    realtime.onEvent?.({
+      type: 'message.created',
+      payload: {
+        ...message,
+        id: 'r1',
+        parent_message_id: 'm1',
+        content: 'Only in thread',
+      },
+    })
+    realtime.onEvent?.({
+      type: 'message.thread_updated',
+      payload: { ...message, reply_count: 3 },
+    })
+    realtime.onEvent?.({
+      type: 'message.thread_updated',
+      payload: { ...message, reply_count: 1 },
+    })
+  })
+  expect(screen.queryByText('Only in thread')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: '3 replies' })).toBeVisible()
+})
+
+it('retries a reply with the same identity and clears the thread on channel change', async () => {
+  const user = userEvent.setup()
+  const view = render(<MessageThread workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  fetchMock.mockResolvedValueOnce(page([]))
+  await user.click(screen.getByRole('button', { name: 'Reply' }))
+  await screen.findByText('No replies yet.')
+  await user.type(screen.getByRole('textbox', { name: 'Reply' }), 'Exact text')
+  fetchMock.mockRejectedValueOnce(new Error('offline'))
+  await user.click(screen.getByRole('button', { name: 'Send reply' }))
+  await screen.findByText(/could not confirm reply/)
+  fetchMock.mockResolvedValueOnce(
+    Response.json({
+      ...message,
+      id: 'r1',
+      content: 'Exact text',
+      parent_message_id: 'm1',
+    }),
+  )
+  fetchMock.mockResolvedValueOnce(page([]))
+  fetchMock.mockResolvedValueOnce(page())
+  await user.click(screen.getByRole('button', { name: 'Send reply' }))
+  await waitFor(() =>
+    expect(screen.getByRole('textbox', { name: 'Reply' })).toHaveValue(''),
+  )
+  const posts = fetchMock.mock.calls.filter(
+    ([, init]) => init.method === 'POST',
+  )
+  expect(posts[0][0]).toMatch(/\/messages\/m1\/replies$/)
+  expect(posts[0][1].body).toBe(posts[1][1].body)
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ items: [], next_before: null }),
+  )
+  view.rerender(<MessageThread workspaceId="w1" channelId="c2" />)
+  await waitFor(() =>
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
+  )
+})
+
+it('aborts reply history and removes private thread data on revocation', async () => {
+  const user = userEvent.setup()
+  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  fetchMock.mockImplementationOnce(() => new Promise(() => {}))
+  await user.click(screen.getByRole('button', { name: 'Reply' }))
+  const replySignal = fetchMock.mock.calls.at(-1)![1].signal as AbortSignal
+  act(() =>
+    realtime.onEvent?.({ type: 'channel.left', payload: { channel_id: 'c1' } }),
+  )
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  expect(replySignal.aborted).toBe(true)
+})
+
+it('reconciles older parent count from reply history without discarding loaded roots', async () => {
+  const user = userEvent.setup()
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ items: [message], next_before: 'm1' }),
+  )
+  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  const old = {
+    ...message,
+    id: 'old',
+    content: 'Older parent',
+    created_at: '2026-10-18T01:00:00Z',
+  }
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ items: [old], next_before: null }),
+  )
+  await user.click(screen.getByRole('button', { name: 'Load older messages' }))
+  await screen.findByText('Older parent')
+  fetchMock.mockResolvedValueOnce(
+    Response.json({
+      items: [],
+      next_before: null,
+      parent: { ...old, reply_count: 5 },
+    }),
+  )
+  await user.click(screen.getAllByRole('button', { name: 'Reply' })[0])
+  await screen.findByText('No replies yet.')
+  expect(screen.getByRole('button', { name: '5 replies' })).toBeVisible()
+  expect(screen.getByText('Hello team')).toBeVisible()
+})
+
+it('keeps a live parent count that arrives during a stale root refresh', async () => {
+  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  let resolve!: (value: Response) => void
+  fetchMock.mockImplementationOnce(
+    () =>
+      new Promise<Response>((done) => {
+        resolve = done
+      }),
+  )
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh messages' }))
+  act(() =>
+    realtime.onEvent?.({
+      type: 'message.thread_updated',
+      payload: { ...message, reply_count: 3 },
+    }),
+  )
+  await act(async () =>
+    resolve(
+      Response.json({
+        items: [{ ...message, reply_count: 1 }],
+        next_before: null,
+      }),
+    ),
+  )
+  expect(screen.getByRole('button', { name: '3 replies' })).toBeVisible()
+})
