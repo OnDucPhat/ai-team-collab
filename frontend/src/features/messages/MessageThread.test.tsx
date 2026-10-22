@@ -1,4 +1,4 @@
-import { act, render, screen, waitFor } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
 import type { RealtimeOptions } from '@/lib/realtime'
@@ -218,3 +218,91 @@ it.each(['x', '👋'])(
     expect(JSON.parse(posts[0][1].body).content).toBe(content)
   },
 )
+
+it('loads near the top once, retains the visible anchor across live appends, and stops at the end', async () => {
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ items: [message], next_before: message.id }),
+  )
+  let finish!: (response: Response) => void
+  fetchMock.mockImplementationOnce(
+    () =>
+      new Promise<Response>((resolve) => {
+        finish = resolve
+      }),
+  )
+  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  const log = screen.getByRole('log', { name: 'Messages' })
+  Object.defineProperties(log, {
+    clientHeight: { configurable: true, value: 300 },
+    scrollHeight: { configurable: true, get: () => log.children.length * 400 },
+  })
+  const original = screen.getByText('Hello team').closest('article')!
+  vi.spyOn(original, 'getBoundingClientRect').mockImplementation(
+    () =>
+      ({
+        top: Array.from(log.children).indexOf(original) * 400 - log.scrollTop,
+      }) as DOMRect,
+  )
+  log.scrollTop = 25
+  act(() => {
+    fireEvent.scroll(log)
+    fireEvent.scroll(log)
+  })
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(fetchMock.mock.calls[1][0]).toContain('?before=m1')
+  act(() =>
+    realtime.onEvent?.({
+      type: 'message.created',
+      payload: {
+        ...message,
+        id: 'm2',
+        content: 'Live at bottom',
+        created_at: '2026-10-20T01:00:00Z',
+      },
+    }),
+  )
+  expect(log.scrollTop).toBe(25)
+  await act(async () =>
+    finish(
+      page([
+        {
+          ...message,
+          id: 'old',
+          content: 'Earlier',
+          created_at: '2026-10-18T01:00:00Z',
+        },
+      ]),
+    ),
+  )
+  expect(log.scrollTop).toBe(425)
+  expect(screen.getByText('Live at bottom')).toBeVisible()
+  log.scrollTop = 0
+  fireEvent.scroll(log)
+  expect(fetchMock).toHaveBeenCalledTimes(2)
+  expect(
+    screen.queryByRole('button', { name: 'Load older messages' }),
+  ).not.toBeInTheDocument()
+})
+
+it('retries the same older cursor after failure using the keyboard fallback', async () => {
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ items: [message], next_before: message.id }),
+  )
+  const user = userEvent.setup()
+  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  fetchMock.mockRejectedValueOnce(new Error('offline'))
+  fireEvent.scroll(screen.getByRole('log', { name: 'Messages' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('could not load')
+  fetchMock.mockResolvedValueOnce(page([]))
+  const fallback = screen.getByRole('button', { name: 'Load older messages' })
+  fallback.focus()
+  await user.keyboard('{Enter}')
+  await waitFor(() =>
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument(),
+  )
+  expect(fetchMock.mock.calls[1][0]).toContain('?before=m1')
+  expect(fetchMock.mock.calls[2][0]).toBe(fetchMock.mock.calls[1][0])
+  expect(screen.getByText('Hello team')).toBeVisible()
+})

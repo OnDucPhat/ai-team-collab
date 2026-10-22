@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { Button } from '@/components/Button'
 import { RealtimeClient } from '@/lib/realtime'
 import {
@@ -38,6 +38,7 @@ export function MessageThread({ workspaceId, channelId }: MessageThreadProps) {
   const composer = useRef<HTMLTextAreaElement>(null)
   const timeline = useRef<HTMLDivElement>(null)
   const followLatest = useRef(true)
+  const historyAnchor = useRef<{ element: Element; top: number } | null>(null)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -97,7 +98,10 @@ export function MessageThread({ workspaceId, channelId }: MessageThreadProps) {
     }
     refresh.current = async (older) => {
       if (controller.signal.aborted || revoked) return
+      if (older && request && !request.signal.aborted) return
       request?.abort()
+      historyAnchor.current = null
+      if (older) followLatest.current = false
       const current = new AbortController()
       request = current
       incoming.current = []
@@ -110,6 +114,19 @@ export function MessageThread({ workspaceId, channelId }: MessageThreadProps) {
           older,
         )
         if (current.signal.aborted || controller.signal.aborted) return
+        if (older && timeline.current) {
+          const box = timeline.current
+          const top = box.getBoundingClientRect().top
+          const element =
+            Array.from(box.children).find(
+              (child) => child.getBoundingClientRect().bottom > top,
+            ) ?? box.firstElementChild
+          if (element)
+            historyAnchor.current = {
+              element,
+              top: element.getBoundingClientRect().top,
+            }
+        }
         setMessages((previous) =>
           mergeMessages(older ? previous : [], page.items, incoming.current),
         )
@@ -125,6 +142,7 @@ export function MessageThread({ workspaceId, channelId }: MessageThreadProps) {
         else
           setError('We could not load messages. Please refresh to try again.')
       } finally {
+        if (request === current) request = undefined
         if (!current.signal.aborted && !controller.signal.aborted)
           setLoading(false)
       }
@@ -144,7 +162,18 @@ export function MessageThread({ workspaceId, channelId }: MessageThreadProps) {
     }
   }, [workspaceId, channelId])
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    const anchor = historyAnchor.current
+    historyAnchor.current = null
+    if (
+      anchor &&
+      timeline.current &&
+      timeline.current.contains(anchor.element)
+    ) {
+      timeline.current.scrollTop +=
+        anchor.element.getBoundingClientRect().top - anchor.top
+      return
+    }
     if (followLatest.current && timeline.current)
       timeline.current.scrollTop = timeline.current.scrollHeight
   }, [messages])
@@ -252,11 +281,15 @@ export function MessageThread({ workspaceId, channelId }: MessageThreadProps) {
         aria-live="polite"
         onScroll={() => {
           const box = timeline.current
-          if (box)
+          if (box) {
             followLatest.current =
+              !(before && box.scrollTop < 80) &&
               box.scrollHeight - box.scrollTop - box.clientHeight < 80
+            if (box.scrollTop < 80 && before && !loading && !unavailable)
+              void refresh.current(before)
+          }
         }}
-        className="max-h-96 space-y-5 overflow-y-auto py-4"
+        className="max-h-96 space-y-5 overflow-y-auto py-4 [overflow-anchor:none]"
       >
         {messages.map((message) => (
           <article
