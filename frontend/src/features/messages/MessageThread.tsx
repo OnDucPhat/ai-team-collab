@@ -124,7 +124,7 @@ export function MessageThread({ workspaceId, channelId }: MessageThreadProps) {
           if (element)
             historyAnchor.current = {
               element,
-              top: element.getBoundingClientRect().top,
+              top: element.getBoundingClientRect().top - top,
             }
         }
         setMessages((previous) =>
@@ -171,7 +171,9 @@ export function MessageThread({ workspaceId, channelId }: MessageThreadProps) {
       timeline.current.contains(anchor.element)
     ) {
       timeline.current.scrollTop +=
-        anchor.element.getBoundingClientRect().top - anchor.top
+        anchor.element.getBoundingClientRect().top -
+        timeline.current.getBoundingClientRect().top -
+        anchor.top
       return
     }
     if (followLatest.current && timeline.current)

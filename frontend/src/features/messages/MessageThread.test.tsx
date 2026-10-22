@@ -237,14 +237,34 @@ it('loads near the top once, retains the visible anchor across live appends, and
     clientHeight: { configurable: true, value: 300 },
     scrollHeight: { configurable: true, get: () => log.children.length * 400 },
   })
+  vi.spyOn(log, 'getBoundingClientRect').mockImplementation(
+    () =>
+      ({
+        top:
+          100 +
+          (screen.queryByText('Loading messages…') ? 48 : 0) +
+          (screen.queryByRole('button', { name: 'Load older messages' })
+            ? 44
+            : 0),
+      }) as DOMRect,
+  )
   const original = screen.getByText('Hello team').closest('article')!
   vi.spyOn(original, 'getBoundingClientRect').mockImplementation(
     () =>
       ({
-        top: Array.from(log.children).indexOf(original) * 400 - log.scrollTop,
+        top:
+          log.getBoundingClientRect().top +
+          Array.from(log.children).indexOf(original) * 400 -
+          log.scrollTop,
+        bottom:
+          log.getBoundingClientRect().top +
+          (Array.from(log.children).indexOf(original) + 1) * 400 -
+          log.scrollTop,
       }) as DOMRect,
   )
   log.scrollTop = 25
+  const readingOffset =
+    original.getBoundingClientRect().top - log.getBoundingClientRect().top
   act(() => {
     fireEvent.scroll(log)
     fireEvent.scroll(log)
@@ -275,6 +295,9 @@ it('loads near the top once, retains the visible anchor across live appends, and
       ]),
     ),
   )
+  expect(
+    original.getBoundingClientRect().top - log.getBoundingClientRect().top,
+  ).toBe(readingOffset)
   expect(log.scrollTop).toBe(425)
   expect(screen.getByText('Live at bottom')).toBeVisible()
   log.scrollTop = 0
