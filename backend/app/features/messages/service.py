@@ -216,3 +216,130 @@ def author_role(session: Session, workspace_id: UUID, user_id: UUID) -> str | No
             WorkspaceMember.user_id == user_id,
         )
     )
+
+
+def serialize_messages(
+    session: Session, workspace_id: UUID, messages: list[Message]
+) -> list[MessageResponse]:
+    if not messages:
+        return []
+    authors = {
+        user_id: (name, role)
+        for user_id, name, role in session.execute(
+            select(User.id, User.display_name, WorkspaceMember.role)
+            .outerjoin(
+                WorkspaceMember,
+                (WorkspaceMember.user_id == User.id)
+                & (WorkspaceMember.workspace_id == workspace_id),
+            )
+            .where(User.id.in_({message.author_id for message in messages}))
+        )
+    }
+    counts = dict(
+        session.execute(
+            select(Message.parent_message_id, func.count())
+            .where(Message.parent_message_id.in_([m.id for m in messages]))
+            .group_by(Message.parent_message_id)
+        ).all()
+    )
+    return [
+        response(
+            m, authors[m.author_id][0], counts.get(m.id, 0), authors[m.author_id][1]
+        )
+        for m in messages
+    ]
+
+
+def search_messages(
+    session: Session,
+    workspace_id: UUID,
+    channel_id: UUID,
+    user_id: UUID,
+    q: str,
+    before: UUID | None,
+    limit: int,
+) -> MessagePage:
+    q = q.strip()
+    if not q or len(q) > 200:
+        raise HTTPException(422, "Search text must contain 1 to 200 characters.")
+    with transaction(session):
+        require_channel(
+            session, workspace_id, channel_id, user_id, require_membership=True
+        )
+        query = select(Message).where(
+            Message.channel_id == channel_id,
+            Message.content.icontains(q, autoescape=True),
+        )
+        if before is not None:
+            cursor = session.scalar(query.where(Message.id == before))
+            if cursor is None:
+                raise HTTPException(404, "Message cursor not found.")
+            query = query.where(
+                tuple_(Message.created_at, Message.id) < (cursor.created_at, cursor.id)
+            )
+        rows = list(
+            session.scalars(
+                query.order_by(Message.created_at.desc(), Message.id.desc()).limit(
+                    limit + 1
+                )
+            )
+        )
+        return MessagePage(
+            items=serialize_messages(session, workspace_id, rows[:limit]),
+            next_before=rows[limit - 1].id if len(rows) > limit else None,
+        )
+
+
+def message_context(
+    session: Session,
+    workspace_id: UUID,
+    channel_id: UUID,
+    user_id: UUID,
+    target_id: UUID,
+    parent_id: UUID | None = None,
+) -> MessagePage:
+    with transaction(session):
+        require_channel(
+            session, workspace_id, channel_id, user_id, require_membership=True
+        )
+        target = session.scalar(
+            select(Message).where(
+                Message.channel_id == channel_id, Message.id == target_id
+            )
+        )
+        if target is None:
+            raise HTTPException(404, "Message not found.")
+        if parent_id is not None:
+            parent = require_parent(session, channel_id, parent_id)
+            if target.parent_message_id != parent_id:
+                raise HTTPException(404, "Reply not found.")
+        elif target.parent_message_id is not None:
+            target = require_parent(session, channel_id, target.parent_message_id)
+        query = select(Message).where(
+            Message.channel_id == channel_id,
+            Message.parent_message_id == parent_id,
+        )
+        key = (target.created_at, target.id)
+        older = list(
+            session.scalars(
+                query.where(tuple_(Message.created_at, Message.id) < key)
+                .order_by(Message.created_at.desc(), Message.id.desc())
+                .limit(26)
+            )
+        )
+        newer = list(
+            session.scalars(
+                query.where(tuple_(Message.created_at, Message.id) > key)
+                .order_by(Message.created_at, Message.id)
+                .limit(24)
+            )
+        )
+        items = serialize_messages(
+            session, workspace_id, list(reversed(older[:25])) + [target] + newer
+        )
+        result = dict(items=items, next_before=items[0].id if len(older) > 25 else None)
+        if parent_id is not None:
+            return ReplyPage(
+                **result, parent=serialize_messages(session, workspace_id, [parent])[0]
+            )
+        return MessagePage(**result)

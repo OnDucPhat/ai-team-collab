@@ -105,3 +105,13 @@ message fields (equivalent to null parent and zero count).
 ### Author roles (SCRUM-66)
 
 Responses expose `author_role` from current workspace membership (`owner`, `admin`, `member`, or null for former members). Historical authors remain visible after leaving. Root messages and replies share accessible role labels and theme-aware author colors; color never grants permissions.
+
+### Channel search (SCRUM-67)
+
+Submit Search this channel to search root messages and replies with a literal, case-insensitive substring. Queries are trimmed and limited to 200 Unicode characters. `%` and `_` are ordinary characters. Results show newest first, with an opaque message-ID cursor and up to 100 results per page (50 by default). A cursor must match both the channel and query.
+
+`GET .../messages/search?q=...&before=...&limit=...` returns MessagePage. Every read rechecks current workspace/channel membership and rejects archived channels; responses are no-store.
+
+Open message loads a bounded context window around the selected message. `GET .../messages/{id}/context` resolves a reply to its root and returns at most 25 older roots, the root, and 24 newer roots. `GET .../messages/{parent}/replies/context?target={reply}` returns the same bounds for replies plus the canonical parent. Both validate channel, parent and target. Context pages are chronological and retain `next_before` for older history. No client-side full-history fetch is needed.
+
+The selected message is highlighted and keyboard focused. Focus/reconnect refresh keeps its context; incoming messages do not scroll it away. Back to latest messages restores normal history. Search requests are cancelled on reset, channel change and access loss.

@@ -125,3 +125,45 @@ async def send_reply(
         except Exception:
             logger.exception("Reply notification failed after commit.")
     return result
+
+
+@router.get("/search", response_model=MessagePage)
+def search_messages(
+    workspace_id: UUID,
+    channel_id: UUID,
+    user: CurrentUser,
+    session: DatabaseSession,
+    q: Annotated[str, Query(max_length=1000)],
+    before: UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> MessagePage:
+    return service.search_messages(
+        session, workspace_id, channel_id, user.id, q, before, limit
+    )
+
+
+@router.get("/{message_id}/context", response_model=MessagePage)
+def message_context(
+    workspace_id: UUID,
+    channel_id: UUID,
+    message_id: UUID,
+    user: CurrentUser,
+    session: DatabaseSession,
+) -> MessagePage:
+    return service.message_context(
+        session, workspace_id, channel_id, user.id, message_id
+    )
+
+
+@router.get("/{parent_id}/replies/context", response_model=ReplyPage)
+def reply_context(
+    workspace_id: UUID,
+    channel_id: UUID,
+    parent_id: UUID,
+    target: UUID,
+    user: CurrentUser,
+    session: DatabaseSession,
+) -> MessagePage:
+    return service.message_context(
+        session, workspace_id, channel_id, user.id, target, parent_id
+    )

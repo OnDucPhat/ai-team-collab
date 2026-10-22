@@ -1,14 +1,24 @@
+import { cn } from '@/lib/cn'
 import { MessageAuthor } from './MessageAuthor'
 import type { Message } from './messagesApi'
 
 export type MessageItemProps = {
   message: Message
+  selected?: boolean
   onReply?: (trigger: HTMLButtonElement) => void
 }
 
-export function MessageItem({ message, onReply }: MessageItemProps) {
+export function MessageItem({ message, onReply, selected }: MessageItemProps) {
   return (
-    <article className="rounded-xl border border-line p-4">
+    <article
+      data-message-id={message.id}
+      tabIndex={selected ? -1 : undefined}
+      aria-label={selected ? 'Selected message' : undefined}
+      className={cn(
+        'rounded-xl border border-line p-4',
+        selected && 'border-accent-text bg-message-highlight',
+      )}
+    >
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <MessageAuthor name={message.author_name} role={message.author_role} />
         <time dateTime={message.created_at} className="text-xs text-muted">

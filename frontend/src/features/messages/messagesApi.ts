@@ -129,3 +129,58 @@ export async function sendMessage(
     throw new Error('Invalid message response')
   return value
 }
+
+export async function findMessages(
+  workspaceId: string,
+  channelId: string,
+  signal: AbortSignal,
+  query: { q: string; before?: string } | { target: string; parent?: string },
+): Promise<MessagePage> {
+  const base = `/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/messages`
+  let path: string
+  if ('q' in query) {
+    const params = new URLSearchParams({ q: query.q })
+    if (query.before) params.set('before', query.before)
+    path = `${base}/search?${params}`
+  } else {
+    path = query.parent
+      ? `${base}/${encodeURIComponent(query.parent)}/replies/context?target=${encodeURIComponent(query.target)}`
+      : `${base}/${encodeURIComponent(query.target)}/context`
+  }
+  const result = await fetch(path, {
+    signal,
+    credentials: 'same-origin',
+    cache: 'no-store',
+  })
+  if (!result.ok) throw new MessageRequestError(result.status)
+  const value = (await result.json()) as MessagePage
+  if (
+    !value ||
+    !Array.isArray(value.items) ||
+    !value.items.every(
+      (item) => isMessage(item) && item.channel_id === channelId,
+    ) ||
+    !(value.next_before === null || typeof value.next_before === 'string')
+  )
+    throw new Error('Invalid message results')
+  if (!('q' in query)) {
+    const parentId = query.parent ?? null
+    if (
+      !value.items.every(
+        (item) => (item.parent_message_id ?? null) === parentId,
+      )
+    )
+      throw new Error('Invalid context')
+    if (
+      query.parent &&
+      (!isMessage(value.parent) ||
+        value.parent.id !== query.parent ||
+        value.parent.channel_id !== channelId ||
+        value.parent.parent_message_id)
+    )
+      throw new Error('Invalid context parent')
+    if (query.parent && !value.items.some((item) => item.id === query.target))
+      throw new Error('Missing context target')
+  }
+  return value
+}

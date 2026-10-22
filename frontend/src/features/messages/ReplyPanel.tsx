@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { MessageComposer } from './MessageComposer'
 import { MessageItem } from './MessageItem'
 import {
+  findMessages,
   listMessages,
   MessageRequestError,
   sendMessage,
@@ -13,6 +14,7 @@ export type ReplyPanelProps = {
   channelId: string
   parent: Message
   revision: number
+  targetId?: string
   onClose: () => void
   onRevoke: () => void
   onParent: (parent: Message) => void
@@ -23,6 +25,7 @@ export function ReplyPanel({
   channelId,
   parent,
   revision,
+  targetId,
   onClose,
   onRevoke,
   onParent,
@@ -31,8 +34,11 @@ export function ReplyPanel({
   const [before, setBefore] = useState<string | null>(null)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
+  const [sent, setSent] = useState(false)
   const [loading, setLoading] = useState(true)
   const [sending, setSending] = useState(false)
+  const replyLog = useRef<HTMLDivElement>(null)
+  const focused = useRef(false)
   const textarea = useRef<HTMLTextAreaElement>(null)
   const lifecycle = useRef<AbortController | null>(null)
   const request = useRef<AbortController | null>(null)
@@ -54,21 +60,28 @@ export function ReplyPanel({
   }, [onClose])
   useEffect(() => {
     const controller = new AbortController()
+    focused.current = false
     lifecycle.current = controller
-    textarea.current?.focus()
+    if (!targetId) textarea.current?.focus()
     load.current = async (older) => {
       request.current?.abort()
       const current = new AbortController()
       request.current = current
       setLoading(true)
       try {
-        const page = await listMessages(
-          workspaceId,
-          channelId,
-          current.signal,
-          older,
-          parent.id,
-        )
+        const page =
+          targetId && !older
+            ? await findMessages(workspaceId, channelId, current.signal, {
+                target: targetId,
+                parent: parent.id,
+              })
+            : await listMessages(
+                workspaceId,
+                channelId,
+                current.signal,
+                older,
+                parent.id,
+              )
         if (current.signal.aborted || controller.signal.aborted) return
         setItems((previous) =>
           [
@@ -110,10 +123,24 @@ export function ReplyPanel({
       retry.current = null
       window.removeEventListener('focus', focus)
     }
-  }, [workspaceId, channelId, parent.id])
+  }, [workspaceId, channelId, parent.id, targetId])
   useEffect(() => {
     void load.current()
-  }, [revision])
+  }, [revision, targetId])
+  useLayoutEffect(() => {
+    if (!targetId || focused.current) return
+    const element = Array.from(replyLog.current?.children ?? []).find(
+      (child) => child.getAttribute('data-message-id') === targetId,
+    ) as HTMLElement | undefined
+    if (element) {
+      focused.current = true
+      element.focus({ preventScroll: true })
+      if (replyLog.current)
+        replyLog.current.scrollTop =
+          element.offsetTop - replyLog.current.offsetTop
+      element.scrollIntoView?.({ block: 'nearest' })
+    }
+  }, [items, targetId])
   async function send() {
     const signal = lifecycle.current?.signal
     if (
@@ -131,6 +158,7 @@ export function ReplyPanel({
     retry.current = attempt
     pending.current = true
     setSending(true)
+    setSent(false)
     setError('')
     try {
       await sendMessage(
@@ -143,6 +171,7 @@ export function ReplyPanel({
       )
       if (signal.aborted) return
       setDraft('')
+      setSent(true)
       retry.current = null
       void load.current()
 
@@ -211,16 +240,26 @@ export function ReplyPanel({
         </p>
       )}
       <div
+        ref={replyLog}
         role="log"
         aria-label="Replies"
         className="max-h-80 space-y-3 overflow-y-auto py-4"
       >
         {items.map((item) => (
-          <MessageItem key={item.id} message={item} />
+          <MessageItem
+            key={item.id}
+            message={item}
+            selected={targetId === item.id}
+          />
         ))}
       </div>
       {!loading && items.length === 0 && (
         <p className="py-3 text-sm text-muted">No replies yet.</p>
+      )}
+      {sent && (
+        <p role="status" className="py-3 text-sm text-muted">
+          Reply sent.
+        </p>
       )}
       <MessageComposer
         kind="Reply"

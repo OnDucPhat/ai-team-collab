@@ -492,3 +492,73 @@ it('keeps a live parent count that arrives during a stale root refresh', async (
   )
   expect(screen.getByRole('button', { name: '3 replies' })).toBeVisible()
 })
+
+it.each([false, true])(
+  'opens an older search result in bounded context (reply=%s) and retains it on focus',
+  async (reply) => {
+    const oldRoot = { ...message, id: 'old-root', content: 'Old launch root' }
+    const oldReply = {
+      ...message,
+      id: 'old-reply',
+      content: 'Old launch reply',
+      parent_message_id: 'old-root',
+    }
+    const result = reply ? oldReply : oldRoot
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes('/search?')) return page([result])
+      if (url.includes('/replies/context'))
+        return Response.json({
+          items: [oldReply],
+          next_before: null,
+          parent: oldRoot,
+        })
+      if (url.endsWith('/context')) return page([oldRoot])
+      return page()
+    })
+    render(<MessageThread workspaceId="w1" channelId="c1" />)
+    await screen.findByText('Hello team')
+    fireEvent.change(screen.getByRole('searchbox'), {
+      target: { value: 'launch' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: 'Search messages' }))
+    fireEvent.click(
+      await screen.findByRole('button', {
+        name: reply ? 'Open message reply' : 'Open message',
+      }),
+    )
+    const log = await screen.findByRole('log', {
+      name: reply ? 'Replies' : 'Messages',
+    })
+    await waitFor(() => expect(log).toHaveTextContent(result.content))
+    await waitFor(() =>
+      expect(document.activeElement).toHaveAttribute(
+        'data-message-id',
+        result.id,
+      ),
+    )
+    fireEvent(window, new Event('focus'))
+    await waitFor(() =>
+      expect(
+        fetchMock.mock.calls.filter(([url]) => url.endsWith('/context')).length,
+      ).toBeGreaterThan(1),
+    )
+    expect(log).toHaveTextContent(result.content)
+    act(() =>
+      realtime.onEvent?.({
+        type: 'message.created',
+        payload: { ...message, id: 'new', content: 'Newest live' },
+      }),
+    )
+    expect(screen.getByRole('log', { name: 'Messages' })).not.toHaveTextContent(
+      'Newest live',
+    )
+    fireEvent.click(
+      screen.getByRole('button', { name: 'Back to latest messages' }),
+    )
+    await waitFor(() =>
+      expect(screen.getByRole('log', { name: 'Messages' })).toHaveTextContent(
+        'Hello team',
+      ),
+    )
+  },
+)

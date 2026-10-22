@@ -1,9 +1,11 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { MessageSearch } from './MessageSearch'
 import { ReplyPanel } from './ReplyPanel'
 import { MessageItem } from './MessageItem'
 import { MessageComposer } from './MessageComposer'
 import { RealtimeClient } from '@/lib/realtime'
 import {
+  findMessages,
   isMessage,
   listMessages,
   MessageRequestError,
@@ -38,6 +40,10 @@ export function MessageThread(props: MessageThreadProps) {
 }
 
 function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
+  const [selected, setSelected] = useState<Message | null>(null)
+  const selection = useRef<Message | null>(null)
+  const focusSelection = useRef(false)
+  const navigate = useRef<(message: Message) => Promise<void>>(async () => {})
   const [parent, setParent] = useState<Message | null>(null)
   const [threadRevision, setThreadRevision] = useState(0)
   const replyTrigger = useRef<HTMLButtonElement | null>(null)
@@ -125,6 +131,7 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
           event.type === 'message.created' &&
           isMessage(event.payload)
         ) {
+          if (selection.current) return
           incoming.current.push(event.payload)
           setMessages((current) =>
             mergeMessages(current, [event.payload as Message]),
@@ -149,6 +156,8 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
       controller.abort()
       client.stop()
       setParent(null)
+      setSelected(null)
+      selection.current = null
       retry.current = null
       setMessages([])
       setDraft('')
@@ -170,12 +179,24 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
       incoming.current = []
       setLoading(true)
       try {
-        const page = await listMessages(
-          workspaceId,
-          channelId,
-          current.signal,
-          older,
-        )
+        const target = selection.current
+        const page =
+          target && !older
+            ? await findMessages(workspaceId, channelId, current.signal, {
+                target: target.id,
+              })
+            : await listMessages(workspaceId, channelId, current.signal, older)
+        if (
+          target &&
+          !older &&
+          !current.signal.aborted &&
+          !controller.signal.aborted
+        ) {
+          const rootId = target.parent_message_id ?? target.id
+          const root = page.items.find((item) => item.id === rootId)
+          if (!root) throw new Error('Missing selected message')
+          if (target.parent_message_id) setParent(root)
+        }
         if (current.signal.aborted || controller.signal.aborted) return
         if (older && timeline.current) {
           const box = timeline.current
@@ -191,7 +212,11 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
             }
         }
         setMessages((previous) =>
-          mergeMessages(older ? previous : [], page.items, incoming.current),
+          mergeMessages(
+            older ? previous : [],
+            page.items,
+            selection.current ? [] : incoming.current,
+          ),
         )
         setBefore(page.next_before)
         setError('')
@@ -210,6 +235,14 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
           setLoading(false)
       }
     }
+    navigate.current = async (message) => {
+      selection.current = message
+      setSelected(message)
+      setParent(null)
+      followLatest.current = false
+      focusSelection.current = true
+      await refresh.current()
+    }
     void refresh.current()
     client.setChannel(channelId)
     client.start()
@@ -226,6 +259,21 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
   }, [workspaceId, channelId])
 
   useLayoutEffect(() => {
+    if (focusSelection.current && selection.current && timeline.current) {
+      const rootId = selection.current.parent_message_id ?? selection.current.id
+      const element = Array.from(timeline.current.children).find(
+        (child) => child.getAttribute('data-message-id') === rootId,
+      ) as HTMLElement | undefined
+      if (element) {
+        focusSelection.current = false
+        if (!selection.current.parent_message_id) {
+          element.focus({ preventScroll: true })
+          element.scrollIntoView?.({ block: 'nearest' })
+        }
+        timeline.current.scrollTop =
+          element.offsetTop - timeline.current.offsetTop
+      }
+    }
     const anchor = historyAnchor.current
     historyAnchor.current = null
     if (
@@ -271,7 +319,7 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
       )
       if (signal.aborted) return
       incoming.current.push(message)
-      followLatest.current = true
+      followLatest.current = !selection.current
       setMessages((current) => mergeMessages(current, [message]))
       setDraft('')
       retry.current = null
@@ -316,6 +364,33 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
           Refresh messages
         </button>
       </div>
+      {!unavailable && (
+        <MessageSearch
+          workspaceId={workspaceId}
+          channelId={channelId}
+          onOpen={(message) => navigate.current(message)}
+          onRevoke={() => revoke.current()}
+        />
+      )}
+      {selected && (
+        <div className="my-3 flex flex-wrap items-center gap-3 text-sm">
+          <p>Viewing a search result in context.</p>
+          <button
+            type="button"
+            className="min-h-11 font-semibold text-accent-text"
+            onClick={() => {
+              selection.current = null
+              setSelected(null)
+              setParent(null)
+              focusSelection.current = false
+              followLatest.current = true
+              void refresh.current()
+            }}
+          >
+            Back to latest messages
+          </button>
+        </div>
+      )}
       {error && (
         <p role="alert" className="my-3 text-sm text-ink">
           {error}
@@ -348,6 +423,7 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
           const box = timeline.current
           if (box) {
             followLatest.current =
+              !selection.current &&
               !(before && box.scrollTop < 80) &&
               box.scrollHeight - box.scrollTop - box.clientHeight < 80
             if (box.scrollTop < 80 && before && !loading && !unavailable)
@@ -360,6 +436,7 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
           <MessageItem
             key={message.id}
             message={message}
+            selected={selected?.id === message.id}
             onReply={(trigger) => {
               replyTrigger.current = trigger
               setParent(message)
@@ -374,6 +451,9 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
           channelId={channelId}
           parent={parent}
           revision={threadRevision}
+          targetId={
+            selected?.parent_message_id === parent.id ? selected.id : undefined
+          }
           onRevoke={() => revoke.current()}
           onClose={() => {
             setParent(null)
