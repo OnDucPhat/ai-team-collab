@@ -3,6 +3,7 @@ export type Message = {
   channel_id: string
   author_id: string
   author_name: string
+  author_role?: 'owner' | 'admin' | 'member' | null
   content: string
   parent_message_id?: string | null
   reply_count?: number
@@ -33,6 +34,9 @@ export function isMessage(value: unknown): value is Message {
       'created_at',
     ].every((key) => typeof item[key] === 'string') &&
     Number.isFinite(Date.parse(String(item.created_at))) &&
+    (item.author_role === undefined ||
+      item.author_role === null ||
+      ['owner', 'admin', 'member'].includes(String(item.author_role))) &&
     (item.parent_message_id === undefined ||
       item.parent_message_id === null ||
       typeof item.parent_message_id === 'string') &&

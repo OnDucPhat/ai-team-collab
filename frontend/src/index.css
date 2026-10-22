@@ -19,6 +19,7 @@
   --font-display:
     -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
 
+  --color-role-owner: #854d0e;
   --color-ink: #15171c;
   --color-muted: #657085;
   --color-nav: #31394c;
@@ -86,6 +87,7 @@
       --color-profile-danger: #ffa8a0;
       --color-profile-border: #717c90;
       --color-profile-muted: #aeb7c9;
+      --color-role-owner: #facc15;
       --color-ink: #f4f4ef;
       --color-muted: #aeb7c9;
       --color-nav: #c8cedb;

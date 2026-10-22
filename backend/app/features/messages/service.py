@@ -13,16 +13,21 @@ from app.features.messages.schemas import (
     ReplyPage,
     SendMessageRequest,
 )
+from app.features.workspaces.models import WorkspaceMember
 
 
 def response(
-    message: Message, author_name: str, reply_count: int = 0
+    message: Message,
+    author_name: str,
+    reply_count: int = 0,
+    author_role: str | None = None,
 ) -> MessageResponse:
     return MessageResponse(
         id=message.id,
         channel_id=message.channel_id,
         author_id=message.author_id,
         author_name=author_name,
+        author_role=author_role,
         content=message.content,
         created_at=message.created_at,
         parent_message_id=message.parent_message_id,
@@ -73,7 +78,9 @@ def send_message(
         count = session.scalar(
             select(func.count()).where(Message.parent_message_id == message.id)
         )
-        return response(message, name, count), created
+        return response(
+            message, name, count, author_role(session, workspace_id, user_id)
+        ), created
 
 
 def list_messages(
@@ -92,8 +99,13 @@ def list_messages(
         if parent_message_id is not None:
             require_parent(session, channel_id, parent_message_id)
         query = (
-            select(Message, User.display_name)
+            select(Message, User.display_name, WorkspaceMember.role)
             .join(User, User.id == Message.author_id)
+            .outerjoin(
+                WorkspaceMember,
+                (WorkspaceMember.user_id == Message.author_id)
+                & (WorkspaceMember.workspace_id == workspace_id),
+            )
             .where(
                 Message.channel_id == channel_id,
                 Message.parent_message_id == parent_message_id,
@@ -124,7 +136,7 @@ def list_messages(
                     select(Message.parent_message_id, func.count())
                     .where(
                         Message.parent_message_id.in_(
-                            [message.id for message, _ in page_rows]
+                            [message.id for message, _, _ in page_rows]
                         )
                     )
                     .group_by(Message.parent_message_id)
@@ -134,8 +146,8 @@ def list_messages(
             else {}
         )
         items = [
-            response(message, name, counts.get(message.id, 0))
-            for message, name in reversed(page_rows)
+            response(message, name, counts.get(message.id, 0), role)
+            for message, name, role in reversed(page_rows)
         ]
         next_before = items[0].id if len(rows) > limit else None
         if parent_message_id is not None:
@@ -151,7 +163,12 @@ def list_messages(
             return ReplyPage(
                 items=items,
                 next_before=next_before,
-                parent=response(parent, name, count),
+                parent=response(
+                    parent,
+                    name,
+                    count,
+                    author_role(session, workspace_id, parent.author_id),
+                ),
             )
         return MessagePage(items=items, next_before=next_before)
 
@@ -187,4 +204,15 @@ def parent_snapshot(
         count = session.scalar(
             select(func.count()).where(Message.parent_message_id == parent_id)
         )
-        return response(parent, name, count)
+        return response(
+            parent, name, count, author_role(session, workspace_id, parent.author_id)
+        )
+
+
+def author_role(session: Session, workspace_id: UUID, user_id: UUID) -> str | None:
+    return session.scalar(
+        select(WorkspaceMember.role).where(
+            WorkspaceMember.workspace_id == workspace_id,
+            WorkspaceMember.user_id == user_id,
+        )
+    )

@@ -1,3 +1,4 @@
+import { MessageAuthor } from './MessageAuthor'
 import type { Message } from './messagesApi'
 
 export type MessageItemProps = {
@@ -9,9 +10,7 @@ export function MessageItem({ message, onReply }: MessageItemProps) {
   return (
     <article className="rounded-xl border border-line p-4">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
-        <span className="font-semibold wrap-anywhere">
-          {message.author_name}
-        </span>
+        <MessageAuthor name={message.author_name} role={message.author_role} />
         <time dateTime={message.created_at} className="text-xs text-muted">
           {new Date(message.created_at).toLocaleString()}
         </time>

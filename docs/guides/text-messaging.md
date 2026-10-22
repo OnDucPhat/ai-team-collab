@@ -101,3 +101,7 @@ reconnect and explicit refresh. HTTP sends and WebSocket events reconcile by ID,
 without incrementing counts twice. Notification failure does not undo a committed
 reply. Frontend parsers continue to accept older fixtures without the two new
 message fields (equivalent to null parent and zero count).
+
+### Author roles (SCRUM-66)
+
+Responses expose `author_role` from current workspace membership (`owner`, `admin`, `member`, or null for former members). Historical authors remain visible after leaving. Root messages and replies share accessible role labels and theme-aware author colors; color never grants permissions.
