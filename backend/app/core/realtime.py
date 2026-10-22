@@ -15,7 +15,9 @@ from app.features.auth.session import verify_session_token
 
 ChannelAccess = Callable[[UUID, UUID], bool]
 ChannelListAccess = Callable[[UUID, UUID, UUID], bool]
-MESSAGE_EVENTS = frozenset({"message.created", "message.updated", "message.deleted"})
+MESSAGE_EVENTS = frozenset(
+    {"message.created", "message.updated", "message.deleted", "message.thread_updated"}
+)
 MAX_CONNECTIONS = 200
 MAX_USER_CONNECTIONS = 5
 MAX_ROOMS = 20
