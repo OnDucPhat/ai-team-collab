@@ -288,15 +288,23 @@ def test_additive_migration_preserves_old_channel_writes(channel_client):
     from alembic.config import Config
     from test_channels import BACKEND_DIR
 
-    client, _, _, workspace = channel_client
+    client, _, ids, workspace = channel_client
     config = Config(str(BACKEND_DIR / "alembic.ini"))
     channel = make_channel(client, workspace)
     command.downgrade(config, "0008")
-    old_channel = make_channel(client, workspace, name="Before upgrade")
+    old_channel_id = uuid.uuid4()
+    with get_engine().begin() as connection:
+        connection.execute(
+            text(
+                "INSERT INTO channels (id, workspace_id, name, visibility, created_by) "
+                "VALUES (:c, :w, 'Before upgrade', 'public', :u)"
+            ),
+            {"c": old_channel_id, "w": workspace, "u": ids["alice"]},
+        )
     command.upgrade(config, "head")
     assert (
         client.patch(
-            f"/workspaces/{workspace}/channels/{old_channel['id']}",
+            f"/workspaces/{workspace}/channels/{old_channel_id}",
             json={"name": "Old API still works"},
             headers=ORIGIN,
         ).status_code

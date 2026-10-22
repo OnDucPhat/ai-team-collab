@@ -10,6 +10,8 @@
   --breakpoint-xs: 361px;
   --breakpoint-sm: 561px;
   --breakpoint-md: 901px;
+  --spacing-channel-dialog-width: min(32rem, calc(100% - 3rem));
+  --spacing-channel-dialog-height: 90dvh;
 
   --font-sans:
     -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Arial,
