@@ -3,10 +3,17 @@ export type Message = {
   channel_id: string
   author_id: string
   author_name: string
+  author_role?: 'owner' | 'admin' | 'member' | null
   content: string
+  parent_message_id?: string | null
+  reply_count?: number
   created_at: string
 }
-export type MessagePage = { items: Message[]; next_before: string | null }
+export type MessagePage = {
+  items: Message[]
+  next_before: string | null
+  parent?: Message
+}
 
 export class MessageRequestError extends Error {
   constructor(public status: number) {
@@ -26,7 +33,15 @@ export function isMessage(value: unknown): value is Message {
       'content',
       'created_at',
     ].every((key) => typeof item[key] === 'string') &&
-    Number.isFinite(Date.parse(String(item.created_at)))
+    Number.isFinite(Date.parse(String(item.created_at))) &&
+    (item.author_role === undefined ||
+      item.author_role === null ||
+      ['owner', 'admin', 'member'].includes(String(item.author_role))) &&
+    (item.parent_message_id === undefined ||
+      item.parent_message_id === null ||
+      typeof item.parent_message_id === 'string') &&
+    (item.reply_count === undefined ||
+      (Number.isInteger(item.reply_count) && Number(item.reply_count) >= 0))
   )
 }
 
@@ -35,8 +50,12 @@ async function request(
   channelId: string,
   init: RequestInit,
   before?: string,
+  parentId?: string,
 ): Promise<unknown> {
-  const path = `/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/messages`
+  const base = `/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/messages`
+  const path = parentId
+    ? `${base}/${encodeURIComponent(parentId)}/replies`
+    : base
   const response = await fetch(
     before ? `${path}?before=${encodeURIComponent(before)}` : path,
     { ...init, credentials: 'same-origin', cache: 'no-store' },
@@ -50,22 +69,35 @@ export async function listMessages(
   channelId: string,
   signal: AbortSignal,
   before?: string,
+  parentId?: string,
 ): Promise<MessagePage> {
   const value = (await request(
     workspaceId,
     channelId,
     { signal },
     before,
+    parentId,
   )) as MessagePage
   if (
     !value ||
     !Array.isArray(value.items) ||
     !value.items.every(
-      (item) => isMessage(item) && item.channel_id === channelId,
+      (item) =>
+        isMessage(item) &&
+        item.channel_id === channelId &&
+        (item.parent_message_id ?? null) === (parentId ?? null),
     ) ||
     !(value.next_before === null || typeof value.next_before === 'string')
   )
     throw new Error('Invalid message history')
+  if (
+    value.parent !== undefined &&
+    (!isMessage(value.parent) ||
+      value.parent.id !== parentId ||
+      value.parent.channel_id !== channelId ||
+      value.parent.parent_message_id)
+  )
+    throw new Error('Invalid thread parent')
   return value
 }
 
@@ -75,14 +107,80 @@ export async function sendMessage(
   content: string,
   requestId: string,
   signal: AbortSignal,
+  parentId?: string,
 ): Promise<Message> {
-  const value = await request(workspaceId, channelId, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content, client_request_id: requestId }),
-    signal,
-  })
-  if (!isMessage(value) || value.channel_id !== channelId)
+  const value = await request(
+    workspaceId,
+    channelId,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content, client_request_id: requestId }),
+      signal,
+    },
+    undefined,
+    parentId,
+  )
+  if (
+    !isMessage(value) ||
+    value.channel_id !== channelId ||
+    (value.parent_message_id ?? null) !== (parentId ?? null)
+  )
     throw new Error('Invalid message response')
+  return value
+}
+
+export async function findMessages(
+  workspaceId: string,
+  channelId: string,
+  signal: AbortSignal,
+  query: { q: string; before?: string } | { target: string; parent?: string },
+): Promise<MessagePage> {
+  const base = `/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/messages`
+  let path: string
+  if ('q' in query) {
+    const params = new URLSearchParams({ q: query.q })
+    if (query.before) params.set('before', query.before)
+    path = `${base}/search?${params}`
+  } else {
+    path = query.parent
+      ? `${base}/${encodeURIComponent(query.parent)}/replies/context?target=${encodeURIComponent(query.target)}`
+      : `${base}/${encodeURIComponent(query.target)}/context`
+  }
+  const result = await fetch(path, {
+    signal,
+    credentials: 'same-origin',
+    cache: 'no-store',
+  })
+  if (!result.ok) throw new MessageRequestError(result.status)
+  const value = (await result.json()) as MessagePage
+  if (
+    !value ||
+    !Array.isArray(value.items) ||
+    !value.items.every(
+      (item) => isMessage(item) && item.channel_id === channelId,
+    ) ||
+    !(value.next_before === null || typeof value.next_before === 'string')
+  )
+    throw new Error('Invalid message results')
+  if (!('q' in query)) {
+    const parentId = query.parent ?? null
+    if (
+      !value.items.every(
+        (item) => (item.parent_message_id ?? null) === parentId,
+      )
+    )
+      throw new Error('Invalid context')
+    if (
+      query.parent &&
+      (!isMessage(value.parent) ||
+        value.parent.id !== query.parent ||
+        value.parent.channel_id !== channelId ||
+        value.parent.parent_message_id)
+    )
+      throw new Error('Invalid context parent')
+    if (query.parent && !value.items.some((item) => item.id === query.target))
+      throw new Error('Missing context target')
+  }
   return value
 }

@@ -108,7 +108,8 @@ def test_revoked_session_never_receives_channel_list_notification(
         assert closed.value.code == 4401
 
 
-def test_authorized_rooms_broadcast_and_recheck_access(socket_client):
+@pytest.mark.parametrize("event_type", ["message.created", "message.thread_updated"])
+def test_authorized_rooms_broadcast_and_recheck_access(socket_client, event_type):
     client, app = socket_client
     channel_id = uuid4()
     allowed = True
@@ -122,17 +123,17 @@ def test_authorized_rooms_broadcast_and_recheck_access(socket_client):
         )
         assert socket.receive_json()["type"] == "channel.joined"
         client.portal.call(
-            app.state.realtime.broadcast, channel_id, "message.created", {"id": "one"}
+            app.state.realtime.broadcast, channel_id, event_type, {"id": "one"}
         )
         assert socket.receive_json() == {
-            "type": "message.created",
+            "type": event_type,
             "payload": {"id": "one", "channel_id": str(channel_id)},
         }
         allowed = False
         client.portal.call(
             app.state.realtime.broadcast,
             channel_id,
-            "message.created",
+            event_type,
             {"id": "secret"},
         )
         assert socket.receive_json()["type"] == "channel.left"

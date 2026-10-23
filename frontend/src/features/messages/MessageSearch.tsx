@@ -1,0 +1,201 @@
+import { useEffect, useRef, useState } from 'react'
+import { MessageItem } from './MessageItem'
+import { findMessages, MessageRequestError, type Message } from './messagesApi'
+
+export type MessageSearchProps = {
+  workspaceId: string
+  channelId: string
+  onOpen: (message: Message) => void | Promise<void>
+  onRevoke: () => void
+}
+
+export function MessageSearch({
+  workspaceId,
+  channelId,
+  onOpen,
+  onRevoke,
+}: MessageSearchProps) {
+  const [draft, setDraft] = useState('')
+  const [query, setQuery] = useState('')
+  const [items, setItems] = useState<Message[]>([])
+  const [before, setBefore] = useState<string | null>(null)
+  const [loading, setLoading] = useState(false)
+  const [searched, setSearched] = useState(false)
+  const [error, setError] = useState('')
+  const [opening, setOpening] = useState(false)
+  const request = useRef<AbortController | null>(null)
+  const mounted = useRef(true)
+  useEffect(() => {
+    mounted.current = true
+    return () => {
+      mounted.current = false
+      request.current?.abort()
+    }
+  }, [])
+  function clear() {
+    request.current?.abort()
+    setItems([])
+    setQuery('')
+    setDraft('')
+    setBefore(null)
+    setSearched(false)
+    setLoading(false)
+    setError('')
+  }
+  async function search(q: string, older?: string) {
+    q = q.trim()
+    if (!q || [...q].length > 200) {
+      setError('Enter 1 to 200 characters to search.')
+      return
+    }
+    request.current?.abort()
+    const current = new AbortController()
+    request.current = current
+    setLoading(true)
+    setError('')
+    setQuery(q)
+    if (!older) {
+      setItems([])
+      setBefore(null)
+      setSearched(false)
+    }
+    try {
+      const page = await findMessages(workspaceId, channelId, current.signal, {
+        q,
+        before: older,
+      })
+      if (current.signal.aborted) return
+      setItems((previous) => [
+        ...new Map(
+          [...(older ? previous : []), ...page.items].map((item) => [
+            item.id,
+            item,
+          ]),
+        ).values(),
+      ])
+      setBefore(page.next_before)
+      setSearched(true)
+    } catch (reason) {
+      if (current.signal.aborted) return
+      if (
+        reason instanceof MessageRequestError &&
+        [401, 403, 404].includes(reason.status)
+      ) {
+        clear()
+        onRevoke()
+      } else
+        setError('We could not search messages. Retry search to try again.')
+    } finally {
+      if (!current.signal.aborted) setLoading(false)
+    }
+  }
+  return (
+    <section
+      aria-label="Search this conversation"
+      className="my-4 border-y border-line py-4"
+    >
+      <form
+        role="search"
+        aria-label="Channel messages"
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={(event) => {
+          event.preventDefault()
+          void search(draft)
+        }}
+      >
+        <label className="min-w-0 flex-1 text-sm font-semibold">
+          Search this channel
+          <input
+            type="search"
+            value={draft}
+            onChange={(event) => setDraft(event.target.value)}
+            className="mt-2 block min-h-11 w-full rounded-lg border border-line bg-paper px-3 font-normal"
+          />
+        </label>
+        <button
+          type="submit"
+          disabled={loading}
+          className="min-h-11 font-semibold text-accent-text disabled:opacity-60"
+        >
+          Search messages
+        </button>
+        <button
+          type="button"
+          onClick={clear}
+          className="min-h-11 text-sm text-muted"
+        >
+          Clear search
+        </button>
+      </form>
+      {loading && (
+        <p role="status" className="py-3 text-sm text-muted">
+          Searching…
+        </p>
+      )}
+      {error && (
+        <div className="py-3 text-sm">
+          <p role="alert">{error}</p>
+          <button
+            type="button"
+            disabled={loading || opening}
+            onClick={() =>
+              void search(
+                query || draft,
+                items.length ? (before ?? undefined) : undefined,
+              )
+            }
+            className="min-h-11 font-semibold text-accent-text"
+          >
+            Retry search
+          </button>
+        </div>
+      )}
+      {searched && !loading && items.length === 0 && (
+        <p className="py-3 text-sm text-muted">No matching messages.</p>
+      )}
+      {items.length > 0 && (
+        <div
+          aria-label="Search results"
+          className="mt-4 max-h-80 space-y-3 overflow-y-auto"
+        >
+          {items.map((item) => (
+            <div key={item.id}>
+              <MessageItem message={item} />
+              <button
+                type="button"
+                disabled={opening}
+                className="min-h-11 text-sm font-semibold text-accent-text"
+                onClick={async () => {
+                  setOpening(true)
+                  setError('')
+                  try {
+                    await onOpen(item)
+                  } catch {
+                    if (mounted.current)
+                      setError(
+                        'We could not open this message. Try opening it again.',
+                      )
+                  } finally {
+                    if (mounted.current) setOpening(false)
+                  }
+                }}
+              >
+                Open message{item.parent_message_id ? ' reply' : ''}
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+      {before && (
+        <button
+          type="button"
+          disabled={loading}
+          onClick={() => void search(query, before)}
+          className="min-h-11 text-sm font-semibold text-accent-text"
+        >
+          More matches
+        </button>
+      )}
+    </section>
+  )
+}

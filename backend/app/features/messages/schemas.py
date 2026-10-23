@@ -1,4 +1,5 @@
 from datetime import datetime
+from typing import Literal
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -24,10 +25,17 @@ class MessageResponse(BaseModel):
     channel_id: UUID
     author_id: UUID
     author_name: str
+    author_role: Literal["owner", "admin", "member"] | None
     content: str
     created_at: datetime
+    parent_message_id: UUID | None
+    reply_count: int
 
 
 class MessagePage(BaseModel):
     items: list[MessageResponse]
     next_before: UUID | None
+
+
+class ReplyPage(MessagePage):
+    parent: MessageResponse
