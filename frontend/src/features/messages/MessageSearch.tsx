@@ -7,6 +7,7 @@ export type MessageSearchProps = {
   channelId: string
   onOpen: (message: Message) => void | Promise<void>
   onRevoke: () => void
+  members?: { user_id: string; display_name: string }[]
 }
 
 export function MessageSearch({
@@ -14,9 +15,13 @@ export function MessageSearch({
   channelId,
   onOpen,
   onRevoke,
+  members,
 }: MessageSearchProps) {
   const [draft, setDraft] = useState('')
   const [query, setQuery] = useState('')
+  const [authorId, setAuthorId] = useState('')
+  const [since, setSince] = useState('')
+  const [until, setUntil] = useState('')
   const [items, setItems] = useState<Message[]>([])
   const [before, setBefore] = useState<string | null>(null)
   const [loading, setLoading] = useState(false)
@@ -37,6 +42,9 @@ export function MessageSearch({
     setItems([])
     setQuery('')
     setDraft('')
+    setAuthorId('')
+    setSince('')
+    setUntil('')
     setBefore(null)
     setSearched(false)
     setLoading(false)
@@ -46,6 +54,12 @@ export function MessageSearch({
     q = q.trim()
     if (!q || [...q].length > 200) {
       setError('Enter 1 to 200 characters to search.')
+      return
+    }
+    const sinceIso = since ? new Date(since).toISOString() : undefined
+    const untilIso = until ? new Date(until).toISOString() : undefined
+    if (sinceIso && untilIso && sinceIso > untilIso) {
+      setError('The start date must not be after the end date.')
       return
     }
     request.current?.abort()
@@ -63,6 +77,9 @@ export function MessageSearch({
       const page = await findMessages(workspaceId, channelId, current.signal, {
         q,
         before: older,
+        authorId: authorId || undefined,
+        since: sinceIso,
+        until: untilIso,
       })
       if (current.signal.aborted) return
       setItems((previous) => [
@@ -110,6 +127,41 @@ export function MessageSearch({
             value={draft}
             onChange={(event) => setDraft(event.target.value)}
             className="mt-2 block min-h-11 w-full rounded-lg border border-line bg-paper px-3 font-normal"
+          />
+        </label>
+        {members && members.length > 0 && (
+          <label className="text-sm font-semibold">
+            From
+            <select
+              value={authorId}
+              onChange={(event) => setAuthorId(event.target.value)}
+              className="mt-2 block min-h-11 rounded-lg border border-line bg-paper px-3 font-normal"
+            >
+              <option value="">Anyone</option>
+              {members.map((member) => (
+                <option key={member.user_id} value={member.user_id}>
+                  {member.display_name}
+                </option>
+              ))}
+            </select>
+          </label>
+        )}
+        <label className="text-sm font-semibold">
+          After
+          <input
+            type="datetime-local"
+            value={since}
+            onChange={(event) => setSince(event.target.value)}
+            className="mt-2 block min-h-11 rounded-lg border border-line bg-paper px-3 font-normal"
+          />
+        </label>
+        <label className="text-sm font-semibold">
+          Before
+          <input
+            type="datetime-local"
+            value={until}
+            onChange={(event) => setUntil(event.target.value)}
+            className="mt-2 block min-h-11 rounded-lg border border-line bg-paper px-3 font-normal"
           />
         </label>
         <button

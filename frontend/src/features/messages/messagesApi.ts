@@ -8,6 +8,7 @@ export type Message = {
   parent_message_id?: string | null
   reply_count?: number
   created_at: string
+  highlights?: [number, number][]
 }
 export type MessagePage = {
   items: Message[]
@@ -41,7 +42,15 @@ export function isMessage(value: unknown): value is Message {
       item.parent_message_id === null ||
       typeof item.parent_message_id === 'string') &&
     (item.reply_count === undefined ||
-      (Number.isInteger(item.reply_count) && Number(item.reply_count) >= 0))
+      (Number.isInteger(item.reply_count) && Number(item.reply_count) >= 0)) &&
+    (item.highlights === undefined ||
+      (Array.isArray(item.highlights) &&
+        item.highlights.every(
+          (span) =>
+            Array.isArray(span) &&
+            span.length === 2 &&
+            span.every((offset) => Number.isInteger(offset) && offset >= 0),
+        )))
   )
 }
 
@@ -134,13 +143,24 @@ export async function findMessages(
   workspaceId: string,
   channelId: string,
   signal: AbortSignal,
-  query: { q: string; before?: string } | { target: string; parent?: string },
+  query:
+    | {
+        q: string
+        before?: string
+        authorId?: string
+        since?: string
+        until?: string
+      }
+    | { target: string; parent?: string },
 ): Promise<MessagePage> {
   const base = `/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/messages`
   let path: string
   if ('q' in query) {
     const params = new URLSearchParams({ q: query.q })
     if (query.before) params.set('before', query.before)
+    if (query.authorId) params.set('author_id', query.authorId)
+    if (query.since) params.set('since', query.since)
+    if (query.until) params.set('until', query.until)
     path = `${base}/search?${params}`
   } else {
     path = query.parent

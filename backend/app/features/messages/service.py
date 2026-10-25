@@ -1,3 +1,4 @@
+from datetime import datetime
 from uuid import UUID
 
 from fastapi import HTTPException
@@ -8,8 +9,10 @@ from app.features.auth.models import User
 from app.features.channels.service import require_channel, transaction
 from app.features.messages.models import Message
 from app.features.messages.schemas import (
+    MessageMatch,
     MessagePage,
     MessageResponse,
+    MessageSearchPage,
     ReplyPage,
     SendMessageRequest,
 )
@@ -250,6 +253,16 @@ def serialize_messages(
     ]
 
 
+def find_highlights(content: str, q: str) -> list[tuple[int, int]]:
+    spans: list[tuple[int, int]] = []
+    haystack, needle = content.lower(), q.lower()
+    start = 0
+    while (index := haystack.find(needle, start)) != -1:
+        spans.append((index, index + len(q)))
+        start = index + len(q)
+    return spans
+
+
 def search_messages(
     session: Session,
     workspace_id: UUID,
@@ -258,10 +271,15 @@ def search_messages(
     q: str,
     before: UUID | None,
     limit: int,
-) -> MessagePage:
+    author_id: UUID | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+) -> MessageSearchPage:
     q = q.strip()
     if not q or len(q) > 200:
         raise HTTPException(422, "Search text must contain 1 to 200 characters.")
+    if since is not None and until is not None and since > until:
+        raise HTTPException(422, "The range start must not be after the range end.")
     with transaction(session):
         require_channel(
             session, workspace_id, channel_id, user_id, require_membership=True
@@ -270,6 +288,12 @@ def search_messages(
             Message.channel_id == channel_id,
             Message.content.icontains(q, autoescape=True),
         )
+        if author_id is not None:
+            query = query.where(Message.author_id == author_id)
+        if since is not None:
+            query = query.where(Message.created_at >= since)
+        if until is not None:
+            query = query.where(Message.created_at <= until)
         if before is not None:
             cursor = session.scalar(query.where(Message.id == before))
             if cursor is None:
@@ -284,8 +308,15 @@ def search_messages(
                 )
             )
         )
-        return MessagePage(
-            items=serialize_messages(session, workspace_id, rows[:limit]),
+        items = [
+            MessageMatch(
+                **message.model_dump(),
+                highlights=find_highlights(message.content, q),
+            )
+            for message in serialize_messages(session, workspace_id, rows[:limit])
+        ]
+        return MessageSearchPage(
+            items=items,
             next_before=rows[limit - 1].id if len(rows) > limit else None,
         )
 

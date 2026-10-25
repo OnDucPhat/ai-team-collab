@@ -144,3 +144,69 @@ def test_search_tied_timestamp_cursor_is_stable(channel_client):
             break
     assert seen == sorted([m["id"] for m in messages], reverse=True)
     assert client.get(base + "/" + str(uuid.uuid4()) + "/context").status_code == 404
+
+
+@requires_database
+def test_search_filters_by_author(channel_client):
+    client, app, ids, workspace = channel_client
+    base = path(workspace, make_channel(client, workspace)["id"])
+    members = base.removesuffix("/messages") + "/members"
+    assert (
+        client.post(
+            members, json={"user_id": str(ids["bob"])}, headers=ORIGIN
+        ).status_code
+        == 201
+    )
+    alice_msg = send(client, base, "apple from alice").json()
+    act_as(app, ids["bob"])
+    bob_msg = send(client, base, "apple from bob").json()
+    search = base + "/search"
+    assert [
+        m["id"]
+        for m in client.get(
+            search, params={"q": "apple", "author_id": str(ids["alice"])}
+        ).json()["items"]
+    ] == [alice_msg["id"]]
+    assert [
+        m["id"]
+        for m in client.get(
+            search, params={"q": "apple", "author_id": str(ids["bob"])}
+        ).json()["items"]
+    ] == [bob_msg["id"]]
+
+
+@requires_database
+def test_search_filters_by_time_range(channel_client):
+    client, _, _, workspace = channel_client
+    base = path(workspace, make_channel(client, workspace)["id"])
+    first = send(client, base, "time alpha").json()
+    second = send(client, base, "time beta").json()
+    search = base + "/search"
+    until_first = client.get(
+        search, params={"q": "time", "until": first["created_at"]}
+    ).json()
+    assert [m["id"] for m in until_first["items"]] == [first["id"]]
+    since_second = client.get(
+        search, params={"q": "time", "since": second["created_at"]}
+    ).json()
+    assert [m["id"] for m in since_second["items"]] == [second["id"]]
+    assert (
+        client.get(
+            search,
+            params={
+                "q": "time",
+                "since": second["created_at"],
+                "until": first["created_at"],
+            },
+        ).status_code
+        == 422
+    )
+
+
+@requires_database
+def test_search_returns_highlight_offsets(channel_client):
+    client, _, _, workspace = channel_client
+    base = path(workspace, make_channel(client, workspace)["id"])
+    send(client, base, "Hello WORLD hello")
+    item = client.get(base + "/search", params={"q": "hello"}).json()["items"][0]
+    assert item["highlights"] == [[0, 5], [12, 17]]
