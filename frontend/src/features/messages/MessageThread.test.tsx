@@ -54,6 +54,7 @@ it('loads text history and sends plain multiline text once', async () => {
   expect(JSON.parse(request.body)).toEqual({
     content: 'Hi\nteam',
     client_request_id: expect.any(String),
+    mentions: [],
   })
 })
 

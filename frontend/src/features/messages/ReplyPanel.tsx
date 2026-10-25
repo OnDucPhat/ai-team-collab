@@ -5,7 +5,9 @@ import {
   findMessages,
   listMessages,
   MessageRequestError,
+  resolveMentions,
   sendMessage,
+  type MentionCandidate,
   type Message,
 } from './messagesApi'
 
@@ -15,6 +17,7 @@ export type ReplyPanelProps = {
   parent: Message
   revision: number
   targetId?: string
+  mentionCandidates?: readonly MentionCandidate[]
   onClose: () => void
   onRevoke: () => void
   onParent: (parent: Message) => void
@@ -26,6 +29,7 @@ export function ReplyPanel({
   parent,
   revision,
   targetId,
+  mentionCandidates,
   onClose,
   onRevoke,
   onParent,
@@ -168,6 +172,7 @@ export function ReplyPanel({
         attempt.id,
         signal,
         parent.id,
+        resolveMentions(attempt.content, mentionCandidates ?? []),
       )
       if (signal.aborted) return
       setDraft('')
@@ -266,6 +271,7 @@ export function ReplyPanel({
         draft={draft}
         sending={sending}
         inputRef={textarea}
+        mentionCandidates={mentionCandidates}
         onDraft={setDraft}
         onSend={() => void send()}
       />

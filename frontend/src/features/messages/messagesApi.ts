@@ -15,10 +15,36 @@ export type MessagePage = {
   parent?: Message
 }
 
+export type MentionCandidate = { user_id: string; display_name: string }
+
 export class MessageRequestError extends Error {
   constructor(public status: number) {
     super('Message request failed')
   }
+}
+
+const MENTION_BOUNDARY = /[\s.,!?;:()[\]{}"'`]/
+
+export function resolveMentions(
+  content: string,
+  candidates: readonly MentionCandidate[],
+): string[] {
+  const ids = new Set<string>()
+  for (const candidate of candidates) {
+    const needle = `@${candidate.display_name}`
+    for (let from = 0; ;) {
+      const at = content.indexOf(needle, from)
+      if (at === -1) break
+      const before = at === 0 || MENTION_BOUNDARY.test(content[at - 1])
+      const next = content[at + needle.length]
+      if (before && (next === undefined || MENTION_BOUNDARY.test(next))) {
+        ids.add(candidate.user_id)
+        break
+      }
+      from = at + 1
+    }
+  }
+  return [...ids].slice(0, 50)
 }
 
 export function isMessage(value: unknown): value is Message {
@@ -108,6 +134,7 @@ export async function sendMessage(
   requestId: string,
   signal: AbortSignal,
   parentId?: string,
+  mentions: readonly string[] = [],
 ): Promise<Message> {
   const value = await request(
     workspaceId,
@@ -115,7 +142,7 @@ export async function sendMessage(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content, client_request_id: requestId }),
+      body: JSON.stringify({ content, client_request_id: requestId, mentions }),
       signal,
     },
     undefined,
@@ -128,6 +155,39 @@ export async function sendMessage(
   )
     throw new Error('Invalid message response')
   return value
+}
+
+export async function listMentionCandidates(
+  workspaceId: string,
+  channelId: string,
+  signal: AbortSignal,
+): Promise<MentionCandidate[]> {
+  const response = await fetch(
+    `/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/members`,
+    { signal, credentials: 'same-origin', cache: 'no-store' },
+  )
+  if (!response.ok) throw new MessageRequestError(response.status)
+  const value = (await response.json()) as {
+    current_user_id?: unknown
+    members?: unknown
+  }
+  if (!value || !Array.isArray(value.members))
+    throw new Error('Invalid members')
+  const candidates: MentionCandidate[] = []
+  for (const member of value.members) {
+    if (!member || typeof member !== 'object') continue
+    const item = member as Record<string, unknown>
+    if (
+      typeof item.user_id === 'string' &&
+      typeof item.display_name === 'string' &&
+      item.user_id !== value.current_user_id
+    )
+      candidates.push({
+        user_id: item.user_id,
+        display_name: item.display_name,
+      })
+  }
+  return candidates
 }
 
 export async function findMessages(
