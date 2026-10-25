@@ -4,6 +4,7 @@ import {
   useRef,
   useState,
   type ComponentType,
+  type ReactNode,
 } from 'react'
 import { Link, useNavigate } from 'react-router'
 import { Button } from '@/components/Button'
@@ -38,6 +39,7 @@ export type ChannelsPageProps = {
     workspace: { id: string; name: string }
     onUnauthorized: () => void
   }>
+  headerAccessory?: ReactNode
 }
 type LoadState = 'loading' | 'ready' | 'error' | 'unauthorized' | 'unavailable'
 type DialogState = {
@@ -52,6 +54,7 @@ export function ChannelsPage({
   loadWorkspace,
   Switcher,
   Conversation,
+  headerAccessory,
 }: ChannelsPageProps) {
   const navigate = useNavigate()
   const [workspace, setWorkspace] = useState<ChannelWorkspace | null>(null)
@@ -363,7 +366,7 @@ export function ChannelsPage({
           {workspace && (
             <Switcher workspace={workspace} onUnauthorized={unauthorized} />
           )}
-          <div className="flex flex-wrap gap-5 text-sm font-semibold text-accent-text">
+          <div className="flex flex-wrap items-center gap-5 text-sm font-semibold text-accent-text">
             {workspace && (
               <Link
                 to={`/app/workspaces/${encodeURIComponent(workspaceId)}/members`}
@@ -375,6 +378,7 @@ export function ChannelsPage({
             <Link to="/profile" className="min-h-11 content-center">
               My profile
             </Link>
+            {headerAccessory}
           </div>
         </nav>
       </header>

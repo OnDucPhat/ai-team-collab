@@ -3,6 +3,7 @@ import { useParams } from 'react-router'
 import { MessageThread } from '@/features/messages/MessageThread'
 import { ChannelsPage } from '@/features/channels/ChannelsPage'
 import { ChannelRequestError } from '@/features/channels/channelsApi'
+import { NotificationBell } from '@/features/notifications/NotificationBell'
 import { WorkspaceSwitcher } from '@/features/workspaces/WorkspaceSwitcher'
 import {
   listWorkspaces,
@@ -54,6 +55,7 @@ export function WorkspaceChannelsRoute() {
       loadWorkspace={loadWorkspace}
       Switcher={ChannelWorkspaceSwitcher}
       Conversation={MessageThread}
+      headerAccessory={<NotificationBell />}
     />
   )
 }
