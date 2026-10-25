@@ -1,4 +1,5 @@
 import logging
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -12,6 +13,7 @@ from app.features.messages import service
 from app.features.messages.schemas import (
     MessagePage,
     MessageResponse,
+    MessageSearchPage,
     ReplyPage,
     SendMessageRequest,
 )
@@ -127,7 +129,7 @@ async def send_reply(
     return result
 
 
-@router.get("/search", response_model=MessagePage)
+@router.get("/search", response_model=MessageSearchPage)
 def search_messages(
     workspace_id: UUID,
     channel_id: UUID,
@@ -136,9 +138,21 @@ def search_messages(
     q: Annotated[str, Query(max_length=1000)],
     before: UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
-) -> MessagePage:
+    author_id: UUID | None = None,
+    since: datetime | None = None,
+    until: datetime | None = None,
+) -> MessageSearchPage:
     return service.search_messages(
-        session, workspace_id, channel_id, user.id, q, before, limit
+        session,
+        workspace_id,
+        channel_id,
+        user.id,
+        q,
+        before,
+        limit,
+        author_id,
+        since,
+        until,
     )
 
 

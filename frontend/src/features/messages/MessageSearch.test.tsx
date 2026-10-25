@@ -114,3 +114,62 @@ it('clears results and revokes the conversation after access loss', async () => 
   fireEvent.click(screen.getByRole('button', { name: 'Search messages' }))
   await waitFor(() => expect(revoke).toHaveBeenCalledOnce())
 })
+
+it('includes author and date filters and renders highlight marks', async () => {
+  const match = { ...message, content: 'Launch plan', highlights: [[0, 6]] }
+  const fetcher = vi
+    .fn()
+    .mockResolvedValue(
+      new Response(JSON.stringify({ items: [match], next_before: null })),
+    )
+  vi.stubGlobal('fetch', fetcher)
+  render(
+    <MessageSearch
+      workspaceId="w"
+      channelId="c"
+      onOpen={vi.fn()}
+      onRevoke={vi.fn()}
+      members={[{ user_id: 'a', display_name: 'Alice' }]}
+    />,
+  )
+  fireEvent.change(screen.getByRole('searchbox'), {
+    target: { value: 'Launch' },
+  })
+  fireEvent.change(screen.getByRole('combobox', { name: 'From' }), {
+    target: { value: 'a' },
+  })
+  fireEvent.change(screen.getByLabelText('After'), {
+    target: { value: '2026-10-01T00:00' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Search messages' }))
+  const mark = await screen.findByText('Launch')
+  expect(mark.tagName).toBe('MARK')
+  const url = String(fetcher.mock.calls[0][0])
+  expect(url).toContain('author_id=a')
+  expect(url).toContain('since=')
+})
+
+it('rejects a start date after the end date before fetching', async () => {
+  const fetcher = vi.fn()
+  vi.stubGlobal('fetch', fetcher)
+  render(
+    <MessageSearch
+      workspaceId="w"
+      channelId="c"
+      onOpen={vi.fn()}
+      onRevoke={vi.fn()}
+    />,
+  )
+  fireEvent.change(screen.getByRole('searchbox'), {
+    target: { value: 'Launch' },
+  })
+  fireEvent.change(screen.getByLabelText('After'), {
+    target: { value: '2026-10-10T00:00' },
+  })
+  fireEvent.change(screen.getByLabelText('Before'), {
+    target: { value: '2026-10-01T00:00' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Search messages' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('start date')
+  expect(fetcher).not.toHaveBeenCalled()
+})

@@ -370,6 +370,14 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
           channelId={channelId}
           onOpen={(message) => navigate.current(message)}
           onRevoke={() => revoke.current()}
+          members={[
+            ...new Map(
+              messages.map((message) => [
+                message.author_id,
+                message.author_name,
+              ]),
+            ),
+          ].map(([user_id, display_name]) => ({ user_id, display_name }))}
         />
       )}
       {selected && (
