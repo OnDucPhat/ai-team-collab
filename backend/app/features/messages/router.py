@@ -15,6 +15,7 @@ from app.features.messages.schemas import (
     ReplyPage,
     SendMessageRequest,
 )
+from app.features.notifications import service as notifications_service
 
 logger = logging.getLogger(__name__)
 router = APIRouter(
@@ -23,6 +24,28 @@ router = APIRouter(
     route_class=ChannelRoute,
     dependencies=[Depends(get_current_user)],
 )
+
+
+async def deliver_mentions(
+    request: Request,
+    session: DatabaseSession,
+    workspace_id: UUID,
+    channel_id: UUID,
+    author_id: UUID,
+    message_id: UUID,
+    mentions: list[UUID],
+) -> None:
+    recipients = await run_in_threadpool(
+        notifications_service.record_mentions,
+        session,
+        workspace_id,
+        channel_id,
+        author_id,
+        message_id,
+        mentions,
+    )
+    for user_id, payload in recipients:
+        await request.app.state.realtime.broadcast_to_user(user_id, payload)
 
 
 @router.get("", response_model=MessagePage)
@@ -60,6 +83,15 @@ async def send_message(
         try:
             await request.app.state.realtime.broadcast(
                 channel_id, "message.created", result.model_dump(mode="json")
+            )
+            await deliver_mentions(
+                request,
+                session,
+                workspace_id,
+                channel_id,
+                user.id,
+                result.id,
+                body.mentions,
             )
         except Exception:
             # Delivery is best effort; retrying a committed write must not duplicate it.
@@ -121,6 +153,15 @@ async def send_reply(
             )
             await request.app.state.realtime.broadcast(
                 channel_id, "message.thread_updated", parent.model_dump(mode="json")
+            )
+            await deliver_mentions(
+                request,
+                session,
+                workspace_id,
+                channel_id,
+                user.id,
+                result.id,
+                body.mentions,
             )
         except Exception:
             logger.exception("Reply notification failed after commit.")

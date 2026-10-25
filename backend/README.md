@@ -643,6 +643,36 @@ changes while a mutation waits, and the member-management, discovery and self-jo
 contracts above. Run against disposable PostgreSQL 17 using `TEST_DATABASE_URL`,
 never a shared or production database.
 
+## Mentions and notifications
+
+Sending a message or reply accepts an optional `mentions` array of workspace member
+ids (max 50). The author is skipped, and a mention of someone who cannot open the
+channel is ignored — a non-member of the workspace, or a non-member of a private
+channel — so a mention never notifies a user who cannot read the message. Each
+remaining mention records one `notifications` row and, best effort, pushes a
+`notification` WebSocket event to that user's live sessions. Notification delivery
+never fails the committed message write.
+
+All routes use the session cookie and `Cache-Control: no-store`; they are scoped to
+the caller, so there is no workspace in the path.
+
+| Method and path | Contract |
+| --- | --- |
+| `GET /notifications` | The caller's notifications, newest first (cursor `before`, `limit` 1–100, default 30). Each item carries `type`, `actor_id`/`actor_name`, `workspace_id`, `channel_id`, `message_id`, a `preview` of the message, `created_at` and `read_at`. The page also returns `unread_count`. |
+| `GET /notifications/unread_count` | `{ "unread_count": n }` for the caller. |
+| `POST /notifications/{id}/read` | Marks one of the caller's notifications read (204). Another user's id or an unknown id returns 404. Idempotent. |
+| `POST /notifications/read_all` | Marks every unread notification of the caller read (204). |
+
+Revision `0011`, after `0010`, adds `notifications` with foreign keys to the
+recipient, actor, workspace, channel and message (all `ON DELETE CASCADE`, so a
+deleted message or channel removes its notifications), a `type IN ('mention')`
+check, a recipient index, and RLS. Writes require a matching browser Origin; missing
+sessions return 401.
+
+Database tests cover mention creation, self-mention and inaccessible-channel
+exclusion, private-channel membership, unread counts, single and bulk read, foreign
+ownership and origin rejection.
+
 ## User profile (SCRUM-44)
 
 `GET /users/me` returns the authenticated user's id, email, display_name,

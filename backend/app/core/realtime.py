@@ -203,5 +203,23 @@ class ConnectionManager:
 
         await asyncio.gather(*(deliver(c) for c in tuple(self.connections)))
 
+    async def broadcast_to_user(self, user_id: UUID, payload: dict) -> None:
+        """Deliver a personal notification to every authenticated socket of a user."""
+        event = {"type": "notification", "payload": payload}
+        if len(json.dumps(event).encode()) > 65536:
+            raise ValueError("Server event exceeds 64 KiB")
+
+        async def deliver(connection: Connection) -> None:
+            if await self.authenticated(connection):
+                await self.send(connection, event)
+
+        await asyncio.gather(
+            *(
+                deliver(connection)
+                for connection in tuple(self.connections)
+                if connection.user_id == user_id
+            )
+        )
+
     async def shutdown(self) -> None:
         await asyncio.gather(*(self.close(c, 1012) for c in tuple(self.connections)))
