@@ -19,7 +19,7 @@ const notification = {
 afterEach(() => vi.unstubAllGlobals())
 
 function stubFetch(unreadCount: number) {
-  const fetcher = vi.fn((url: string | URL, _init?: RequestInit) => {
+  const fetcher = vi.fn<typeof fetch>(async (url) => {
     const target = String(url)
     if (target.endsWith('/unread_count'))
       return new Response(JSON.stringify({ unread_count: unreadCount }))
