@@ -7,9 +7,12 @@ import { RealtimeClient } from '@/lib/realtime'
 import {
   findMessages,
   isMessage,
+  listMentionCandidates,
   listMessages,
   MessageRequestError,
+  resolveMentions,
   sendMessage,
+  type MentionCandidate,
   type Message,
 } from './messagesApi'
 
@@ -48,6 +51,8 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
   const [threadRevision, setThreadRevision] = useState(0)
   const replyTrigger = useRef<HTMLButtonElement | null>(null)
   const [messages, setMessages] = useState<Message[]>([])
+  const [candidates, setCandidates] = useState<MentionCandidate[]>([])
+  const candidatesLoaded = useRef(false)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
   const [status, setStatus] = useState('Connecting')
@@ -291,6 +296,20 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
       timeline.current.scrollTop = timeline.current.scrollHeight
   }, [messages])
 
+  function handleDraft(value: string) {
+    setDraft(value)
+    if (!candidatesLoaded.current && value.includes('@')) {
+      candidatesLoaded.current = true
+      const signal = lifecycle.current?.signal
+      if (signal && !signal.aborted)
+        void listMentionCandidates(workspaceId, channelId, signal)
+          .then((list) => {
+            if (!signal.aborted) setCandidates(list)
+          })
+          .catch(() => {})
+    }
+  }
+
   async function send() {
     const signal = lifecycle.current?.signal
     if (
@@ -316,6 +335,8 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
         attempt.content,
         attempt.id,
         signal,
+        undefined,
+        resolveMentions(attempt.content, candidates),
       )
       if (signal.aborted) return
       incoming.current.push(message)
@@ -451,6 +472,7 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
           channelId={channelId}
           parent={parent}
           revision={threadRevision}
+          mentionCandidates={candidates.length > 0 ? candidates : undefined}
           targetId={
             selected?.parent_message_id === parent.id ? selected.id : undefined
           }
@@ -480,7 +502,8 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
         sending={sending}
         unavailable={unavailable}
         inputRef={composer}
-        onDraft={setDraft}
+        mentionCandidates={candidates.length > 0 ? candidates : undefined}
+        onDraft={handleDraft}
         onSend={() => void send()}
       />
     </section>
