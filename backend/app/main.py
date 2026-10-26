@@ -13,7 +13,11 @@ from app.features.auth.reset_router import router as reset_router
 from app.features.auth.router import router as auth_router
 from app.features.auth.session import session_identity_middleware
 from app.features.channels.router import router as channels_router
-from app.features.channels.service import can_access_channel, can_receive_channel_update
+from app.features.channels.service import (
+    can_access_channel,
+    can_receive_channel_update,
+    member_display_name,
+)
 from app.features.health.router import router as health_router
 from app.features.messages.router import router as messages_router
 from app.features.profile.router import router as profile_router
@@ -39,7 +43,7 @@ def create_app(*, channel_access: ChannelAccess = can_access_channel) -> FastAPI
     application.state.auth_limiter = RateLimiter()
     application.state.avatar_limiter = RateLimiter(attempt_limit=10)
     application.state.realtime = ConnectionManager(
-        channel_access, can_receive_channel_update
+        channel_access, can_receive_channel_update, member_display_name
     )
     application.middleware("http")(session_identity_middleware)
 

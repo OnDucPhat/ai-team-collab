@@ -14,6 +14,7 @@ vi.mock('@/lib/realtime', () => ({
     start() {}
     stop = stop
     setChannel() {}
+    setTyping() {}
   },
 }))
 const message = {
