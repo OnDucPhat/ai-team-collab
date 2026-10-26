@@ -145,6 +145,11 @@ export function WorkspaceRowActions({
           >
             {isDefault ? 'Clear default' : 'Set as default'}
           </button>
+          <p className="mb-3 text-xs text-muted">
+            {isDefault
+              ? 'Clearing this default shows all your workspaces after sign-in.'
+              : 'Open this workspace automatically after you sign in.'}
+          </p>
           {children(setBusy)}
         </div>
       )}
