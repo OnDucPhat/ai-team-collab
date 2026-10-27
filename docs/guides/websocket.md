@@ -34,6 +34,8 @@ Every frame has exactly `type` and `payload`. Commands accepted from a client:
 {"type":"ping","payload":{}}
 {"type":"channel.join","payload":{"channel_id":"<uuid>"}}
 {"type":"channel.leave","payload":{"channel_id":"<uuid>"}}
+{"type":"typing.start","payload":{"channel_id":"<uuid>"}}
+{"type":"typing.stop","payload":{"channel_id":"<uuid>"}}
 ```
 
 Server events:
@@ -47,6 +49,8 @@ Server events:
 | `channel.list_changed` | `{workspace_id}`; refetch the workspace's visible active channels over REST |
 | `error` | `{code: "invalid_frame"}` or `{code: "channel_unavailable", channel_id}` |
 | `message.created`, `message.updated`, `message.deleted` | Server-owned message payload, with authoritative `channel_id` added by the manager |
+| `typing.started` | `{channel_id, user_id, display_name}`; another member is drafting in a joined room |
+| `typing.stopped` | `{channel_id, user_id}`; that member cleared or sent the draft |
 
 Unknown commands, extra envelope fields, invalid UUIDs and client-submitted message
 events produce a generic error without echoing submitted content. Inaccessible and
@@ -115,6 +119,26 @@ queue, delivery acknowledgement or replay. On reconnect, reload messages over RE
 and reconcile by message ID. Access is checked immediately before delivery, but a
 message already in transit cannot be recalled after a concurrent revocation.
 
+## Typing indicator (SCRUM-76)
+
+`typing.start` and `typing.stop` name only a channel the socket has already joined;
+any other field is an `invalid_frame`. They are commands, not events: the manager
+builds `typing.started`/`typing.stopped` from the verified session (`user_id`) and
+the `member_name` adapter (`display_name` from the users table), so a client cannot
+choose who appears to type or publish content. A command for a room the socket has
+not joined is ignored. The sender's access is rechecked first; a revoked sender
+gets `channel.left` and nothing is relayed. Delivery reuses the message broadcast
+path, so each recipient is re-authenticated and re-authorized, and recipients who
+lost access get `channel.left`. Every socket of the typing user is skipped.
+
+Typing state is ephemeral: nothing is stored, and nothing is sent on disconnect.
+MessageThread sends `typing.start` when the draft becomes non-blank and again at
+most every 3 seconds while it changes, and `typing.stop` when the draft is cleared
+or sent. Viewers drop a member after 6 seconds without a signal, on
+`typing.stopped`, or when that member's `message.created` arrives. Replies in a
+thread do not signal. These commands count toward the 60 frames per minute limit;
+the 3-second refresh keeps a typist near 20.
+
 ## Browser integration
 
 `frontend/src/lib/realtime.ts` exports `RealtimeClient`. Create it inside the
@@ -125,7 +149,8 @@ account's selection. `setChannel(null)` leaves the current room.
 
 Options expose `onState`, `onEvent`, and `onReady`. Use `onReady` to refetch canonical
 REST data after every connection; `onEvent` receives server channel/message events.
-There is no public arbitrary-send method. The client derives `/ws` from the page's
+There is no public arbitrary-send method; `setTyping(active)` sends only the typing
+command for the selected room, and only while connected. The client derives `/ws` from the page's
 origin and never reads cookies or accepts an external server URL.
 
 Reconnect uses exponential backoff with jitter (initial 0.5â€“1 second, capped at

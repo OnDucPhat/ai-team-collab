@@ -48,6 +48,13 @@ export class RealtimeClient {
     if (channel) this.send('channel.join', { channel_id: channel })
   }
 
+  setTyping(active: boolean) {
+    if (this.channel)
+      this.send(active ? 'typing.start' : 'typing.stop', {
+        channel_id: this.channel,
+      })
+  }
+
   private send(type: string, payload: Record<string, unknown>) {
     if (this.ready && this.socket?.readyState === 1)
       this.socket.send(JSON.stringify({ type, payload }))

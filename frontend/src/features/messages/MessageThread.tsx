@@ -1,8 +1,16 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { MessageSearch } from './MessageSearch'
 import { ReplyPanel } from './ReplyPanel'
 import { MessageItem } from './MessageItem'
 import { MessageComposer } from './MessageComposer'
+import { TypingIndicator } from './TypingIndicator'
+import { useTypingMembers, useTypingSignal } from './typing'
 import { RealtimeClient } from '@/lib/realtime'
 import {
   findMessages,
@@ -65,6 +73,18 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
   const timeline = useRef<HTMLDivElement>(null)
   const followLatest = useRef(true)
   const historyAnchor = useRef<{ element: Element; top: number } | null>(null)
+  const realtimeClient = useRef<RealtimeClient | null>(null)
+  const typing = useTypingMembers()
+  const {
+    started: typingStarted,
+    stopped: typingStopped,
+    clear: typingClear,
+  } = typing
+  const signalTyping = useCallback(
+    (active: boolean) => realtimeClient.current?.setTyping(active),
+    [],
+  )
+  useTypingSignal(signalTyping, draft)
 
   useEffect(() => {
     const controller = new AbortController()
@@ -90,6 +110,23 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
           event.payload.channel_id !== channelId
         )
           return
+        if (
+          event.type === 'typing.started' &&
+          typeof event.payload.user_id === 'string' &&
+          typeof event.payload.display_name === 'string'
+        ) {
+          typingStarted(event.payload.user_id, event.payload.display_name)
+          return
+        }
+        if (
+          event.type === 'typing.stopped' &&
+          typeof event.payload.user_id === 'string'
+        ) {
+          typingStopped(event.payload.user_id)
+          return
+        }
+        if (event.type === 'message.created' && isMessage(event.payload))
+          typingStopped(event.payload.author_id)
         if (
           event.type === 'message.thread_updated' &&
           isMessage(event.payload) &&
@@ -150,8 +187,10 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
         }
       },
     })
+    realtimeClient.current = client
     revoke.current = () => {
       revoked = true
+      typingClear()
       request?.abort()
       controller.abort()
       client.stop()
@@ -254,9 +293,10 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
       controller.abort()
       request?.abort()
       client.stop()
+      realtimeClient.current = null
       window.removeEventListener('focus', focus)
     }
-  }, [workspaceId, channelId])
+  }, [workspaceId, channelId, typingStarted, typingStopped, typingClear])
 
   useLayoutEffect(() => {
     if (focusSelection.current && selection.current && timeline.current) {
@@ -482,6 +522,7 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
           No messages yet. Start the conversation.
         </p>
       )}
+      {!unavailable && <TypingIndicator names={typing.names} />}
       <MessageComposer
         kind="Message"
         draft={draft}

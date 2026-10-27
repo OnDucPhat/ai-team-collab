@@ -279,6 +279,11 @@ def can_access_channel(user_id: uuid.UUID, channel_id: uuid.UUID) -> bool:
         )
 
 
+def member_display_name(user_id: uuid.UUID) -> str | None:
+    with Session(get_engine()) as session:
+        return session.scalar(select(User.display_name).where(User.id == user_id))
+
+
 def member_response(member: ChannelMember, display_name: str) -> ChannelMemberResponse:
     return ChannelMemberResponse(
         user_id=member.user_id, display_name=display_name, joined_at=member.joined_at
