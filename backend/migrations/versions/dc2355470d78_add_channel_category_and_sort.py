@@ -1,7 +1,7 @@
 """add channel category and sort
 
 Revision ID: dc2355470d78
-Revises: 0008
+Revises: 0010
 Create Date: 2026-10-20 17:56:50.465563
 
 """
@@ -12,7 +12,7 @@ import sqlalchemy as sa
 from alembic import op
 
 revision: str = "dc2355470d78"
-down_revision: str | Sequence[str] | None = "0008"
+down_revision: str | Sequence[str] | None = "0010"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

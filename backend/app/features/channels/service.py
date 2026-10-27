@@ -35,8 +35,8 @@ def transaction(session: Session):
         raise
 
 
-def visible_to(user_id: uuid.UUID):
-    membership = (
+def member_of_channel(user_id: uuid.UUID):
+    return (
         select(ChannelMember.channel_id)
         .where(
             ChannelMember.channel_id == Channel.id,
@@ -45,7 +45,10 @@ def visible_to(user_id: uuid.UUID):
         )
         .exists()
     )
-    return or_(Channel.visibility == "public", membership)
+
+
+def visible_to(user_id: uuid.UUID):
+    return or_(Channel.visibility == "public", member_of_channel(user_id))
 
 
 def can_manage(role: str) -> bool:
@@ -58,6 +61,7 @@ def channel_response(channel: Channel, role: str) -> ChannelResponse:
         id=channel.id,
         workspace_id=channel.workspace_id,
         name=channel.name,
+        topic=channel.topic,
         category=channel.category,
         sort=channel.sort,
         visibility=channel.visibility,
@@ -76,6 +80,7 @@ def require_channel(
     *,
     include_archived: bool = False,
     manage: bool = False,
+    require_membership: bool = False,
 ) -> tuple[Channel, str]:
     _, role = require_workspace_role(session, workspace_id, user_id, "member")
     channel = session.scalar(
@@ -83,7 +88,7 @@ def require_channel(
         .where(
             Channel.id == channel_id,
             Channel.workspace_id == workspace_id,
-            visible_to(user_id),
+            member_of_channel(user_id) if require_membership else visible_to(user_id),
         )
         .with_for_update()
     )
@@ -226,6 +231,29 @@ def organize_channel(
         return channel_response(channel, role)
 
 
+def update_topic(
+    session: Session,
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    user_id: uuid.UUID,
+    topic: str | None,
+) -> ChannelResponse:
+    with transaction(session):
+        channel, role = require_channel(
+            session,
+            workspace_id,
+            channel_id,
+            user_id,
+            include_archived=True,
+            manage=True,
+        )
+        if channel.archived_at:
+            raise HTTPException(409, "Channel is archived.")
+        channel.topic = topic
+        session.flush()
+        return channel_response(channel, role)
+
+
 def archive_channel(
     session: Session, workspace_id: uuid.UUID, channel_id: uuid.UUID, user_id: uuid.UUID
 ) -> ChannelResponse:
@@ -266,6 +294,31 @@ def can_receive_channel_update(
             )
             is not None
         )
+
+
+def can_access_channel(user_id: uuid.UUID, channel_id: uuid.UUID) -> bool:
+    with Session(get_engine()) as session:
+        return (
+            session.scalar(
+                select(Channel.id)
+                .join(
+                    WorkspaceMember,
+                    WorkspaceMember.workspace_id == Channel.workspace_id,
+                )
+                .where(
+                    Channel.id == channel_id,
+                    Channel.archived_at.is_(None),
+                    WorkspaceMember.user_id == user_id,
+                    member_of_channel(user_id),
+                )
+            )
+            is not None
+        )
+
+
+def member_display_name(user_id: uuid.UUID) -> str | None:
+    with Session(get_engine()) as session:
+        return session.scalar(select(User.display_name).where(User.id == user_id))
 
 
 def member_response(member: ChannelMember, display_name: str) -> ChannelMemberResponse:
@@ -432,6 +485,7 @@ def discover_channels(
                 id=channel.id,
                 workspace_id=channel.workspace_id,
                 name=channel.name,
+                topic=channel.topic,
                 category=channel.category,
                 sort=channel.sort,
                 visibility=channel.visibility,

@@ -8,6 +8,8 @@ import {
 import { Link, useNavigate } from 'react-router'
 import { Button } from '@/components/Button'
 import { RealtimeClient } from '@/lib/realtime'
+import { ChannelHeader } from './components/ChannelHeader'
+import { ChannelMembersDialog } from './components/ChannelMembersDialog'
 import { ChannelDialog } from './components/ChannelDialog'
 import { ChannelOrganizationDialog } from './components/ChannelOrganizationDialog'
 import { ChannelSidebar } from './components/ChannelSidebar'
@@ -19,6 +21,7 @@ import {
   listChannels,
   organizeChannel,
   renameChannel,
+  updateChannelTopic,
   type Channel,
 } from './channelsApi'
 
@@ -32,6 +35,7 @@ export type ChannelsPageProps = {
   workspaceId: string
   channelId?: string
   loadWorkspace: (signal: AbortSignal) => Promise<ChannelWorkspace>
+  Conversation?: ComponentType<{ workspaceId: string; channelId: string }>
   Switcher: ComponentType<{
     workspace: { id: string; name: string }
     onUnauthorized: () => void
@@ -39,7 +43,7 @@ export type ChannelsPageProps = {
 }
 type LoadState = 'loading' | 'ready' | 'error' | 'unauthorized' | 'unavailable'
 type DialogState = {
-  mode: 'create' | 'rename' | 'archive' | 'organize'
+  mode: 'create' | 'rename' | 'archive' | 'organize' | 'topic' | 'members'
   channel?: Channel
   trigger: HTMLElement
 }
@@ -49,6 +53,7 @@ export function ChannelsPage({
   channelId,
   loadWorkspace,
   Switcher,
+  Conversation,
 }: ChannelsPageProps) {
   const navigate = useNavigate()
   const [workspace, setWorkspace] = useState<ChannelWorkspace | null>(null)
@@ -68,10 +73,12 @@ export function ChannelsPage({
     channelId: string
   } | null>(null)
   const lifecycle = useRef<AbortController | null>(null)
+  const actionContext = useRef<AbortController | null>(null)
   const request = useRef<AbortController | null>(null)
   const submitting = useRef(false)
   const socket = useRef<RealtimeClient | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
+  const focusAfterSave = useRef<HTMLElement | null>(null)
   const selected = channels.find((channel) => channel.id === channelId)
   const [previousChannelId, setPreviousChannelId] = useState(channelId)
   if (previousChannelId !== channelId) {
@@ -91,6 +98,14 @@ export function ChannelsPage({
     }
   }, [channelId])
 
+  useEffect(() => {
+    if (pending || !focusAfterSave.current) return
+    const target = focusAfterSave.current
+    focusAfterSave.current = null
+    if (target.isConnected) target.focus()
+    else heading.current?.focus()
+  }, [pending])
+
   const accessError = useCallback((reason: unknown) => {
     if (
       !(reason instanceof ChannelRequestError) ||
@@ -98,6 +113,7 @@ export function ChannelsPage({
     )
       return false
     lifecycle.current?.abort()
+    actionContext.current?.abort()
     request.current?.abort()
     submitting.current = false
     setPending(false)
@@ -119,7 +135,7 @@ export function ChannelsPage({
   }, [accessError])
 
   const refresh = useCallback(
-    async (success = '', feedback = '') => {
+    async (success = '', feedback = '', actionSignal?: AbortSignal) => {
       if (!lifecycle.current || lifecycle.current.signal.aborted) return
       request.current?.abort()
       const controller = new AbortController()
@@ -130,7 +146,12 @@ export function ChannelsPage({
           loadWorkspace(signal),
           listChannels(workspaceId, signal),
         ])
-        if (signal.aborted || lifecycle.current.signal.aborted) return
+        if (
+          signal.aborted ||
+          lifecycle.current.signal.aborted ||
+          actionSignal?.aborted
+        )
+          return
         setWorkspace(currentWorkspace)
         setChannels(items)
         setState('ready')
@@ -151,7 +172,9 @@ export function ChannelsPage({
         setDialog((current) =>
           current?.channel &&
           !items.some(
-            (item) => item.id === current.channel?.id && item.can_manage,
+            (item) =>
+              item.id === current.channel?.id &&
+              (current.mode === 'members' || item.can_manage),
           )
             ? null
             : current,
@@ -161,6 +184,7 @@ export function ChannelsPage({
         if (
           signal.aborted ||
           lifecycle.current.signal.aborted ||
+          actionSignal?.aborted ||
           accessError(reason)
         )
           return
@@ -178,6 +202,34 @@ export function ChannelsPage({
     },
     [workspaceId, loadWorkspace, accessError],
   )
+
+  const membersAccessError = useCallback(
+    (reason: ChannelRequestError) => {
+      if (reason.status === 401) accessError(reason)
+      else {
+        setDialog(null)
+        void refresh(
+          '',
+          'This channel or your permissions changed. Review the updated channel list.',
+        )
+      }
+    },
+    [accessError, refresh],
+  )
+
+  useEffect(() => {
+    const controller = new AbortController()
+    actionContext.current = controller
+    focusAfterSave.current = null
+    void Promise.resolve().then(() => {
+      if (controller.signal.aborted) return
+      setDialog(null)
+      setDialogError('')
+      submitting.current = false
+      setPending(false)
+    })
+    return () => controller.abort()
+  }, [channelId])
 
   useEffect(() => {
     const controller = new AbortController()
@@ -243,19 +295,26 @@ export function ChannelsPage({
     const lifecycleSignal = lifecycle.current?.signal
     if (
       !dialog ||
+      dialog.mode === 'members' ||
+      !actionContext.current ||
       submitting.current ||
       !lifecycleSignal ||
       lifecycleSignal.aborted
     )
       return
     const controller = new AbortController()
-    const signal = AbortSignal.any([lifecycleSignal, controller.signal])
+    const signal = AbortSignal.any([
+      lifecycleSignal,
+      actionContext.current.signal,
+      controller.signal,
+    ])
     if (dialog.mode === 'organize')
       organizationRequest.current = {
         controller,
         channelId: dialog.channel!.id,
       }
     submitting.current = true
+    focusAfterSave.current = dialog.trigger
     request.current?.abort()
     setPending(true)
     setDialogError('')
@@ -276,12 +335,18 @@ export function ChannelsPage({
             ? await createChannel(workspaceId, name, visibility, signal)
             : mode === 'rename' && target
               ? await renameChannel(workspaceId, target.id, name, signal)
-              : await archiveChannel(workspaceId, target!.id, signal)
+              : mode === 'topic' && target
+                ? await updateChannelTopic(
+                    workspaceId,
+                    target.id,
+                    name || null,
+                    signal,
+                  )
+                : await archiveChannel(workspaceId, target!.id, signal)
       if (signal.aborted) return
+      if (mode === 'create' || mode === 'archive')
+        focusAfterSave.current = heading.current
       setDialog(null)
-      if (mode === 'create') navigate(channelsPath(workspaceId, result.id))
-      if (mode === 'archive' && target?.id === channelId)
-        navigate(channelsPath(workspaceId), { replace: true })
       await refresh(
         mode === 'create'
           ? 'Channel created.'
@@ -289,9 +354,18 @@ export function ChannelsPage({
             ? 'Channel renamed.'
             : mode === 'organize'
               ? 'Channel organized.'
-              : 'Channel archived.',
+              : mode === 'topic'
+                ? 'Channel topic updated.'
+                : 'Channel archived.',
+        '',
+        signal,
       )
-      if (!signal.aborted) heading.current?.focus()
+      if (signal.aborted) return
+      if (mode === 'create') navigate(channelsPath(workspaceId, result.id))
+      if (mode === 'archive' && target?.id === channelId)
+        navigate(channelsPath(workspaceId), { replace: true })
+      if (!signal.aborted && (mode === 'create' || mode === 'archive'))
+        heading.current?.focus()
     } catch (reason) {
       if (signal.aborted) return
       if (reason instanceof ChannelRequestError && reason.status === 401) {
@@ -302,22 +376,25 @@ export function ChannelsPage({
         reason instanceof ChannelRequestError &&
         reason.status === 409 &&
         reason.detail !== 'Channel is archived.' &&
-        mode !== 'archive' &&
-        mode !== 'organize'
+        (mode === 'create' || mode === 'rename')
       ) {
+        focusAfterSave.current = null
         setDialogError(
           'This name is already in use. Choose another channel name.',
         )
-        await refresh()
+        await refresh('', '', signal)
         return
       }
       if (reason instanceof ChannelRequestError && reason.status === 422) {
+        focusAfterSave.current = null
         setDialogError(
           mode === 'organize'
             ? 'Use a category of up to 100 characters and a whole sort order from 0 to 2147483647.'
-            : 'Use 1–100 characters without tabs, newlines or control characters.',
+            : mode === 'topic'
+              ? 'Use up to 250 characters without line breaks or control characters.'
+              : 'Use 1–100 characters without tabs, newlines or control characters.',
         )
-        await refresh()
+        await refresh('', '', signal)
         return
       }
       setDialog(null)
@@ -327,6 +404,7 @@ export function ChannelsPage({
           [403, 404, 409].includes(reason.status)
           ? 'This channel or your permissions changed. Review the updated channel list.'
           : 'We could not confirm the change. Check the refreshed list before trying again.',
+        signal,
       )
     } finally {
       if (organizationRequest.current?.controller === controller)
@@ -474,52 +552,20 @@ export function ChannelsPage({
             >
               {selected ? (
                 <>
-                  <p className="text-xs font-semibold tracking-widest text-muted">
-                    {selected.visibility === 'private'
-                      ? 'PRIVATE CHANNEL'
-                      : 'PUBLIC CHANNEL'}
-                  </p>
-                  <h2 className="mt-3 font-display text-3xl font-bold wrap-anywhere">
-                    {selected.name}
-                  </h2>
-                  <p className="mt-4 max-w-lg text-sm leading-relaxed text-muted">
-                    {selected.visibility === 'private'
-                      ? 'Only channel members can see this channel.'
-                      : 'Everyone in this workspace can see this channel.'}
-                  </p>
-                  {selected.can_manage && (
-                    <div className="mt-8 flex flex-wrap gap-3">
-                      <button
-                        type="button"
-                        disabled={pending}
-                        onClick={(event) =>
-                          open('organize', event.currentTarget, selected)
-                        }
-                        className="min-h-12 rounded-full border border-muted px-6 font-semibold disabled:opacity-60"
-                      >
-                        Organize channel
-                      </button>
-                      <Button
-                        type="button"
-                        variant="primary"
-                        disabled={pending}
-                        onClick={(event) =>
-                          open('rename', event.currentTarget, selected)
-                        }
-                      >
-                        Rename channel
-                      </Button>
-                      <button
-                        type="button"
-                        disabled={pending}
-                        onClick={(event) =>
-                          open('archive', event.currentTarget, selected)
-                        }
-                        className="min-h-12 rounded-full border border-muted px-6 font-semibold disabled:opacity-60"
-                      >
-                        Archive channel
-                      </button>
-                    </div>
+                  <ChannelHeader
+                    key={`${selected.id}:${selected.can_manage}`}
+                    channel={selected}
+                    pending={pending}
+                    onAction={(action, trigger) =>
+                      open(action, trigger, selected)
+                    }
+                  />
+                  {Conversation && (
+                    <Conversation
+                      key={selected.id}
+                      workspaceId={workspaceId}
+                      channelId={selected.id}
+                    />
                   )}
                 </>
               ) : (
@@ -553,18 +599,32 @@ export function ChannelsPage({
             }
           />
         )}
-      {dialog && dialog.mode !== 'organize' && (
-        <ChannelDialog
-          mode={dialog.mode}
-          channel={dialog.channel}
-          canCreatePrivate={workspace?.canCreatePrivate ?? false}
-          pending={pending}
-          error={dialogError}
-          returnFocus={dialog.trigger}
-          onCancel={() => setDialog(null)}
-          onSubmit={(name, visibility) => void save(name, visibility)}
-        />
-      )}
+      {dialog?.mode === 'members' &&
+        selected &&
+        selected.id === dialog.channel?.id && (
+          <ChannelMembersDialog
+            workspaceId={workspaceId}
+            channel={selected}
+            returnFocus={dialog.trigger}
+            onClose={() => setDialog(null)}
+            onAccessError={membersAccessError}
+          />
+        )}
+      {dialog &&
+        dialog.mode !== 'organize' &&
+        dialog.mode !== 'members' &&
+        (!dialog.channel || dialog.channel.id === channelId) && (
+          <ChannelDialog
+            mode={dialog.mode}
+            channel={dialog.channel}
+            canCreatePrivate={workspace?.canCreatePrivate ?? false}
+            pending={pending}
+            error={dialogError}
+            returnFocus={dialog.trigger}
+            onCancel={() => setDialog(null)}
+            onSubmit={(name, visibility) => void save(name, visibility)}
+          />
+        )}
     </div>
   )
 }

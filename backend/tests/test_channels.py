@@ -897,7 +897,7 @@ def test_archive_and_rename_are_serialized(channel_client):
 @pytest.mark.parametrize(
     "change,expected", [("demote", 403), ("remove", 404), ("delete", 404)]
 )
-@pytest.mark.parametrize("action", ["rename", "create_private", "organize"])
+@pytest.mark.parametrize("action", ["rename", "create_private", "organize", "topic"])
 def test_queued_mutation_rechecks_membership_after_workspace_lock(
     channel_client, change, expected, action
 ):
@@ -923,6 +923,12 @@ def test_queued_mutation_rechecks_membership_after_workspace_lock(
                     return concurrent.post(
                         f"/workspaces/{workspace_id}/channels",
                         json={"name": "Unauthorized", "visibility": "private"},
+                        headers=ORIGIN,
+                    )
+                if action == "topic":
+                    return concurrent.patch(
+                        f"/workspaces/{workspace_id}/channels/{channel['id']}/topic",
+                        json={"topic": "Unauthorized"},
                         headers=ORIGIN,
                     )
                 if action == "organize":
@@ -1013,8 +1019,233 @@ def test_notifications_happen_after_commit_and_failures_do_not_undo_writes(
     assert len(notified) == 1
 
 
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"topic": 123},
+        {"topic": []},
+        {"topic": "x" * 251},
+        {"topic": "line\nbreak"},
+        {"topic": "\ttrimmed"},
+        {"topic": "\u0000"},
+        {"topic": "a\u2028b"},
+        {"topic": "a\u2029b"},
+        {"topic": "valid", "description": "not this story"},
+    ],
+)
+def test_invalid_topic_payload_is_rejected_before_database_access(body):
+    app = create_app()
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(uuid.uuid4())
+    app.dependency_overrides[get_session] = lambda: None
+    with TestClient(app) as client:
+        response = client.patch(
+            f"/workspaces/{uuid.uuid4()}/channels/{uuid.uuid4()}/topic",
+            json=body,
+            headers=ORIGIN,
+        )
+    assert response.status_code == 422
+    assert response.headers["cache-control"] == "no-store"
+
+
+def test_topic_requires_authentication_before_database_access():
+    app = create_app()
+
+    def unexpected_session():
+        pytest.fail("Unauthenticated requests must not access the database")
+
+    app.dependency_overrides[get_session] = unexpected_session
+    with TestClient(app) as client:
+        response = client.patch(
+            f"/workspaces/{uuid.uuid4()}/channels/{uuid.uuid4()}/topic",
+            json={"topic": "private data"},
+            headers=ORIGIN,
+        )
+    assert response.status_code == 401
+
+
+@requires_database
+@pytest.mark.parametrize("topic", ["  Kế hoạch 🚀  ", "🚀" * 250, "", "   ", None])
+def test_topic_roundtrip_is_independent_of_name(channel_client, topic):
+    client, _, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    assert channel["topic"] is None
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}"
+    response = client.patch(f"{path}/topic", json={"topic": topic}, headers=ORIGIN)
+    assert response.status_code == 200
+    expected = (topic.strip() or None) if topic is not None else None
+    assert response.json()["topic"] == expected
+    assert response.json()["name"] == "General"
+    assert client.get(path).json()["topic"] == expected
+    assert (
+        client.get(f"/workspaces/{workspace_id}/channels").json()[0]["topic"]
+        == expected
+    )
+    renamed = client.patch(path, json={"name": "Renamed"}, headers=ORIGIN)
+    assert renamed.json()["topic"] == expected
+    archived = client.post(f"{path}/archive", headers=ORIGIN)
+    assert archived.json()["topic"] == expected
+    assert (
+        client.patch(
+            f"{path}/topic", json={"topic": "late"}, headers=ORIGIN
+        ).status_code
+        == 409
+    )
+
+
+@requires_database
+@pytest.mark.parametrize("visibility", ["public", "private"])
+@pytest.mark.parametrize(
+    "actor,expected", [("alice", 200), ("bob", 200), ("carol", 403), ("dave", 404)]
+)
+def test_topic_uses_workspace_role_and_visibility(
+    channel_client, visibility, actor, expected
+):
+    client, app, ids, workspace_id = channel_client
+    channel = make_channel(client, workspace_id, visibility=visibility)
+    if visibility == "private" and actor != "alice":
+        expected = 404
+    act_as(app, ids[actor])
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}/topic"
+    assert (
+        client.patch(path, json={"topic": "changed"}, headers=ORIGIN).status_code
+        == expected
+    )
+    with Session(get_engine()) as session:
+        assert session.get(Channel, uuid.UUID(channel["id"])).topic == (
+            "changed" if expected == 200 else None
+        )
+
+
+@requires_database
+def test_demoted_creator_cannot_update_topic(channel_client):
+    client, _, ids, workspace_id = channel_client
+    channel = make_channel(client, workspace_id, visibility="private")
+    with get_engine().begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE workspace_members SET role='member' "
+                "WHERE workspace_id=:w AND user_id=:u"
+            ),
+            {"w": workspace_id, "u": ids["alice"]},
+        )
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}/topic"
+    assert (
+        client.patch(path, json={"topic": "changed"}, headers=ORIGIN).status_code == 403
+    )
+
+
+@requires_database
+def test_topic_rejects_invalid_writes_without_changing_saved_data(channel_client):
+    client, _, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}"
+    assert (
+        client.patch(
+            f"{path}/topic", json={"topic": "Saved"}, headers=ORIGIN
+        ).status_code
+        == 200
+    )
+    for body, headers, expected in [
+        ({"topic": "x" * 251}, ORIGIN, 422),
+        ({"topic": "Other"}, {"Origin": "https://untrusted.example"}, 403),
+        ({"topic": "Other"}, {}, 403),
+    ]:
+        assert (
+            client.patch(f"{path}/topic", json=body, headers=headers).status_code
+            == expected
+        )
+        assert client.get(path).json()["topic"] == "Saved"
+    assert (
+        client.patch(path, json={"topic": "wrong endpoint"}, headers=ORIGIN).status_code
+        == 422
+    )
+    assert (
+        client.patch(
+            f"/workspaces/{uuid.uuid4()}/channels/{channel['id']}/topic",
+            json={"topic": "cross workspace"},
+            headers=ORIGIN,
+        ).status_code
+        == 404
+    )
+
+
+@requires_database
+def test_topic_notification_observes_commit_and_failure_keeps_saved_topic(
+    channel_client, monkeypatch
+):
+    client, app, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    notified = []
+
+    async def notify(workspace, channel_id):
+        with Session(get_engine()) as session:
+            assert session.get(Channel, channel_id).topic == "Committed"
+        notified.append((workspace, channel_id))
+        raise RuntimeError("Simulated notification outage")
+
+    monkeypatch.setattr(app.state.realtime, "broadcast_channel_list", notify)
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}"
+    assert (
+        client.patch(
+            f"{path}/topic", json={"topic": "Committed"}, headers=ORIGIN
+        ).status_code
+        == 200
+    )
+    assert notified == [(workspace_id, uuid.UUID(channel["id"]))]
+    assert client.get(path).json()["topic"] == "Committed"
+
+
+@requires_database
+@pytest.mark.parametrize("other", ["rename", "archive"])
+def test_topic_changes_are_serialized_with_other_channel_writes(channel_client, other):
+    client, app, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}"
+    barrier = Barrier(2)
+
+    def write(action):
+        barrier.wait(timeout=5)
+        with TestClient(app) as concurrent:
+            if action == "topic":
+                return concurrent.patch(
+                    f"{path}/topic", json={"topic": "Saved"}, headers=ORIGIN
+                ).status_code
+            if action == "rename":
+                return concurrent.patch(
+                    path, json={"name": "Renamed"}, headers=ORIGIN
+                ).status_code
+            return concurrent.post(f"{path}/archive", headers=ORIGIN).status_code
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        topic_status, other_status = list(pool.map(write, ["topic", other]))
+    assert other_status == 200
+    assert topic_status in ([200] if other == "rename" else [200, 409])
+    with Session(get_engine()) as session:
+        saved = session.get(Channel, uuid.UUID(channel["id"]))
+        assert saved.name == ("Renamed" if other == "rename" else "General")
+        assert saved.topic == ("Saved" if topic_status == 200 else None)
+
+
 def members_url(workspace_id, channel_id):
     return f"/workspaces/{workspace_id}/channels/{channel_id}/members"
+
+
+@requires_database
+def test_discovery_returns_current_topic(channel_client):
+    client, _, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id, "general", "public")
+    assert (
+        client.patch(
+            f"/workspaces/{workspace_id}/channels/{channel['id']}/topic",
+            json={"topic": "Current topic"},
+            headers=ORIGIN,
+        ).status_code
+        == 200
+    )
+    response = client.get(discover_url(workspace_id))
+    assert response.status_code == 200
+    assert response.json()[0]["topic"] == "Current topic"
 
 
 def discover_url(workspace_id):
@@ -1532,3 +1763,49 @@ def test_remove_non_last_member_of_private_channel_succeeds(channel_client):
         f"{members_url(workspace_id, secret['id'])}/{ids['carol']}", headers=ORIGIN
     )
     assert response.status_code == 204
+
+
+@requires_database
+def test_organization_preserves_topic_members_and_messages(channel_client):
+    client, _, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    root = f"/workspaces/{workspace_id}/channels"
+    path = f"{root}/{channel['id']}"
+    members = client.get(f"{path}/members").json()
+    sent = client.post(
+        f"{path}/messages",
+        json={
+            "content": "Keep this conversation",
+            "client_request_id": str(uuid.uuid4()),
+        },
+        headers=ORIGIN,
+    )
+    assert sent.status_code == 201
+    assert (
+        client.patch(
+            f"{path}/topic", json={"topic": "Release topic"}, headers=ORIGIN
+        ).status_code
+        == 200
+    )
+    organized = client.patch(
+        f"{path}/organization", json={"category": "Releases", "sort": 3}, headers=ORIGIN
+    )
+    assert organized.status_code == 200
+    assert organized.json()["topic"] == "Release topic"
+    updated = client.patch(
+        f"{path}/topic", json={"topic": "Updated topic"}, headers=ORIGIN
+    )
+    assert updated.status_code == 200
+    assert (updated.json()["category"], updated.json()["sort"]) == ("Releases", 3)
+    for response in [
+        client.get(path).json(),
+        client.get(root).json()[0],
+        client.get(f"{root}/discover").json()[0],
+    ]:
+        assert (response["topic"], response["category"], response["sort"]) == (
+            "Updated topic",
+            "Releases",
+            3,
+        )
+    assert client.get(f"{path}/members").json() == members
+    assert client.get(f"{path}/messages").json()["items"][0]["id"] == sent.json()["id"]

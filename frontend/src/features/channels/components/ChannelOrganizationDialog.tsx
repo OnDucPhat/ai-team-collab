@@ -68,7 +68,7 @@ export function ChannelOrganizationDialog({
         event.preventDefault()
         if (!pending) onCancel()
       }}
-      className="m-auto max-h-channel-dialog-max-height w-channel-dialog overflow-y-auto rounded-2xl border border-line bg-paper p-6 text-ink shadow-xl backdrop:bg-black/60 sm:p-8"
+      className="m-auto max-h-channel-dialog-height w-channel-dialog-width overflow-y-auto rounded-2xl border border-line bg-paper p-6 text-ink shadow-xl backdrop:bg-black/60 sm:p-8"
     >
       <form onSubmit={submit} noValidate>
         <h2

@@ -3,7 +3,7 @@ import { Button } from '@/components/Button'
 import type { Channel } from '../channelsApi'
 
 export type ChannelDialogProps = {
-  mode: 'create' | 'rename' | 'archive'
+  mode: 'create' | 'rename' | 'archive' | 'topic'
   channel?: Channel
   canCreatePrivate: boolean
   pending: boolean
@@ -27,7 +27,9 @@ export function ChannelDialog({
   const input = useRef<HTMLInputElement>(null)
   const cancel = useRef<HTMLButtonElement>(null)
   const id = useId()
-  const [name, setName] = useState(channel?.name ?? '')
+  const [name, setName] = useState(
+    mode === 'topic' ? (channel?.topic ?? '') : (channel?.name ?? ''),
+  )
   const [visibility, setVisibility] = useState<Channel['visibility']>('public')
   const [validation, setValidation] = useState('')
   const title =
@@ -35,7 +37,12 @@ export function ChannelDialog({
       ? 'Create channel'
       : mode === 'rename'
         ? 'Rename channel'
-        : `Archive ${channel?.name}?`
+        : mode === 'topic'
+          ? 'Edit topic'
+          : `Archive ${channel?.name}?`
+  useEffect(() => {
+    if (error && !pending) input.current?.focus()
+  }, [error, pending])
   useEffect(() => {
     const element = dialog.current
     element?.showModal()
@@ -60,7 +67,18 @@ export function ChannelDialog({
     }
     const trimmed = name.trim()
     if (
+      mode === 'topic' &&
+      ([...trimmed].length > 250 || /[\p{Cc}\p{Zl}\p{Zp}]/u.test(name))
+    ) {
+      setValidation(
+        'Use up to 250 characters without line breaks or control characters.',
+      )
+      input.current?.focus()
+      return
+    }
+    if (
       mode !== 'archive' &&
+      mode !== 'topic' &&
       (!trimmed || [...trimmed].length > 100 || /\p{Cc}/u.test(name))
     ) {
       setValidation(
@@ -84,7 +102,7 @@ export function ChannelDialog({
         event.preventDefault()
         if (!pending) onCancel()
       }}
-      className="m-auto max-h-channel-dialog-max-height w-channel-dialog overflow-y-auto rounded-2xl border border-line bg-paper p-6 text-ink shadow-xl backdrop:bg-black/60 sm:p-8"
+      className="m-auto max-h-channel-dialog-height w-channel-dialog-width overflow-y-auto rounded-2xl border border-line bg-paper p-6 text-ink shadow-xl backdrop:bg-black/60 sm:p-8"
     >
       <form onSubmit={submit} noValidate>
         <h2
@@ -104,7 +122,7 @@ export function ChannelDialog({
           </p>
         ) : (
           <label className="mt-6 block text-sm font-semibold">
-            Channel name
+            {mode === 'topic' ? 'Channel topic' : 'Channel name'}
             <input
               ref={input}
               value={name}
@@ -121,7 +139,9 @@ export function ChannelDialog({
         )}
         {mode !== 'archive' && (
           <p id={`${id}-hint`} className="mt-2 text-sm text-muted">
-            1–100 characters. Names must be unique in this workspace.
+            {mode === 'topic'
+              ? 'Up to 250 characters. Leave blank to remove the topic.'
+              : '1–100 characters. Names must be unique in this workspace.'}
           </p>
         )}
         {mode === 'create' && (
@@ -193,7 +213,9 @@ export function ChannelDialog({
                 ? 'Create'
                 : mode === 'rename'
                   ? 'Save name'
-                  : 'Archive'}
+                  : mode === 'topic'
+                    ? 'Save topic'
+                    : 'Archive'}
           </Button>
         </div>
       </form>

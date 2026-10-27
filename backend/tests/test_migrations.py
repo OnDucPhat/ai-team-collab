@@ -8,6 +8,7 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 
@@ -35,6 +36,12 @@ def insert_user(connection, email: str) -> None:
         ),
         {"email": email},
     )
+
+
+def test_categories_follow_the_merged_topic_migration_with_one_head():
+    scripts = ScriptDirectory.from_config(alembic_config())
+    assert scripts.get_heads() == ["dc2355470d78"]
+    assert scripts.get_revision("dc2355470d78").down_revision == "0010"
 
 
 def test_offline_sql_creates_users_with_row_level_security(monkeypatch):
@@ -132,7 +139,7 @@ def test_category_expansion_supports_legacy_channel_writes(monkeypatch):
     user, workspace, channel = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     values = {"u": user, "w": workspace, "c": channel}
     try:
-        command.upgrade(config, "0008")
+        command.upgrade(config, "0010")
         with engine.begin() as connection:
             connection.execute(
                 text(
@@ -186,6 +193,81 @@ def test_category_expansion_supports_legacy_channel_writes(monkeypatch):
                 text("SELECT category,sort FROM channels WHERE name='After'")
             ).one()
             assert tuple(row) == (None, 0)
+    finally:
+        engine.dispose()
+        command.downgrade(config, "base")
+
+
+@requires_database
+def test_topic_upgrade_preserves_legacy_channel_reads_and_writes(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+    config = alembic_config()
+    engine = create_engine(database_url())
+    parameters = {
+        "user": uuid.uuid4(),
+        "workspace": uuid.uuid4(),
+        "channel": uuid.uuid4(),
+    }
+    insert_channel = text(
+        "INSERT INTO channels (id, workspace_id, name, visibility, created_by) "
+        "VALUES (:channel, :workspace, :name, 'public', :user)"
+    )
+    try:
+        command.upgrade(config, "0009")
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO users (id, email, password_hash, display_name) "
+                    "VALUES (:user, 'topic-migration@example.com', 'hash', 'Migration')"
+                ),
+                parameters,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO workspaces (id, name, created_by) "
+                    "VALUES (:workspace, 'Legacy', :user)"
+                ),
+                parameters,
+            )
+            connection.execute(insert_channel, {**parameters, "name": "Before upgrade"})
+        command.upgrade(config, "head")
+        columns = {
+            column["name"]: column for column in inspect(engine).get_columns("channels")
+        }
+        assert columns["topic"]["nullable"]
+        assert columns["topic"]["type"].length == 250
+        with engine.begin() as connection:
+            assert connection.execute(
+                text("SELECT name, topic FROM channels")
+            ).one() == ("Before upgrade", None)
+            connection.execute(
+                text("UPDATE channels SET topic='Preserved topic' WHERE id=:channel"),
+                parameters,
+            )
+            # Old application writes omit topic, including after application rollback.
+            connection.execute(
+                text("UPDATE channels SET name='Legacy rename' WHERE id=:channel"),
+                parameters,
+            )
+            connection.execute(
+                insert_channel,
+                {**parameters, "channel": uuid.uuid4(), "name": "After upgrade"},
+            )
+            assert (
+                connection.scalar(
+                    text("SELECT topic FROM channels WHERE id=:channel"), parameters
+                )
+                == "Preserved topic"
+            )
+            assert (
+                connection.scalar(
+                    text("SELECT topic FROM channels WHERE name='After upgrade'")
+                )
+                is None
+            )
+        command.downgrade(config, "0009")
+        with engine.connect() as connection:
+            assert connection.scalar(text("SELECT count(*) FROM channels")) == 2
     finally:
         engine.dispose()
         command.downgrade(config, "base")

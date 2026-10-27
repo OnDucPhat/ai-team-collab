@@ -17,6 +17,7 @@ router = APIRouter()
 RECHECK_SECONDS = 30
 MAX_FRAME_BYTES = 4096
 MAX_FRAMES_PER_MINUTE = 60
+TARGETED_COMMANDS = ("channel.join", "channel.leave", "typing.start", "typing.stop")
 
 
 def parse_frame(raw: str) -> tuple[str, UUID | None]:
@@ -27,7 +28,7 @@ def parse_frame(raw: str) -> tuple[str, UUID | None]:
     if kind == "ping" and payload == {}:
         return kind, None
     if (
-        kind not in ("channel.join", "channel.leave")
+        kind not in TARGETED_COMMANDS
         or not isinstance(payload, dict)
         or set(payload) != {"channel_id"}
         or not isinstance(payload["channel_id"], str)
@@ -99,6 +100,8 @@ async def websocket_endpoint(socket: WebSocket) -> None:
                 continue
             if kind == "ping":
                 await manager.send(connection, {"type": "pong", "payload": {}})
+            elif kind in ("typing.start", "typing.stop"):
+                await manager.typing(connection, channel_id, kind == "typing.start")
             elif kind == "channel.leave":
                 manager.leave(connection, channel_id)
                 await manager.send(

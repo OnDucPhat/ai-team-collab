@@ -3,6 +3,7 @@ import { Button } from '@/components/Button'
 import { buttonStyles } from '@/components/buttonStyles'
 import { useWorkspaceDefault } from './useWorkspaceDefault'
 import { WorkspaceSwitcher } from './WorkspaceSwitcher'
+import { WorkspaceDefaultSummary } from './WorkspaceDefaultSummary'
 import { WorkspaceDirectory } from './WorkspaceDirectory'
 import { WorkspaceActions } from './WorkspaceActions'
 import { WorkspaceRowActions } from './WorkspaceRowActions'
@@ -42,6 +43,8 @@ export function WorkspacesPage() {
 
   const {
     defaultId,
+    loaded: defaultLoaded,
+    pending: defaultPending,
     disabled,
     error: defaultError,
     retry: retryDefault,
@@ -77,6 +80,18 @@ export function WorkspacesPage() {
     retryDefault()
     setState('loading')
     setAttempt((value) => value + 1)
+  }
+
+  async function changeDefault(id: string | null) {
+    setNotice('')
+    const saved = await select(id)
+    if (!saved) return
+    const selected = workspaces.find((workspace) => workspace.id === id)
+    setNotice(
+      selected
+        ? `${selected.name} is now your default. It will open automatically after you sign in.`
+        : 'Default cleared. After you sign in, you’ll see all your workspaces.',
+    )
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -208,6 +223,16 @@ export function WorkspacesPage() {
         )}
         {state === 'ready' && (
           <section aria-label="Your workspace directory" className="min-w-0">
+            <WorkspaceDefaultSummary
+              workspace={workspaces.find(
+                (workspace) => workspace.id === defaultId,
+              )}
+              state={
+                defaultError ? 'error' : defaultLoaded ? 'ready' : 'loading'
+              }
+              pending={defaultPending}
+              onClear={() => void changeDefault(null)}
+            />
             {defaultError && (
               <div className="mb-4 rounded-lg border border-line p-4">
                 <p role="alert">{defaultError}</p>
@@ -222,14 +247,14 @@ export function WorkspacesPage() {
             )}
             <WorkspaceDirectory
               workspaces={workspaces}
-              defaultId={defaultId}
+              defaultId={defaultLoaded ? defaultId : null}
               renderActions={(workspace) => (
                 <WorkspaceRowActions
                   workspace={workspace}
-                  isDefault={defaultId === workspace.id}
+                  isDefault={defaultLoaded && defaultId === workspace.id}
                   defaultDisabled={disabled}
                   onDefault={() =>
-                    void select(
+                    void changeDefault(
                       defaultId === workspace.id ? null : workspace.id,
                     )
                   }

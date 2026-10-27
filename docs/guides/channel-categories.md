@@ -37,7 +37,8 @@ Within a category, order is sort ascending, then creation time and ID descending
 Sort values are independent priorities, not globally assigned channel positions.
 There is no category directory, empty private-only group, or global channel count.
 
-The selected channel's Organize channel dialog edits category and sort together.
+The selected channel's Channel actions menu opens Organize channel, which edits
+category and sort together alongside the existing topic and Members actions.
 Category headings are keyboard-operable disclosure buttons. Collapsing a group
 keeps the selected conversation open. Collapse state survives data refresh,
 reconnect and channel navigation for the mounted workspace, and resets on
@@ -52,7 +53,8 @@ uncertain writes are reconciled by refreshing before another attempt.
 
 ## Schema compatibility
 
-The expansion adds only nullable `category` and non-null `sort` with database
+Revision `dc2355470d78` follows the merged topic revision `0010`. The expansion
+adds only nullable `category` and non-null `sort` with database
 default 0 and a nonnegative check. Legacy inserts omit both columns successfully;
 legacy rename/archive writes preserve them. Application rollback retains the
 expanded schema; it never automatically downgrades the database. See the

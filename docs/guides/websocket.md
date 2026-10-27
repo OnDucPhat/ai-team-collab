@@ -34,6 +34,8 @@ Every frame has exactly `type` and `payload`. Commands accepted from a client:
 {"type":"ping","payload":{}}
 {"type":"channel.join","payload":{"channel_id":"<uuid>"}}
 {"type":"channel.leave","payload":{"channel_id":"<uuid>"}}
+{"type":"typing.start","payload":{"channel_id":"<uuid>"}}
+{"type":"typing.stop","payload":{"channel_id":"<uuid>"}}
 ```
 
 Server events:
@@ -47,6 +49,8 @@ Server events:
 | `channel.list_changed` | `{workspace_id}`; refetch the workspace's visible active channels over REST |
 | `error` | `{code: "invalid_frame"}` or `{code: "channel_unavailable", channel_id}` |
 | `message.created`, `message.updated`, `message.deleted` | Server-owned message payload, with authoritative `channel_id` added by the manager |
+| `typing.started` | `{channel_id, user_id, display_name}`; another member is drafting in a joined room |
+| `typing.stopped` | `{channel_id, user_id}`; that member cleared or sent the draft |
 
 Unknown commands, extra envelope fields, invalid UUIDs and client-submitted message
 events produce a generic error without echoing submitted content. Inaccessible and
@@ -57,11 +61,11 @@ rate violations, `1003` for binary data, `1009` for oversized input, `1011` for 
 verification outage, `1013` for slow clients, or `1012` during manager shutdown.
 Pre-upgrade rejection is HTTP 403; browsers may surface it only as close `1006`.
 
-## Channel list updates (SCRUM-55)
+## Channel list updates (SCRUM-55, SCRUM-58)
 
-Create, rename and archive publish `channel.list_changed` only after the database
+Create, rename, topic updates and archive publish `channel.list_changed` only after the database
 transaction commits. The payload contains just `workspace_id`, with no channel ID,
-name, visibility or content. `broadcast_channel_list(workspace_id, channel_id)`
+name, topic, visibility or content. `broadcast_channel_list(workspace_id, channel_id)`
 checks each connected session again and uses `can_receive_channel_update` to read
 current workspace membership and channel visibility in a short database session.
 Public channels require workspace membership; private channels additionally require
@@ -82,21 +86,22 @@ on unmount or loss of REST access. Mutations perform their own final refresh so 
 notification cannot overwrite pending form feedback. Session/access errors clear
 the displayed channel data.
 
-## Connect the messaging feature
+The header topic is reloaded from the channel REST response on these events,
+reconnect and focus. No topic text is sent in a WebSocket payload. The read-only
+Members dialog reloads its REST data when the selected channel is refreshed;
+closing it or changing channel aborts its request. Topic forms close when REST
+revokes management permission; channel access loss clears the header and dialogs.
 
-Channel CRUD and list notifications use the shared REST visibility rules. The
-message-room membership authorization adapter is not yet connected,
-so the default `deny_channel_access` still refuses every room join. Authentication,
-heartbeat and reconnect remain usable. Tests inject a guard only inside test
-application instances.
+## Text messaging (SCRUM-63)
 
-To enable room subscriptions, pass the shared synchronous authorization adapter to
-`create_app(channel_access=can_access_channel)`. Its signature is
-`(user_id: UUID, channel_id: UUID) -> bool`; it must read current membership using a
-short database session and return false for inaccessible or nonexistent channels.
-Enforce the same `channel_members` and workspace-membership rules as REST
-(ADR-0003). The manager runs this check in a worker thread on joins and deliveries.
-Do not replace it with an allow-all callback or cached membership list.
+`create_app` connects rooms to `can_access_channel`, which reads current workspace
+membership, active channel status and the shared message REST membership predicate
+in a short database session. Both public and private channels require channel
+membership, including for owners/admins; metadata visibility is separate. The standalone manager
+still defaults to deny when no adapter is supplied. Joins and each delivery recheck
+access; revoked viewers receive `channel.left` instead of message content.
+
+See [text messaging](text-messaging.md) for the HTTP contract and migration evidence.
 
 After a message transaction successfully commits, publish from the application's
 event loop:
@@ -114,6 +119,26 @@ queue, delivery acknowledgement or replay. On reconnect, reload messages over RE
 and reconcile by message ID. Access is checked immediately before delivery, but a
 message already in transit cannot be recalled after a concurrent revocation.
 
+## Typing indicator (SCRUM-76)
+
+`typing.start` and `typing.stop` name only a channel the socket has already joined;
+any other field is an `invalid_frame`. They are commands, not events: the manager
+builds `typing.started`/`typing.stopped` from the verified session (`user_id`) and
+the `member_name` adapter (`display_name` from the users table), so a client cannot
+choose who appears to type or publish content. A command for a room the socket has
+not joined is ignored. The sender's access is rechecked first; a revoked sender
+gets `channel.left` and nothing is relayed. Delivery reuses the message broadcast
+path, so each recipient is re-authenticated and re-authorized, and recipients who
+lost access get `channel.left`. Every socket of the typing user is skipped.
+
+Typing state is ephemeral: nothing is stored, and nothing is sent on disconnect.
+MessageThread sends `typing.start` when the draft becomes non-blank and again at
+most every 3 seconds while it changes, and `typing.stop` when the draft is cleared
+or sent. Viewers drop a member after 6 seconds without a signal, on
+`typing.stopped`, or when that member's `message.created` arrives. Replies in a
+thread do not signal. These commands count toward the 60 frames per minute limit;
+the 3-second refresh keeps a typist near 20.
+
 ## Browser integration
 
 `frontend/src/lib/realtime.ts` exports `RealtimeClient`. Create it inside the
@@ -124,17 +149,22 @@ account's selection. `setChannel(null)` leaves the current room.
 
 Options expose `onState`, `onEvent`, and `onReady`. Use `onReady` to refetch canonical
 REST data after every connection; `onEvent` receives server channel/message events.
-There is no public arbitrary-send method. The client derives `/ws` from the page's
+There is no public arbitrary-send method; `setTyping(active)` sends only the typing
+command for the selected room, and only while connected. The client derives `/ws` from the page's
 origin and never reads cookies or accepts an external server URL.
 
-Reconnect uses exponential backoff with jitter (initial 0.5–1 second, capped at
-15–30 seconds), at most eight retries without reaching ready. Authentication/policy
+Reconnect uses exponential backoff with jitter (initial 0.5â€“1 second, capped at
+15â€“30 seconds), at most eight retries without reaching ready. Authentication/policy
 closes stop retries. A ten-second ready deadline and 20-second application heartbeat
 detect stalled connections. The currently selected room is rejoined after ready;
 commands from the disconnected period are not queued or replayed.
 
 No socket is opened by the landing page or workspace directory. The Channels page
-uses list notifications only; it does not call `setChannel` or render a chat UI.
+owns its list-notification client; the selected MessageThread owns a room client.
+Both stop on unmount/access loss. This consumes two of the five connections per
+user per process while viewing a conversation. The app layer composes the features.
+MessageThread refreshes history after `channel.joined`, including reconnects, to
+close the snapshot/subscription gap, and reconciles messages by authoritative ID.
 
 ## Deployment and checks
 

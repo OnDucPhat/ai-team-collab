@@ -2,6 +2,7 @@ export type Channel = {
   id: string
   workspace_id: string
   name: string
+  topic: string | null
   category: string | null
   sort: number
   visibility: 'public' | 'private'
@@ -39,7 +40,8 @@ function isChannel(value: unknown): value is Channel {
     typeof item.sort === 'number' &&
     Number.isInteger(item.sort) &&
     item.sort >= 0 &&
-    item.sort <= 2147483647
+    item.sort <= 2147483647 &&
+    (item.topic === null || typeof item.topic === 'string')
   )
 }
 
@@ -178,4 +180,62 @@ export function organizeChannel(
     },
     channelId,
   )
+}
+
+export function updateChannelTopic(
+  workspaceId: string,
+  channelId: string,
+  topic: string | null,
+  signal: AbortSignal,
+) {
+  return channelRequest(
+    workspaceId,
+    `/${encodeURIComponent(channelId)}/topic`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ topic }),
+      signal,
+    },
+    channelId,
+  )
+}
+
+export type ChannelMembers = {
+  channel: Pick<Channel, 'id' | 'name' | 'visibility'>
+  current_user_id: string
+  members: { user_id: string; display_name: string; joined_at: string }[]
+}
+
+export async function getChannelMembers(
+  workspaceId: string,
+  channelId: string,
+  signal: AbortSignal,
+): Promise<ChannelMembers> {
+  const body = await request(
+    workspaceId,
+    `/${encodeURIComponent(channelId)}/members`,
+    { signal },
+  )
+  if (!body || typeof body !== 'object')
+    throw new Error('Invalid members response')
+  const result = body as Partial<ChannelMembers>
+  if (
+    result.channel?.id !== channelId ||
+    typeof result.channel.name !== 'string' ||
+    !['public', 'private'].includes(result.channel.visibility) ||
+    typeof result.current_user_id !== 'string' ||
+    !Array.isArray(result.members) ||
+    !result.members.every(
+      (member) =>
+        member &&
+        typeof member === 'object' &&
+        typeof member.user_id === 'string' &&
+        typeof member.display_name === 'string' &&
+        typeof member.joined_at === 'string' &&
+        Number.isFinite(Date.parse(member.joined_at)),
+    )
+  )
+    throw new Error('Invalid members response')
+  return result as ChannelMembers
 }

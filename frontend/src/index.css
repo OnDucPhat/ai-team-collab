@@ -1,8 +1,6 @@
 @import 'tailwindcss';
 
 @theme {
-  --spacing-channel-dialog: min(32rem, calc(100vw - 3rem));
-  --spacing-channel-dialog-max-height: 90dvh;
   --color-profile-surface: #ffffff;
   --color-profile-subtle: #f0f1ed;
   --color-profile-danger: #b42318;
@@ -12,6 +10,8 @@
   --breakpoint-xs: 361px;
   --breakpoint-sm: 561px;
   --breakpoint-md: 901px;
+  --spacing-channel-dialog-width: min(32rem, calc(100% - 3rem));
+  --spacing-channel-dialog-height: 90dvh;
 
   --font-sans:
     -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Arial,
@@ -19,6 +19,8 @@
   --font-display:
     -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
 
+  --color-message-highlight: #f3f5ff;
+  --color-role-owner: #854d0e;
   --color-ink: #15171c;
   --color-muted: #657085;
   --color-nav: #31394c;
@@ -86,6 +88,8 @@
       --color-profile-danger: #ffa8a0;
       --color-profile-border: #717c90;
       --color-profile-muted: #aeb7c9;
+      --color-message-highlight: #283452;
+      --color-role-owner: #facc15;
       --color-ink: #f4f4ef;
       --color-muted: #aeb7c9;
       --color-nav: #c8cedb;

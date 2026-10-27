@@ -40,6 +40,8 @@ class Channel(Base):
     name: Mapped[str] = mapped_column(String(100))
     category: Mapped[str | None] = mapped_column(String(100), nullable=True)
     sort: Mapped[int] = mapped_column(Integer, server_default=text("0"))
+
+    topic: Mapped[str | None] = mapped_column(String(250), nullable=True)
     visibility: Mapped[str] = mapped_column(String(10))
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(

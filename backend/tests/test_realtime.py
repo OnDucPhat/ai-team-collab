@@ -7,7 +7,7 @@ from fastapi.testclient import TestClient
 from starlette.websockets import WebSocketDisconnect
 
 from app.core.identity import AuthenticatedUser
-from app.core.realtime import ConnectionManager
+from app.core.realtime import ConnectionManager, deny_channel_access
 from app.features.auth import session
 from app.features.realtime import router
 from app.main import create_app
@@ -22,7 +22,7 @@ def socket_client(monkeypatch):
     monkeypatch.setattr(
         session, "_verified_identity", lambda *_: AuthenticatedUser(user_id)
     )
-    app = create_app()
+    app = create_app(channel_access=deny_channel_access)
     with TestClient(app) as client:
         client.cookies.set("session", session.create_session_token(user_id, 0))
         yield client, app
@@ -60,7 +60,7 @@ def test_connect_ping_disconnect_and_reconnect(socket_client):
     assert app.state.realtime.connection_count == 0
 
 
-def test_rooms_deny_access_until_channel_contract_is_connected(socket_client):
+def test_explicit_deny_adapter_refuses_rooms(socket_client):
     client, _ = socket_client
     with client.websocket_connect("/ws", headers=ORIGIN) as socket:
         socket.receive_json()
@@ -108,7 +108,8 @@ def test_revoked_session_never_receives_channel_list_notification(
         assert closed.value.code == 4401
 
 
-def test_authorized_rooms_broadcast_and_recheck_access(socket_client):
+@pytest.mark.parametrize("event_type", ["message.created", "message.thread_updated"])
+def test_authorized_rooms_broadcast_and_recheck_access(socket_client, event_type):
     client, app = socket_client
     channel_id = uuid4()
     allowed = True
@@ -122,17 +123,17 @@ def test_authorized_rooms_broadcast_and_recheck_access(socket_client):
         )
         assert socket.receive_json()["type"] == "channel.joined"
         client.portal.call(
-            app.state.realtime.broadcast, channel_id, "message.created", {"id": "one"}
+            app.state.realtime.broadcast, channel_id, event_type, {"id": "one"}
         )
         assert socket.receive_json() == {
-            "type": "message.created",
+            "type": event_type,
             "payload": {"id": "one", "channel_id": str(channel_id)},
         }
         allowed = False
         client.portal.call(
             app.state.realtime.broadcast,
             channel_id,
-            "message.created",
+            event_type,
             {"id": "secret"},
         )
         assert socket.receive_json()["type"] == "channel.left"
@@ -303,3 +304,143 @@ def test_command_rate_is_bounded(socket_client):
         with pytest.raises(WebSocketDisconnect) as closed:
             socket.receive_json()
         assert closed.value.code == 1008
+
+
+def join(socket, channel_id):
+    socket.receive_json()
+    socket.send_json(
+        {"type": "channel.join", "payload": {"channel_id": str(channel_id)}}
+    )
+    assert socket.receive_json()["type"] == "channel.joined"
+
+
+@pytest.fixture
+def typing_pair(monkeypatch):
+    """Two signed-in users sharing one app loop, both allowed in every room."""
+    users = {"alice": uuid4(), "bob": uuid4()}
+    names = {users["alice"]: "Alice", users["bob"]: "Bob"}
+    monkeypatch.setenv("SESSION_SECRET", "websocket-test-secret-at-least-32-bytes")
+    monkeypatch.setattr(
+        session,
+        "_verified_identity",
+        lambda user_id, *_: AuthenticatedUser(user_id) if user_id in names else None,
+    )
+    app = create_app(channel_access=lambda *_: True)
+    app.state.realtime.member_name = names.get
+
+    def connect(name):
+        token = session.create_session_token(users[name], 0)
+        return client.websocket_connect(
+            "/ws", headers={**ORIGIN, "cookie": f"session={token}"}
+        )
+
+    with TestClient(app) as client:
+        yield connect, app, users
+
+
+def test_typing_is_relayed_with_server_identity_to_other_members(typing_pair):
+    connect, _, users = typing_pair
+    channel_id = uuid4()
+    with (
+        connect("alice") as typer,
+        connect("bob") as reader,
+    ):
+        join(typer, channel_id)
+        join(reader, channel_id)
+        typer.send_json(
+            {"type": "typing.start", "payload": {"channel_id": str(channel_id)}}
+        )
+        assert reader.receive_json() == {
+            "type": "typing.started",
+            "payload": {
+                "channel_id": str(channel_id),
+                "user_id": str(users["alice"]),
+                "display_name": "Alice",
+            },
+        }
+        typer.send_json(
+            {"type": "typing.stop", "payload": {"channel_id": str(channel_id)}}
+        )
+        assert reader.receive_json() == {
+            "type": "typing.stopped",
+            "payload": {"channel_id": str(channel_id), "user_id": str(users["alice"])},
+        }
+        # The typer never hears its own signal; its next frame is the pong.
+        typer.send_json({"type": "ping", "payload": {}})
+        assert typer.receive_json()["type"] == "pong"
+
+
+def test_typing_outside_joined_room_is_not_relayed(typing_pair):
+    connect, _, _ = typing_pair
+    channel_id, other_channel = uuid4(), uuid4()
+    with (
+        connect("alice") as typer,
+        connect("bob") as reader,
+    ):
+        join(typer, other_channel)
+        join(reader, channel_id)
+        typer.send_json(
+            {"type": "typing.start", "payload": {"channel_id": str(channel_id)}}
+        )
+        typer.send_json({"type": "ping", "payload": {}})
+        assert typer.receive_json()["type"] == "pong"
+        reader.send_json({"type": "ping", "payload": {}})
+        assert reader.receive_json()["type"] == "pong"
+
+
+def test_typing_rechecks_sender_access(typing_pair):
+    connect, app, users = typing_pair
+    channel_id = uuid4()
+    with (
+        connect("alice") as typer,
+        connect("bob") as reader,
+    ):
+        join(typer, channel_id)
+        join(reader, channel_id)
+        app.state.realtime.channel_access = lambda user, _: user != users["alice"]
+        typer.send_json(
+            {"type": "typing.start", "payload": {"channel_id": str(channel_id)}}
+        )
+        assert typer.receive_json() == {
+            "type": "channel.left",
+            "payload": {"channel_id": str(channel_id)},
+        }
+        reader.send_json({"type": "ping", "payload": {}})
+        assert reader.receive_json()["type"] == "pong"
+
+
+def test_typing_skips_recipients_who_lost_access(typing_pair):
+    connect, app, users = typing_pair
+    channel_id = uuid4()
+    with (
+        connect("alice") as typer,
+        connect("bob") as reader,
+    ):
+        join(typer, channel_id)
+        join(reader, channel_id)
+        app.state.realtime.channel_access = lambda user, _: user != users["bob"]
+        typer.send_json(
+            {"type": "typing.start", "payload": {"channel_id": str(channel_id)}}
+        )
+        assert reader.receive_json()["type"] == "channel.left"
+
+
+@pytest.mark.parametrize(
+    "frame",
+    [
+        '{"type":"typing.start","payload":{}}',
+        '{"type":"typing.start","payload":{"channel_id":"not-a-uuid"}}',
+        '{"type":"typing.started","payload":{"channel_id":"'
+        + "00000000-0000-0000-0000-000000000000"
+        + '"}}',
+        '{"type":"typing.start","payload":{"channel_id":"'
+        + "00000000-0000-0000-0000-000000000000"
+        + '","display_name":"Spoof"}}',
+    ],
+)
+def test_rejects_invalid_or_spoofed_typing_frames(socket_client, frame):
+    client, _ = socket_client
+    with client.websocket_connect("/ws", headers=ORIGIN) as socket:
+        socket.receive_json()
+        socket.send_text(frame)
+        assert socket.receive_json()["payload"]["code"] == "invalid_frame"

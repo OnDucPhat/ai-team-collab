@@ -7,6 +7,8 @@ export const channelFixtures = [
     name: 'General',
     category: null,
     sort: 0,
+
+    topic: null,
     visibility: 'public',
     created_by: 'ada',
     created_at: '2026-10-18T00:00:00Z',

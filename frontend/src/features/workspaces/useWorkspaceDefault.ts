@@ -33,15 +33,19 @@ export function useWorkspaceDefault(onUnauthorized: () => void) {
   }, [attempt, onUnauthorized])
   async function select(id: string | null) {
     const signal = controller.current?.signal
-    if (!signal || signal.aborted || submitting.current || !loaded) return
+    if (!signal || signal.aborted || submitting.current || !loaded) return false
     submitting.current = true
     setPending(true)
     setError('')
     try {
       const confirmed = await setDefaultWorkspace(id, signal)
-      if (!signal.aborted) setDefaultId(confirmed)
+      if (signal.aborted) return false
+      if (confirmed !== id)
+        throw new Error('Default workspace was not confirmed')
+      setDefaultId(confirmed)
+      return true
     } catch (reason) {
-      if (signal.aborted) return
+      if (signal.aborted) return false
       if (reason instanceof WorkspaceRequestError && reason.status === 401)
         onUnauthorized()
       else {
@@ -50,6 +54,7 @@ export function useWorkspaceDefault(onUnauthorized: () => void) {
           "We couldn't confirm your default workspace. Reload it before trying again.",
         )
       }
+      return false
     } finally {
       if (!signal.aborted) {
         setPending(false)
@@ -58,6 +63,7 @@ export function useWorkspaceDefault(onUnauthorized: () => void) {
     }
   }
   function retry() {
+    setPending(false)
     setDefaultId(null)
     setLoaded(false)
     setError('')
@@ -66,6 +72,7 @@ export function useWorkspaceDefault(onUnauthorized: () => void) {
   }
   return {
     defaultId,
+    loaded,
     disabled: !loaded || pending,
     pending,
     error,

@@ -46,12 +46,41 @@ class OrganizeChannelRequest(BaseModel):
         return value
 
 
+class UpdateChannelTopicRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    topic: (
+        Annotated[
+            str, StringConstraints(strict=True, strip_whitespace=True, max_length=250)
+        ]
+        | None
+    )
+
+    @field_validator("topic", mode="before")
+    @classmethod
+    def reject_line_breaks_and_controls(cls, value: object) -> object:
+        if isinstance(value, str) and any(
+            unicodedata.category(character) in ("Cc", "Zl", "Zp") for character in value
+        ):
+            raise ValueError(
+                "Topics must not contain line breaks or control characters"
+            )
+        return value
+
+    @field_validator("topic")
+    @classmethod
+    def empty_topic_is_cleared(cls, value: str | None) -> str | None:
+        return value or None
+
+
 class ChannelResponse(BaseModel):
     id: uuid.UUID
     workspace_id: uuid.UUID
     name: str
     category: str | None
     sort: int
+
+    topic: str | None
     visibility: Literal["public", "private"]
     created_by: uuid.UUID
     created_at: datetime
