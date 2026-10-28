@@ -110,6 +110,101 @@ it('opens the channel sidebar and keeps the Members link separate', async () => 
   expect(screen.getByRole('button', { name: 'Create channel' })).toBeEnabled()
 })
 
+it('refreshes privacy labels and private-only categories from the authoritative channel list', async () => {
+  let visibility: 'public' | 'private' = 'public'
+  let visible = true
+  api((path) =>
+    path === base
+      ? reply(
+          visible
+            ? [{ ...channelFixtures[0], category: 'Projects', visibility }]
+            : [],
+        )
+      : undefined,
+  )
+  const user = userEvent.setup()
+  mount()
+  const sidebar = await screen.findByRole('navigation', { name: 'Channels' })
+  expect(within(sidebar).getByRole('link', { name: 'General' })).toBeVisible()
+  visibility = 'private'
+  await user.click(screen.getByRole('button', { name: 'Refresh channels' }))
+  expect(
+    await within(sidebar).findByRole('link', {
+      name: 'General Private',
+    }),
+  ).toBeVisible()
+  await user.click(within(sidebar).getByRole('button', { name: 'Projects' }))
+  visibility = 'public'
+  act(() =>
+    sockets.options
+      .filter((options) => options.onReady)
+      .at(-1)
+      ?.onEvent?.({
+        type: 'channel.list_changed',
+        payload: { workspace_id: 'team' },
+      }),
+  )
+  await waitFor(() =>
+    expect(within(sidebar).queryByText('Private')).not.toBeInTheDocument(),
+  )
+  expect(
+    within(sidebar).getByRole('button', { name: 'Projects' }),
+  ).toHaveAttribute('aria-expanded', 'false')
+  await user.click(within(sidebar).getByRole('button', { name: 'Projects' }))
+  expect(
+    within(sidebar).getByRole('link', { name: 'General' }),
+  ).toHaveAttribute('aria-current', 'page')
+  visibility = 'private'
+  act(() =>
+    sockets.options
+      .filter((options) => options.onReady)
+      .at(-1)
+      ?.onReady?.(),
+  )
+  expect(
+    await within(sidebar).findByRole('link', {
+      name: 'General Private',
+    }),
+  ).toBeVisible()
+  visible = false
+  act(() =>
+    sockets.options
+      .filter((options) => options.onReady)
+      .at(-1)
+      ?.onEvent?.({
+        type: 'channel.list_changed',
+        payload: { workspace_id: 'team' },
+      }),
+  )
+  expect(await within(sidebar).findByText('No channels yet.')).toBeVisible()
+  expect(
+    within(sidebar).queryByRole('button', { name: 'Projects' }),
+  ).not.toBeInTheDocument()
+  expect(within(sidebar).queryByText('Private')).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('heading', { name: 'Channel unavailable' }),
+  ).toBeVisible()
+  visible = true
+  act(() =>
+    sockets.options
+      .filter((options) => options.onReady)
+      .at(-1)
+      ?.onReady?.(),
+  )
+  expect(
+    await within(sidebar).findByRole('link', {
+      name: 'General Private',
+    }),
+  ).toBeVisible()
+  visible = false
+  await user.click(screen.getByRole('button', { name: 'Refresh channels' }))
+  expect(await within(sidebar).findByText('No channels yet.')).toBeVisible()
+  expect(within(sidebar).queryByRole('link')).not.toBeInTheDocument()
+  expect(
+    within(sidebar).queryByRole('button', { name: 'Projects' }),
+  ).not.toBeInTheDocument()
+})
+
 it('groups visible channels and collapses by mouse and keyboard while retaining selection and refresh state', async () => {
   const channel = { ...channelFixtures[0], category: 'Projects', sort: 2 }
   api((path) => (path === base ? reply([channel]) : undefined))

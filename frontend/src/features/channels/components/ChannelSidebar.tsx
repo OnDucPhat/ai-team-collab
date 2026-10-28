@@ -62,6 +62,11 @@ export function ChannelSidebar({
               <li key={channel.id}>
                 <Link
                   to={channelsPath(workspaceId, channel.id)}
+                  aria-label={
+                    channel.visibility === 'private'
+                      ? `${channel.name} Private`
+                      : undefined
+                  }
                   aria-current={channelId === channel.id ? 'page' : undefined}
                   className={cn(
                     'flex min-h-12 items-center gap-3 rounded-lg px-3 py-2 text-sm hover:bg-periwinkle/20',
@@ -69,12 +74,21 @@ export function ChannelSidebar({
                       'bg-periwinkle/30 font-semibold',
                   )}
                 >
-                  <span aria-hidden="true" className="text-lg text-accent-text">
-                    #
+                  <span
+                    aria-hidden="true"
+                    className="flex w-6 shrink-0 items-center justify-center text-lg text-accent-text"
+                  >
+                    {channel.visibility === 'private' ? (
+                      <Icon name="lock" />
+                    ) : (
+                      '#'
+                    )}
                   </span>
                   <span className="min-w-0 wrap-anywhere">{channel.name}</span>
                   {channel.visibility === 'private' && (
-                    <span className="ml-auto text-xs text-muted">Private</span>
+                    <span className="ml-auto shrink-0 text-xs text-muted">
+                      Private
+                    </span>
                   )}
                 </Link>
               </li>
