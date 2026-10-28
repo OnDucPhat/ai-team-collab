@@ -1,0 +1,87 @@
+import { useId } from 'react'
+import { Link } from 'react-router'
+import { Icon } from '@/components/Icon'
+import { cn } from '@/lib/cn'
+import { channelsPath, type Channel } from '../channelsApi'
+
+export type ChannelSidebarProps = {
+  workspaceId: string
+  channelId?: string
+  channels: readonly Channel[]
+  collapsed: ReadonlySet<string | null>
+  onToggle: (category: string | null) => void
+}
+
+export function ChannelSidebar({
+  workspaceId,
+  channelId,
+  channels,
+  collapsed,
+  onToggle,
+}: ChannelSidebarProps) {
+  const id = useId()
+  const groups = new Map<string | null, Channel[]>()
+  for (const channel of channels) {
+    const group = groups.get(channel.category) ?? []
+    group.push(channel)
+    groups.set(channel.category, group)
+  }
+  return (
+    <nav aria-label="Channels" className="mt-5 space-y-3">
+      {channels.length === 0 && (
+        <p className="py-4 text-sm text-muted">No channels yet.</p>
+      )}
+      {[...groups].map(([category, items], index) => (
+        <div key={category === null ? 'uncategorized' : `category:${category}`}>
+          <button
+            type="button"
+            aria-expanded={!collapsed.has(category)}
+            aria-controls={`${id}-${index}`}
+            onClick={() => onToggle(category)}
+            className="flex min-h-11 w-full min-w-0 items-center gap-2 rounded-lg px-2 text-left text-sm font-semibold text-ink hover:bg-periwinkle/20"
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                'shrink-0',
+                collapsed.has(category) && '-rotate-90',
+              )}
+            >
+              <Icon name="chevron" />
+            </span>
+            <span className="min-w-0 wrap-anywhere">
+              {category ?? 'Uncategorized'}
+            </span>
+          </button>
+          <ul
+            id={`${id}-${index}`}
+            hidden={collapsed.has(category)}
+            className="space-y-1"
+          >
+            {items.map((channel) => (
+              <li key={channel.id}>
+                <Link
+                  to={channelsPath(workspaceId, channel.id)}
+                  aria-current={channelId === channel.id ? 'page' : undefined}
+                  className={cn(
+                    'flex min-h-12 items-center gap-3 rounded-lg px-3 py-2 text-sm hover:bg-periwinkle/20',
+                    channelId === channel.id &&
+                      'bg-periwinkle/30 font-semibold',
+                  )}
+                >
+                  <span aria-hidden="true" className="text-lg text-accent-text">
+                    #
+                  </span>
+                  <span className="min-w-0 wrap-anywhere">{channel.name}</span>
+                  {channel.visibility === 'private' && (
+                    <span className="ml-auto text-xs text-muted">Private</span>
+                  )}
+                </Link>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
+    </nav>
+  )
+}

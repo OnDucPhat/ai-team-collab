@@ -26,6 +26,7 @@ from app.features.channels.schemas import (
     ChannelMembersResponse,
     ChannelResponse,
     CreateChannelRequest,
+    OrganizeChannelRequest,
     RenameChannelRequest,
     UpdateChannelTopicRequest,
 )
@@ -155,6 +156,32 @@ async def rename_channel(
 
 
 @router.patch(
+    "/{channel_id}/organization",
+    response_model=ChannelResponse,
+    dependencies=[Depends(require_same_origin)],
+)
+async def organize_channel(
+    workspace_id: UUID,
+    channel_id: UUID,
+    body: OrganizeChannelRequest,
+    user: CurrentUser,
+    session: DatabaseSession,
+    request: Request,
+) -> ChannelResponse:
+    result = await run_in_threadpool(
+        service.organize_channel,
+        session,
+        workspace_id,
+        channel_id,
+        user.id,
+        body.category,
+        body.sort,
+    )
+    await notify_viewers(request, result)
+    return result
+
+
+@router.patch(
     "/{channel_id}/topic",
     response_model=ChannelResponse,
     dependencies=[Depends(require_same_origin)],
@@ -217,9 +244,7 @@ def add_member(
     user: CurrentUser,
     session: DatabaseSession,
 ) -> ChannelMemberResponse:
-    return service.add_member(
-        session, workspace_id, channel_id, user.id, body.user_id
-    )
+    return service.add_member(session, workspace_id, channel_id, user.id, body.user_id)
 
 
 @router.post(

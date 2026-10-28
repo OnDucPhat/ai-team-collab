@@ -38,6 +38,217 @@ def test_can_manage_uses_only_workspace_role(role, expected):
     assert channel_service.can_manage(role) is expected
 
 
+def organization_url(workspace_id, channel_id):
+    return f"/workspaces/{workspace_id}/channels/{channel_id}/organization"
+
+
+@requires_database
+def test_organization_persists_clears_and_projects_into_all_channel_responses(
+    channel_client,
+):
+    client, _, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    assert channel["category"] is None
+    assert channel["sort"] == 0
+    path = f"/workspaces/{workspace_id}/channels/{channel['id']}"
+    url = organization_url(workspace_id, channel["id"])
+    response = client.patch(
+        url, json={"category": "  Projects  ", "sort": 7}, headers=ORIGIN
+    )
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    renamed = client.patch(path, json={"name": "Renamed"}, headers=ORIGIN)
+    for item in [
+        response.json(),
+        client.get(path).json(),
+        client.get(f"/workspaces/{workspace_id}/channels").json()[0],
+        client.get(discover_url(workspace_id)).json()[0],
+        renamed.json(),
+    ]:
+        assert (item["category"], item["sort"]) == ("Projects", 7)
+    with Session(get_engine()) as session:
+        stored = session.get(Channel, uuid.UUID(channel["id"]))
+        assert (stored.category, stored.sort) == ("Projects", 7)
+    for empty in ["   ", None]:
+        cleared = client.patch(url, json={"category": empty, "sort": 0}, headers=ORIGIN)
+        assert cleared.status_code == 200
+        assert cleared.json()["category"] is None
+
+
+@requires_database
+@pytest.mark.parametrize(
+    "actor,expected", [("alice", 200), ("bob", 200), ("carol", 403), ("dave", 404)]
+)
+@pytest.mark.parametrize("visibility", ["public", "private"])
+def test_organization_reuses_role_and_visibility(
+    channel_client, actor, expected, visibility
+):
+    client, app, ids, workspace_id = channel_client
+    channel = make_channel(client, workspace_id, visibility=visibility)
+    act_as(app, ids[actor])
+    if visibility == "private" and actor != "alice":
+        expected = 404
+    response = client.patch(
+        organization_url(workspace_id, channel["id"]),
+        json={"category": "Project", "sort": 3},
+        headers=ORIGIN,
+    )
+    assert response.status_code == expected
+    with Session(get_engine()) as session:
+        stored = session.get(Channel, uuid.UUID(channel["id"]))
+        assert (stored.category, stored.sort) == (
+            ("Project", 3) if expected == 200 else (None, 0)
+        )
+
+
+@requires_database
+@pytest.mark.parametrize(
+    "body",
+    [
+        {},
+        {"category": "Work"},
+        {"sort": 1},
+        {"category": "x" * 101, "sort": 0},
+        {"category": "x\ny", "sort": 0},
+        {"category": "\tWork", "sort": 0},
+        {"category": 1, "sort": 0},
+        {"category": [], "sort": 0},
+        {"category": None, "sort": -1},
+        {"category": None, "sort": True},
+        {"category": None, "sort": 1.5},
+        {"category": None, "sort": "1"},
+        {"category": None, "sort": 2147483648},
+        {"category": "Work", "sort": 0, "name": "Other"},
+    ],
+)
+def test_organization_rejects_invalid_atomic_payload(channel_client, body):
+    client, _, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    response = client.patch(
+        organization_url(workspace_id, channel["id"]), json=body, headers=ORIGIN
+    )
+    assert response.status_code == 422
+    with Session(get_engine()) as session:
+        stored = session.get(Channel, uuid.UUID(channel["id"]))
+        assert (stored.category, stored.sort) == (None, 0)
+
+
+@requires_database
+def test_organization_creator_demotion_archive_origin_and_unknown_targets(
+    channel_client,
+):
+    client, app, ids, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    url = organization_url(workspace_id, channel["id"])
+    body = {"category": "Work", "sort": 2}
+    assert (
+        client.patch(
+            url, json=body, headers={"Origin": "https://foreign.example"}
+        ).status_code
+        == 403
+    )
+    assert (
+        client.patch(
+            organization_url(workspace_id, uuid.uuid4()), json=body, headers=ORIGIN
+        ).status_code
+        == 404
+    )
+    assert (
+        client.patch(
+            organization_url(uuid.uuid4(), channel["id"]), json=body, headers=ORIGIN
+        ).status_code
+        == 404
+    )
+    with get_engine().begin() as connection:
+        connection.execute(
+            text(
+                "UPDATE workspace_members SET role='member' "
+                "WHERE workspace_id=:w AND user_id=:u"
+            ),
+            {"w": workspace_id, "u": ids["alice"]},
+        )
+    assert client.patch(url, json=body, headers=ORIGIN).status_code == 403
+    act_as(app, ids["bob"])
+    archive_channel_api(client, workspace_id, channel["id"])
+    assert client.patch(url, json=body, headers=ORIGIN).status_code == 409
+    with Session(get_engine()) as session:
+        stored = session.get(Channel, uuid.UUID(channel["id"]))
+        assert (stored.category, stored.sort) == (None, 0)
+
+
+@requires_database
+def test_organization_orders_visible_channels_without_private_groups_or_ranks(
+    channel_client,
+):
+    client, app, ids, workspace_id = channel_client
+    rows = []
+    for name, category, sort, visibility in [
+        ("Legacy", None, 0, "public"),
+        ("Zulu", "Zoo", 0, "public"),
+        ("Later", "Work", 8, "public"),
+        ("Earlier", "Work", 2, "public"),
+        ("Tie", "Work", 2, "public"),
+        ("Hidden", "Confidential", 1, "private"),
+        ("Shared hidden", "Work", 1, "private"),
+        ("Unicode", "Straße", 0, "public"),
+        ("Unicode tie", "STRASSE", 0, "public"),
+    ]:
+        channel = make_channel(client, workspace_id, name, visibility)
+        saved = client.patch(
+            organization_url(workspace_id, channel["id"]),
+            json={"category": category, "sort": sort},
+            headers=ORIGIN,
+        )
+        assert saved.status_code == 200
+        rows.append(saved.json())
+    act_as(app, ids["carol"])
+    base = f"/workspaces/{workspace_id}/channels"
+    expected = ["Unicode tie", "Unicode", "Tie", "Earlier", "Later", "Zulu", "Legacy"]
+    for _ in range(2):
+        items = client.get(base).json()
+        assert [item["name"] for item in items] == expected
+        assert [item["sort"] for item in items if item["category"] == "Work"] == [
+            2,
+            2,
+            8,
+        ]
+    assert "Confidential" not in client.get(base).text
+    assert "Confidential" not in client.get(discover_url(workspace_id)).text
+
+
+@requires_database
+def test_organization_notification_reads_committed_metadata_and_failure_preserves_write(
+    channel_client, monkeypatch
+):
+    client, app, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    calls = []
+
+    async def notify(workspace, channel_id):
+        with Session(get_engine()) as session:
+            stored = session.get(Channel, channel_id)
+            assert (stored.category, stored.sort) == ("Work", 9)
+        calls.append(channel_id)
+        raise RuntimeError("Synthetic notification outage")
+
+    monkeypatch.setattr(app.state.realtime, "broadcast_channel_list", notify)
+    url = organization_url(workspace_id, channel["id"])
+    assert (
+        client.patch(
+            url, json={"category": "Work", "sort": 9}, headers=ORIGIN
+        ).status_code
+        == 200
+    )
+    assert calls == [uuid.UUID(channel["id"])]
+    assert (
+        client.patch(
+            url, json={"category": "Invalid", "sort": -1}, headers=ORIGIN
+        ).status_code
+        == 422
+    )
+    assert len(calls) == 1
+
+
 @pytest.mark.parametrize("method", ["get", "post"])
 def test_unauthenticated_request_fails_before_database_access(method):
     app = create_app()
@@ -686,7 +897,7 @@ def test_archive_and_rename_are_serialized(channel_client):
 @pytest.mark.parametrize(
     "change,expected", [("demote", 403), ("remove", 404), ("delete", 404)]
 )
-@pytest.mark.parametrize("action", ["rename", "create_private", "topic"])
+@pytest.mark.parametrize("action", ["rename", "create_private", "organize", "topic"])
 def test_queued_mutation_rechecks_membership_after_workspace_lock(
     channel_client, change, expected, action
 ):
@@ -718,6 +929,12 @@ def test_queued_mutation_rechecks_membership_after_workspace_lock(
                     return concurrent.patch(
                         f"/workspaces/{workspace_id}/channels/{channel['id']}/topic",
                         json={"topic": "Unauthorized"},
+                        headers=ORIGIN,
+                    )
+                if action == "organize":
+                    return concurrent.patch(
+                        f"/workspaces/{workspace_id}/channels/{channel['id']}/organization",
+                        json={"category": "Unauthorized", "sort": 1},
                         headers=ORIGIN,
                     )
                 return concurrent.patch(
@@ -1546,3 +1763,49 @@ def test_remove_non_last_member_of_private_channel_succeeds(channel_client):
         f"{members_url(workspace_id, secret['id'])}/{ids['carol']}", headers=ORIGIN
     )
     assert response.status_code == 204
+
+
+@requires_database
+def test_organization_preserves_topic_members_and_messages(channel_client):
+    client, _, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    root = f"/workspaces/{workspace_id}/channels"
+    path = f"{root}/{channel['id']}"
+    members = client.get(f"{path}/members").json()
+    sent = client.post(
+        f"{path}/messages",
+        json={
+            "content": "Keep this conversation",
+            "client_request_id": str(uuid.uuid4()),
+        },
+        headers=ORIGIN,
+    )
+    assert sent.status_code == 201
+    assert (
+        client.patch(
+            f"{path}/topic", json={"topic": "Release topic"}, headers=ORIGIN
+        ).status_code
+        == 200
+    )
+    organized = client.patch(
+        f"{path}/organization", json={"category": "Releases", "sort": 3}, headers=ORIGIN
+    )
+    assert organized.status_code == 200
+    assert organized.json()["topic"] == "Release topic"
+    updated = client.patch(
+        f"{path}/topic", json={"topic": "Updated topic"}, headers=ORIGIN
+    )
+    assert updated.status_code == 200
+    assert (updated.json()["category"], updated.json()["sort"]) == ("Releases", 3)
+    for response in [
+        client.get(path).json(),
+        client.get(root).json()[0],
+        client.get(f"{root}/discover").json()[0],
+    ]:
+        assert (response["topic"], response["category"], response["sort"]) == (
+            "Updated topic",
+            "Releases",
+            3,
+        )
+    assert client.get(f"{path}/members").json() == members
+    assert client.get(f"{path}/messages").json()["items"][0]["id"] == sent.json()["id"]

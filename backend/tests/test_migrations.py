@@ -8,6 +8,7 @@ from alembic import command
 from alembic.autogenerate import compare_metadata
 from alembic.config import Config
 from alembic.migration import MigrationContext
+from alembic.script import ScriptDirectory
 from sqlalchemy import create_engine, inspect, text
 from sqlalchemy.exc import IntegrityError
 
@@ -35,6 +36,12 @@ def insert_user(connection, email: str) -> None:
         ),
         {"email": email},
     )
+
+
+def test_categories_follow_the_merged_topic_migration_with_one_head():
+    scripts = ScriptDirectory.from_config(alembic_config())
+    assert scripts.get_heads() == ["dc2355470d78"]
+    assert scripts.get_revision("dc2355470d78").down_revision == "0010"
 
 
 def test_offline_sql_creates_users_with_row_level_security(monkeypatch):
@@ -122,6 +129,73 @@ def test_models_match_the_migrations(migrated_engine):
     with migrated_engine.connect() as connection:
         context = MigrationContext.configure(connection, opts={"compare_type": True})
         assert compare_metadata(context, Base.metadata) == []
+
+
+@requires_database
+def test_category_expansion_supports_legacy_channel_writes(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+    config = alembic_config()
+    engine = create_engine(database_url())
+    user, workspace, channel = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    values = {"u": user, "w": workspace, "c": channel}
+    try:
+        command.upgrade(config, "0010")
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO users (id,email,password_hash,display_name) "
+                    "VALUES (:u,'legacy@example.com','hash','Legacy')"
+                ),
+                values,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO workspaces (id,name,created_by) "
+                    "VALUES (:w,'Legacy',:u)"
+                ),
+                values,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO channels (id,workspace_id,name,visibility,created_by) "
+                    "VALUES (:c,:w,'Before','public',:u)"
+                ),
+                values,
+            )
+        command.upgrade(config, "head")
+        with engine.begin() as connection:
+            row = connection.execute(
+                text("SELECT category,sort FROM channels WHERE id=:c"), values
+            ).one()
+            assert tuple(row) == (None, 0)
+            connection.execute(
+                text("UPDATE channels SET category='Work',sort=7 WHERE id=:c"), values
+            )
+            connection.execute(
+                text(
+                    "UPDATE channels SET name='Legacy rename',archived_at=now() "
+                    "WHERE id=:c"
+                ),
+                values,
+            )
+            row = connection.execute(
+                text("SELECT category,sort FROM channels WHERE id=:c"), values
+            ).one()
+            assert tuple(row) == ("Work", 7)
+            connection.execute(
+                text(
+                    "INSERT INTO channels (workspace_id,name,visibility,created_by) "
+                    "VALUES (:w,'After','public',:u)"
+                ),
+                values,
+            )
+            row = connection.execute(
+                text("SELECT category,sort FROM channels WHERE name='After'")
+            ).one()
+            assert tuple(row) == (None, 0)
+    finally:
+        engine.dispose()
+        command.downgrade(config, "base")
 
 
 @requires_database

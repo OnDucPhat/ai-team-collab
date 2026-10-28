@@ -610,7 +610,9 @@ This builds on PR #31 with member public creation, default visibility, uniquenes
 detail, rename, archive and management capabilities (SCRUM-55), plus channel-member
 management (SCRUM-57) and public-channel discovery and self-join (SCRUM-61). Existing duplicate names are retained
 unchanged, while new collisions are rejected. The composite membership foreign keys
-and RLS remain. Changing visibility, restore, category and messaging belong to
+and RLS remain. [Channel categories](../docs/guides/channel-categories.md) add shared
+category/sort metadata through a separate authorized organization endpoint.
+Changing visibility and restore belong to
 separate stories.
 
 SCRUM-58 adds optional topic metadata, separate from the channel name and any

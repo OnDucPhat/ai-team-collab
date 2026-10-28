@@ -5,6 +5,9 @@ export const channelFixtures = [
     id: 'general',
     workspace_id: 'team',
     name: 'General',
+    category: null,
+    sort: 0,
+
     topic: null,
     visibility: 'public',
     created_by: 'ada',
