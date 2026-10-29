@@ -28,6 +28,7 @@ class RenameChannelRequest(BaseModel):
 
 class CreateChannelRequest(RenameChannelRequest):
     visibility: Literal["public", "private"] = "public"
+    type: Literal["text", "announcement"] = "text"
 
 
 class OrganizeChannelRequest(BaseModel):
@@ -86,6 +87,8 @@ class ChannelResponse(BaseModel):
     created_at: datetime
     archived_at: datetime | None
     can_manage: bool
+    type: Literal["text", "announcement"]
+    can_post: bool
 
 
 class AddChannelMemberRequest(BaseModel):

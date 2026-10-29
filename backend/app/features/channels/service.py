@@ -56,7 +56,7 @@ def can_manage(role: str) -> bool:
     return role in ("admin", "owner")
 
 
-def channel_response(channel: Channel, role: str) -> ChannelResponse:
+def channel_response(channel: Channel, role: str, is_member: bool) -> ChannelResponse:
     return ChannelResponse(
         id=channel.id,
         workspace_id=channel.workspace_id,
@@ -69,6 +69,12 @@ def channel_response(channel: Channel, role: str) -> ChannelResponse:
         created_at=channel.created_at,
         archived_at=channel.archived_at,
         can_manage=can_manage(role),
+        type=channel.type,
+        can_post=(
+            is_member
+            and channel.archived_at is None
+            and (channel.type == "text" or can_manage(role))
+        ),
     )
 
 
@@ -123,9 +129,17 @@ def create_channel(
     user_id: uuid.UUID,
     name: str,
     visibility: str,
+    channel_type: str = "text",
 ) -> ChannelResponse:
     with transaction(session):
         _, role = require_workspace_role(session, workspace_id, user_id, "member")
+        if channel_type == "announcement":
+            if not can_manage(role):
+                raise WorkspaceForbidden
+            # Release A must remain safe with a pre-enforcement rollback app.
+            raise HTTPException(
+                409, "Announcement channel creation is not enabled yet."
+            )
         if visibility == "private" and not can_manage(role):
             raise WorkspaceForbidden
         require_available_name(session, workspace_id, name)
@@ -133,6 +147,7 @@ def create_channel(
             workspace_id=workspace_id,
             name=name,
             visibility=visibility,
+            type=channel_type,
             created_by=user_id,
         )
         session.add(channel)
@@ -143,7 +158,7 @@ def create_channel(
             )
         )
         session.flush()
-        return channel_response(channel, role)
+        return channel_response(channel, role, True)
 
 
 def list_channels(
@@ -170,7 +185,35 @@ def list_channels(
                 channel.category or "",
             ),
         )
-        return [channel_response(channel, role) for channel in ordered]
+        member_ids = channel_memberships(session, workspace_id, user_id)
+        return [
+            channel_response(channel, role, channel.id in member_ids)
+            for channel in ordered
+        ]
+
+
+def channel_memberships(
+    session: Session, workspace_id: uuid.UUID, user_id: uuid.UUID
+) -> set[uuid.UUID]:
+    return set(
+        session.scalars(
+            select(ChannelMember.channel_id).where(
+                ChannelMember.workspace_id == workspace_id,
+                ChannelMember.user_id == user_id,
+            )
+        )
+    )
+
+
+def viewer_response(
+    session: Session, channel: Channel, role: str, user_id: uuid.UUID
+) -> ChannelResponse:
+    return channel_response(
+        channel,
+        role,
+        session.get(ChannelMember, (channel.id, channel.workspace_id, user_id))
+        is not None,
+    )
 
 
 def get_channel(
@@ -178,7 +221,7 @@ def get_channel(
 ) -> ChannelResponse:
     with transaction(session):
         channel, role = require_channel(session, workspace_id, channel_id, user_id)
-        return channel_response(channel, role)
+        return viewer_response(session, channel, role, user_id)
 
 
 def rename_channel(
@@ -203,7 +246,7 @@ def rename_channel(
             require_available_name(session, workspace_id, name, channel.id)
             channel.name = name
             session.flush()
-        return channel_response(channel, role)
+        return viewer_response(session, channel, role, user_id)
 
 
 def organize_channel(
@@ -228,7 +271,7 @@ def organize_channel(
         channel.category = category
         channel.sort = sort
         session.flush()
-        return channel_response(channel, role)
+        return viewer_response(session, channel, role, user_id)
 
 
 def update_topic(
@@ -251,7 +294,7 @@ def update_topic(
             raise HTTPException(409, "Channel is archived.")
         channel.topic = topic
         session.flush()
-        return channel_response(channel, role)
+        return viewer_response(session, channel, role, user_id)
 
 
 def archive_channel(
@@ -269,7 +312,7 @@ def archive_channel(
         if channel.archived_at is None:
             channel.archived_at = datetime.now(UTC)
             session.flush()
-        return channel_response(channel, role)
+        return viewer_response(session, channel, role, user_id)
 
 
 def can_receive_channel_update(
@@ -459,14 +502,7 @@ def discover_channels(
 ) -> list[ChannelDiscoveryResponse]:
     with transaction(session):
         _, role = require_workspace_role(session, workspace_id, user_id, "member")
-        member_ids = set(
-            session.scalars(
-                select(ChannelMember.channel_id).where(
-                    ChannelMember.workspace_id == workspace_id,
-                    ChannelMember.user_id == user_id,
-                )
-            )
-        )
+        member_ids = channel_memberships(session, workspace_id, user_id)
         statement = select(Channel).where(
             Channel.workspace_id == workspace_id,
             Channel.visibility == "public",
@@ -482,17 +518,9 @@ def discover_channels(
         )
         return [
             ChannelDiscoveryResponse(
-                id=channel.id,
-                workspace_id=channel.workspace_id,
-                name=channel.name,
-                topic=channel.topic,
-                category=channel.category,
-                sort=channel.sort,
-                visibility=channel.visibility,
-                created_by=channel.created_by,
-                created_at=channel.created_at,
-                archived_at=channel.archived_at,
-                can_manage=can_manage(role),
+                **channel_response(
+                    channel, role, channel.id in member_ids
+                ).model_dump(),
                 is_member=channel.id in member_ids,
             )
             for channel in channels

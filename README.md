@@ -53,6 +53,13 @@ Existing duplicate names are preserved. See the
 [backend contract](backend/README.md#channels-scrum-55) and
 [WebSocket guide](docs/guides/websocket.md#channel-list-updates-scrum-55).
 
+SCRUM-77 Release A adds `text`/`announcement` channel types, a server-derived
+`can_post` capability and announcement labels/read-only composers. Announcement
+creation stays disabled until the later rollout gate is met; root messages and
+replies already enforce current Owner/Admin posting authority. See
+[announcement channels](docs/guides/announcement-channels.md) for the HTTP
+contract, reaction dependency and two-release rollback requirements.
+
 Read [AGENTS.md](AGENTS.md) before you change the frontend. It lists the frontend
 rules for structure, styling, tests, and Git workflow, for people and for AI coding
 agents.

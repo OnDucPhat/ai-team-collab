@@ -18,6 +18,9 @@ export type ReplyPanelProps = {
   onClose: () => void
   onRevoke: () => void
   onParent: (parent: Message) => void
+  canPost: boolean
+  postingReason: string
+  onPostingDenied: () => void
 }
 
 export function ReplyPanel({
@@ -29,6 +32,9 @@ export function ReplyPanel({
   onClose,
   onRevoke,
   onParent,
+  canPost,
+  postingReason,
+  onPostingDenied,
 }: ReplyPanelProps) {
   const [items, setItems] = useState<Message[]>([])
   const [before, setBefore] = useState<string | null>(null)
@@ -147,6 +153,7 @@ export function ReplyPanel({
       !signal ||
       signal.aborted ||
       pending.current ||
+      !canPost ||
       !draft.trim() ||
       [...draft].length > 5000
     )
@@ -178,9 +185,11 @@ export function ReplyPanel({
       textarea.current?.focus()
     } catch (reason) {
       if (signal.aborted) return
-      if (
+      if (reason instanceof MessageRequestError && reason.status === 403) {
+        onPostingDenied()
+      } else if (
         reason instanceof MessageRequestError &&
-        [401, 403, 404].includes(reason.status)
+        [401, 404].includes(reason.status)
       )
         revoke.current()
       else
@@ -262,6 +271,8 @@ export function ReplyPanel({
         </p>
       )}
       <MessageComposer
+        canPost={canPost}
+        postingReason={postingReason}
         kind="Reply"
         draft={draft}
         sending={sending}

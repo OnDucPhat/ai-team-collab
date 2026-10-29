@@ -35,7 +35,15 @@ export type ChannelsPageProps = {
   workspaceId: string
   channelId?: string
   loadWorkspace: (signal: AbortSignal) => Promise<ChannelWorkspace>
-  Conversation?: ComponentType<{ workspaceId: string; channelId: string }>
+  Conversation?: ComponentType<{
+    workspaceId: string
+    channelId: string
+    canPost: boolean
+    checkingPermissions: boolean
+    announcement: boolean
+    permissionRevision: number
+    onPostingDenied: () => void
+  }>
   Switcher: ComponentType<{
     workspace: { id: string; name: string }
     onUnauthorized: () => void
@@ -65,6 +73,8 @@ export function ChannelsPage({
   const [dialogError, setDialogError] = useState('')
   const [pending, setPending] = useState(false)
   const [connection, setConnection] = useState('Connecting')
+  const [permissionRevision, setPermissionRevision] = useState(0)
+  const [permissionPending, setPermissionPending] = useState(true)
   const [collapsed, setCollapsed] = useState<Set<string | null>>(
     () => new Set(),
   )
@@ -140,6 +150,7 @@ export function ChannelsPage({
       request.current?.abort()
       const controller = new AbortController()
       request.current = controller
+      setPermissionPending(true)
       const signal = controller.signal
       try {
         const [currentWorkspace, items] = await Promise.all([
@@ -154,6 +165,8 @@ export function ChannelsPage({
           return
         setWorkspace(currentWorkspace)
         setChannels(items)
+        setPermissionRevision((current) => current + 1)
+        setPermissionPending(false)
         setState('ready')
         setError(feedback)
         setNotice(success)
@@ -565,6 +578,11 @@ export function ChannelsPage({
                       key={selected.id}
                       workspaceId={workspaceId}
                       channelId={selected.id}
+                      canPost={selected.can_post}
+                      checkingPermissions={permissionPending}
+                      announcement={selected.type === 'announcement'}
+                      permissionRevision={permissionRevision}
+                      onPostingDenied={() => void refresh()}
                     />
                   )}
                 </>

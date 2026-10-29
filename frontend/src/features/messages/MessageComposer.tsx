@@ -6,6 +6,8 @@ export type MessageComposerProps = {
   draft: string
   sending: boolean
   unavailable?: boolean
+  canPost: boolean
+  postingReason?: string
   inputRef: RefObject<HTMLTextAreaElement>
   onDraft: (value: string) => void
   onSend: () => void
@@ -16,6 +18,8 @@ export function MessageComposer({
   draft,
   sending,
   unavailable = false,
+  canPost,
+  postingReason,
   inputRef,
   onDraft,
   onSend,
@@ -26,7 +30,7 @@ export function MessageComposer({
     <form
       onSubmit={(event) => {
         event.preventDefault()
-        onSend()
+        if (canPost && !unavailable && !sending) onSend()
       }}
       className="mt-4"
     >
@@ -37,7 +41,7 @@ export function MessageComposer({
         ref={inputRef}
         id={id}
         value={draft}
-        disabled={unavailable}
+        disabled={unavailable || !canPost}
         readOnly={sending}
         rows={3}
         aria-describedby={help}
@@ -49,20 +53,31 @@ export function MessageComposer({
             !event.nativeEvent.isComposing
           ) {
             event.preventDefault()
-            onSend()
+            if (canPost && !unavailable && !sending) onSend()
           }
         }}
         className="mt-2 block w-full resize-y rounded-xl border border-muted bg-paper p-3 text-sm text-ink disabled:opacity-60"
       />
       <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
         <p id={help} className="text-xs text-muted">
-          Enter to send · Shift+Enter for a new line · {[...draft].length}/5,000
+          {!canPost && !unavailable ? (
+            postingReason
+          ) : (
+            <>
+              Enter to send · Shift+Enter for a new line · {[...draft].length}
+              /5,000
+            </>
+          )}
         </p>
         <Button
           type="submit"
           variant="primary"
           disabled={
-            sending || unavailable || !draft.trim() || [...draft].length > 5000
+            sending ||
+            unavailable ||
+            !canPost ||
+            !draft.trim() ||
+            [...draft].length > 5000
           }
         >
           {sending

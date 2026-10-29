@@ -55,7 +55,7 @@ afterEach(() => {
 })
 
 it('names members typing in this channel and clears them on stop or their message', async () => {
-  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
   await screen.findByText('Hello team')
   expect(indicator()).toHaveTextContent('')
   typing('typing.started', 'u2', 'Grace')
@@ -77,9 +77,27 @@ it('names members typing in this channel and clears them on stop or their messag
   expect(indicator()).toHaveTextContent('')
 })
 
+it('stops typing on loss of posting permission while preserving the draft', async () => {
+  const user = userEvent.setup()
+  const view = render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Draft')
+  expect(setTyping).toHaveBeenLastCalledWith(true)
+  view.rerender(
+    <MessageThread
+      canPost={false}
+      announcement
+      workspaceId="w1"
+      channelId="c1"
+    />,
+  )
+  expect(setTyping).toHaveBeenLastCalledWith(false)
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue('Draft')
+})
+
 it('expires a typing member who stops signalling', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
-  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
   await screen.findByText('Hello team')
   typing('typing.started', 'u2', 'Grace')
   act(() => vi.advanceTimersByTime(5000))
@@ -91,7 +109,7 @@ it('expires a typing member who stops signalling', async () => {
 })
 
 it('ignores typing payloads without a display name', async () => {
-  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
   await screen.findByText('Hello team')
   typing('typing.started', 'u2')
   expect(indicator()).toHaveTextContent('')
@@ -100,7 +118,7 @@ it('ignores typing payloads without a display name', async () => {
 it('signals typing while drafting, throttled, and stops when cleared or sent', async () => {
   vi.useFakeTimers({ shouldAdvanceTime: true })
   const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime })
-  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
   await screen.findByText('Hello team')
   const composer = screen.getByRole('textbox', { name: 'Message' })
   await user.type(composer, 'Hi')

@@ -10,6 +10,10 @@ switching channels or losing access. Editing uncertain text starts a new request
 
 ## HTTP contract
 
+Announcement posting restrictions and the two-release creation gate are described
+in [announcement channels](announcement-channels.md). Both root and reply sends
+use the same enforcement; reading and reactions retain their access checks.
+
 Both routes use `/workspaces/{workspace_id}/channels/{channel_id}/messages`, the
 existing session cookie and no-store responses. Reading history, posting and room
 joins require current workspace AND channel membership for public and private

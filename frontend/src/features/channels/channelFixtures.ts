@@ -14,6 +14,8 @@ export const channelFixtures = [
     created_at: '2026-10-18T00:00:00Z',
     archived_at: null,
     can_manage: true,
+    type: 'text',
+    can_post: true,
   },
 ] as const satisfies readonly Channel[]
 
