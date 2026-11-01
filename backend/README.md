@@ -612,6 +612,15 @@ management (SCRUM-57) and public-channel discovery and self-join (SCRUM-61). Exi
 unchanged, while new collisions are rejected. The composite membership foreign keys
 and RLS remain. [Channel categories](../docs/guides/channel-categories.md) add shared
 category/sort metadata through a separate authorized organization endpoint.
+
+[Announcement channels](../docs/guides/announcement-channels.md) add `type`
+(`text` by default, or `announcement`) and a membership/role-derived `can_post`
+to full channel responses. Release A accepts the create request field but rejects
+announcement creation (409 for an eligible Owner/Admin, 403 for a Member).
+Root and reply sends in existing announcement channels require current
+Owner/Admin authority after the normal membership checks. Creation is enabled
+only by a later release after rollback enforcement has been verified.
+
 Changing visibility and restore belong to
 separate stories.
 

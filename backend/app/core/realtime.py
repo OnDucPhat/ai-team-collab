@@ -244,5 +244,24 @@ class ConnectionManager:
 
         await asyncio.gather(*(deliver(c) for c in tuple(self.connections)))
 
+    async def invalidate_channel_permissions(
+        self, workspace_id: UUID, user_id: UUID
+    ) -> None:
+        """Notify only the affected user's sessions after a role change commits."""
+
+        async def deliver(connection: Connection) -> None:
+            if await self.authenticated(connection):
+                await self.send(
+                    connection,
+                    {
+                        "type": "channel.list_changed",
+                        "payload": {"workspace_id": str(workspace_id)},
+                    },
+                )
+
+        await asyncio.gather(
+            *(deliver(c) for c in tuple(self.connections) if c.user_id == user_id)
+        )
+
     async def shutdown(self) -> None:
         await asyncio.gather(*(self.close(c, 1012) for c in tuple(self.connections)))

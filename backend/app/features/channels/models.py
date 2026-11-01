@@ -25,6 +25,7 @@ class Channel(Base):
     __table_args__ = (
         CheckConstraint("length(trim(name)) > 0", name="name_not_blank"),
         CheckConstraint("visibility IN ('public', 'private')", name="visibility_valid"),
+        CheckConstraint("type IN ('text', 'announcement')", name="type_valid"),
         CheckConstraint("sort >= 0", name="sort_nonnegative"),
         # A composite foreign key from channel_members points here, so (id,
         # workspace_id) needs a unique key even though id alone is the primary key.
@@ -43,6 +44,7 @@ class Channel(Base):
 
     topic: Mapped[str | None] = mapped_column(String(250), nullable=True)
     visibility: Mapped[str] = mapped_column(String(10))
+    type: Mapped[str] = mapped_column(String(12), server_default=text("'text'"))
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

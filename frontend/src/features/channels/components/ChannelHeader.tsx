@@ -48,6 +48,11 @@ export function ChannelHeader({
             ? 'PRIVATE CHANNEL'
             : 'PUBLIC CHANNEL'}
         </p>
+        {channel.type === 'announcement' && (
+          <p className="mt-2 text-sm font-semibold text-accent-text">
+            Announcement
+          </p>
+        )}
         <h2 className="mt-3 font-display text-3xl font-bold wrap-anywhere">
           {channel.name}
         </h2>

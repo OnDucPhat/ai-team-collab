@@ -103,6 +103,12 @@ after the first successful deployment. Other branches cannot access these secret
 
 ## Activation and rollback
 
+Announcement channels require a two-release authorization gate; follow
+[the announcement rollout](announcement-channels.md#migration-and-the-two-release-gate).
+Do not enable creation until the exact rollback app enforces posting restrictions.
+Once announcement rows exist, a pre-enforcement backend is not an eligible
+application rollback target.
+
 Every automatically deployed Alembic migration must support the app that is
 still serving during migration and the previous retained app that can be rolled
 back afterward. Each migration PR must state how reads/writes from those versions

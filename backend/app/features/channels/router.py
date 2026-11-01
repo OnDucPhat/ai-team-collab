@@ -106,6 +106,7 @@ async def create_channel(
         user.id,
         body.name,
         body.visibility,
+        body.type,
     )
     await notify_viewers(request, result)
     return result

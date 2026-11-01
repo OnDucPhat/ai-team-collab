@@ -91,6 +91,68 @@ function api(
   return fetch
 }
 
+it('uses current announcement capabilities and ignores a stale permissive refresh', async () => {
+  let canPost = true
+  let delay = false
+  let finish!: (response: Response) => void
+  api((path) => {
+    if (path === base) {
+      if (delay) {
+        delay = false
+        return new Promise<Response>((resolve) => {
+          finish = resolve
+        })
+      }
+      return reply([
+        { ...channelFixtures[0], type: 'announcement', can_post: canPost },
+      ])
+    }
+  })
+  mount()
+  const composer = await screen.findByRole('textbox', { name: 'Message' })
+  expect(composer).toBeEnabled()
+  expect(
+    screen.getByRole('link', { name: 'General Announcement' }),
+  ).toBeVisible()
+  const channelSocket = sockets.options.find((options) => options.onReady)!
+  delay = true
+  act(() => channelSocket.onReady?.())
+  await waitFor(() => expect(finish).toBeDefined())
+  canPost = false
+  act(() =>
+    channelSocket.onEvent?.({
+      type: 'channel.list_changed',
+      payload: { workspace_id: 'team' },
+    }),
+  )
+  await waitFor(() => expect(composer).toBeDisabled())
+  await act(async () =>
+    finish(
+      reply([{ ...channelFixtures[0], type: 'announcement', can_post: true }]),
+    ),
+  )
+  expect(composer).toBeDisabled()
+  canPost = true
+  act(() => channelSocket.onReady?.())
+  await waitFor(() => expect(composer).toBeEnabled())
+})
+
+it.each([{ type: 'voice' }, { can_post: 'true' }, { can_post: undefined }])(
+  'fails closed on a malformed posting contract %j',
+  async (invalid) => {
+    api((path) =>
+      path === base
+        ? reply([{ ...channelFixtures[0], ...invalid }])
+        : undefined,
+    )
+    mount()
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not load')
+    expect(
+      screen.queryByRole('textbox', { name: 'Message' }),
+    ).not.toBeInTheDocument()
+  },
+)
+
 async function organizationAction(user: ReturnType<typeof userEvent.setup>) {
   await user.click(
     await screen.findByRole('button', { name: 'Channel actions' }),

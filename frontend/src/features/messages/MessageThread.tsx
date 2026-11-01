@@ -21,7 +21,15 @@ import {
   type Message,
 } from './messagesApi'
 
-export type MessageThreadProps = { workspaceId: string; channelId: string }
+export type MessageThreadProps = {
+  workspaceId: string
+  channelId: string
+  canPost: boolean
+  checkingPermissions?: boolean
+  announcement?: boolean
+  permissionRevision?: number
+  onPostingDenied?: () => void
+}
 
 function mergeMessages(...groups: Message[][]) {
   const merged = new Map<string, Message>()
@@ -47,7 +55,31 @@ export function MessageThread(props: MessageThreadProps) {
   )
 }
 
-function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
+function MessageConversation({
+  workspaceId,
+  channelId,
+  canPost,
+  checkingPermissions = false,
+  announcement = false,
+  permissionRevision = 0,
+  onPostingDenied,
+}: MessageThreadProps) {
+  const [deniedRevision, setDeniedRevision] = useState<number | null>(null)
+  const permission = useRef(permissionRevision)
+  useLayoutEffect(() => {
+    permission.current = permissionRevision
+  }, [permissionRevision])
+  const canSend =
+    canPost && !checkingPermissions && deniedRevision !== permissionRevision
+  const postingReason = checkingPermissions
+    ? 'Checking posting permissions…'
+    : announcement
+      ? 'Only workspace admins and owners can post in announcement channels.'
+      : 'Posting is unavailable. Refresh channels to check your permissions.'
+  function postingDenied() {
+    setDeniedRevision(permission.current)
+    onPostingDenied?.()
+  }
   const [selected, setSelected] = useState<Message | null>(null)
   const selection = useRef<Message | null>(null)
   const focusSelection = useRef(false)
@@ -84,7 +116,7 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
     (active: boolean) => realtimeClient.current?.setTyping(active),
     [],
   )
-  useTypingSignal(signalTyping, draft)
+  useTypingSignal(signalTyping, canSend ? draft : '')
 
   useEffect(() => {
     const controller = new AbortController()
@@ -337,6 +369,7 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
       !signal ||
       signal.aborted ||
       pending.current ||
+      !canSend ||
       !draft.trim() ||
       [...draft].length > 5000
     )
@@ -366,9 +399,11 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
       composer.current?.focus()
     } catch (reason) {
       if (signal.aborted) return
-      if (
+      if (reason instanceof MessageRequestError && reason.status === 403) {
+        postingDenied()
+      } else if (
         reason instanceof MessageRequestError &&
-        [401, 403, 404].includes(reason.status)
+        [401, 404].includes(reason.status)
       )
         revoke.current()
       else
@@ -494,6 +529,9 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
       </div>
       {parent && !unavailable && (
         <ReplyPanel
+          canPost={canSend}
+          postingReason={postingReason}
+          onPostingDenied={postingDenied}
           key={`${workspaceId}:${channelId}:${parent.id}`}
           workspaceId={workspaceId}
           channelId={channelId}
@@ -528,6 +566,8 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
         draft={draft}
         sending={sending}
         unavailable={unavailable}
+        canPost={canSend}
+        postingReason={postingReason}
         inputRef={composer}
         onDraft={setDraft}
         onSend={() => void send()}

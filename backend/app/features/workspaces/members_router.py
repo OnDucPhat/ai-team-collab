@@ -1,3 +1,4 @@
+import logging
 from typing import Annotated
 from uuid import UUID
 
@@ -10,6 +11,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRoute
 from sqlalchemy.orm import Session
+from starlette.concurrency import run_in_threadpool
 
 from app.core.csrf import require_same_origin
 from app.core.database import get_session
@@ -21,6 +23,8 @@ from app.features.workspaces.members_schemas import (
     MemberResponse,
     MembersResponse,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class MemberRoute(APIRoute):
@@ -107,13 +111,21 @@ def remove_member(
     dependencies=[Depends(require_same_origin)],
     responses={409: {"description": "The last owner cannot be demoted"}},
 )
-def change_role(
+async def change_role(
     workspace_id: UUID,
     user_id: UUID,
     body: ChangeRoleRequest,
     user: CurrentUser,
     session: DatabaseSession,
+    request: Request,
 ) -> MemberResponse:
-    return members_service.change_role(
-        session, workspace_id, user.id, user_id, body.role
+    result = await run_in_threadpool(
+        members_service.change_role, session, workspace_id, user.id, user_id, body.role
     )
+    try:
+        await request.app.state.realtime.invalidate_channel_permissions(
+            workspace_id, user_id
+        )
+    except Exception:
+        logger.exception("Channel permission notification failed after commit.")
+    return result

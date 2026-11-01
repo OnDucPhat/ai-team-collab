@@ -49,9 +49,14 @@ def send_message(
     with transaction(session):
         # The shared workspace/channel locks serialize sends with permission and
         # archive changes, and make a retried request safe under concurrency.
-        require_channel(
+        channel, role = require_channel(
             session, workspace_id, channel_id, user_id, require_membership=True
         )
+        if channel.type == "announcement" and role not in ("owner", "admin"):
+            raise HTTPException(
+                403,
+                "Only workspace admins and owners can post in announcement channels.",
+            )
         if parent_message_id is not None:
             require_parent(session, channel_id, parent_message_id)
         message = session.scalar(

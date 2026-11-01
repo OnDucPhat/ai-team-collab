@@ -63,6 +63,12 @@ Pre-upgrade rejection is HTTP 403; browsers may surface it only as close `1006`.
 
 ## Channel list updates (SCRUM-55, SCRUM-58)
 
+Workspace role changes also invalidate the affected user's channel capabilities
+after commit, using the same `channel.list_changed` payload on authenticated
+sessions. No role, channel identity or message content is carried. See
+[announcement channels](announcement-channels.md) for posting authority and UI
+refresh behavior.
+
 Create, rename, topic updates and archive publish `channel.list_changed` only after the database
 transaction commits. The payload contains just `workspace_id`, with no channel ID,
 name, topic, visibility or content. `broadcast_channel_list(workspace_id, channel_id)`

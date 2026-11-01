@@ -108,6 +108,35 @@ def test_revoked_session_never_receives_channel_list_notification(
         assert closed.value.code == 4401
 
 
+def test_permission_invalidation_targets_authenticated_user_sessions(
+    socket_client, monkeypatch
+):
+    client, app = socket_client
+    workspace_id = uuid4()
+    with client.websocket_connect("/ws", headers=ORIGIN) as socket:
+        socket.receive_json()
+        target = next(iter(app.state.realtime.connections)).user_id
+        client.portal.call(
+            app.state.realtime.invalidate_channel_permissions, workspace_id, uuid4()
+        )
+        socket.send_json({"type": "ping", "payload": {}})
+        assert socket.receive_json()["type"] == "pong"
+        client.portal.call(
+            app.state.realtime.invalidate_channel_permissions, workspace_id, target
+        )
+        assert socket.receive_json() == {
+            "type": "channel.list_changed",
+            "payload": {"workspace_id": str(workspace_id)},
+        }
+        monkeypatch.setattr(session, "_verified_identity", lambda *_: None)
+        client.portal.call(
+            app.state.realtime.invalidate_channel_permissions, workspace_id, target
+        )
+        with pytest.raises(WebSocketDisconnect) as closed:
+            socket.receive_json()
+        assert closed.value.code == 4401
+
+
 @pytest.mark.parametrize("event_type", ["message.created", "message.thread_updated"])
 def test_authorized_rooms_broadcast_and_recheck_access(socket_client, event_type):
     client, app = socket_client

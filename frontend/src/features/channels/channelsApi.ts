@@ -10,6 +10,8 @@ export type Channel = {
   created_at: string
   archived_at: string | null
   can_manage: boolean
+  type: 'text' | 'announcement'
+  can_post: boolean
 }
 
 export class ChannelRequestError extends Error {
@@ -36,6 +38,8 @@ function isChannel(value: unknown): value is Channel {
     (item.visibility === 'public' || item.visibility === 'private') &&
     (item.archived_at === null || typeof item.archived_at === 'string') &&
     typeof item.can_manage === 'boolean' &&
+    (item.type === 'text' || item.type === 'announcement') &&
+    typeof item.can_post === 'boolean' &&
     (item.category === null || typeof item.category === 'string') &&
     typeof item.sort === 'number' &&
     Number.isInteger(item.sort) &&
