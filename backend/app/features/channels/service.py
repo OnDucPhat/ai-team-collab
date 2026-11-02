@@ -75,6 +75,7 @@ def channel_response(channel: Channel, role: str, is_member: bool) -> ChannelRes
             and channel.archived_at is None
             and (channel.type == "text" or can_manage(role))
         ),
+        is_member=is_member,
     )
 
 
@@ -520,8 +521,7 @@ def discover_channels(
             ChannelDiscoveryResponse(
                 **channel_response(
                     channel, role, channel.id in member_ids
-                ).model_dump(),
-                is_member=channel.id in member_ids,
+                ).model_dump()
             )
             for channel in channels
         ]

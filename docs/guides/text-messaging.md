@@ -20,6 +20,11 @@ joins require current workspace AND channel membership for public and private
 channels alike. Public metadata/discovery remains visible to workspace members;
 that visibility does not grant messaging access. Leaving or being removed from a
 public channel revokes messaging just as it does for a private channel.
+Channel responses carry `is_member`; for a listed public channel the caller has
+not joined, the Channels page shows a Join channel prompt instead of loading the
+conversation. Joining (the SCRUM-61 endpoint) refreshes the list and mounts the
+conversation live. An unavailable conversation keeps Refresh messages enabled,
+which restarts the conversation and rechecks access.
 Archived/inaccessible channels return 404. POST requires the public same-origin
 Origin header. No frontend database keys or direct DB access.
 

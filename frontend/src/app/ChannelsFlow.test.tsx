@@ -1408,3 +1408,75 @@ it('rechecks access when the socket closes and ignores a late write after sessio
     '/channels/general',
   )
 })
+
+it('lets a workspace member join a public channel before reading or sending', async () => {
+  const user = userEvent.setup()
+  let joined = false
+  const fetch = api((path, init) => {
+    if (path === base)
+      return reply([
+        { ...channelFixtures[0], is_member: joined, can_post: joined },
+      ])
+    if (path === `${base}/general/join` && init?.method === 'POST') {
+      joined = true
+      return reply(
+        {
+          user_id: 'grace',
+          display_name: 'Grace',
+          joined_at: '2026-11-02T00:00:00Z',
+        },
+        201,
+      )
+    }
+  })
+  mount()
+  expect(
+    await screen.findByText('Join #General to read and send messages.'),
+  ).toBeVisible()
+  expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull()
+  expect(
+    fetch.mock.calls.some(([path]) => String(path).endsWith('/messages')),
+  ).toBe(false)
+  await user.click(screen.getByRole('button', { name: 'Join channel' }))
+  expect(await screen.findByRole('textbox', { name: 'Message' })).toBeEnabled()
+  expect(screen.queryByRole('button', { name: 'Join channel' })).toBeNull()
+  expect(
+    fetch.mock.calls.filter(([path]) => path === `${base}/general/join`),
+  ).toHaveLength(1)
+})
+
+it('keeps the join prompt with feedback when joining fails', async () => {
+  const user = userEvent.setup()
+  api((path, init) => {
+    if (path === base)
+      return reply([
+        { ...channelFixtures[0], is_member: false, can_post: false },
+      ])
+    if (path === `${base}/general/join` && init?.method === 'POST')
+      return reply({ detail: 'offline' }, 503)
+  })
+  mount()
+  await user.click(await screen.findByRole('button', { name: 'Join channel' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'We could not join this channel. Please try again.',
+  )
+  expect(screen.getByRole('button', { name: 'Join channel' })).toBeEnabled()
+})
+
+it('treats an already joined channel as joined and refreshes the list', async () => {
+  const user = userEvent.setup()
+  let joined = false
+  api((path, init) => {
+    if (path === base)
+      return reply([
+        { ...channelFixtures[0], is_member: joined, can_post: joined },
+      ])
+    if (path === `${base}/general/join` && init?.method === 'POST') {
+      joined = true
+      return reply({ detail: 'You are already a channel member.' }, 409)
+    }
+  })
+  mount()
+  await user.click(await screen.findByRole('button', { name: 'Join channel' }))
+  expect(await screen.findByRole('textbox', { name: 'Message' })).toBeEnabled()
+})
