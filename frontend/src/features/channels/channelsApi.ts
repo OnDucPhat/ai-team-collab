@@ -128,12 +128,13 @@ export function createChannel(
   workspaceId: string,
   name: string,
   visibility: Channel['visibility'],
+  type: Channel['type'],
   signal: AbortSignal,
 ) {
   return channelRequest(workspaceId, '', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, visibility }),
+    body: JSON.stringify({ name, visibility, type }),
     signal,
   })
 }

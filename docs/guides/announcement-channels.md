@@ -1,4 +1,4 @@
-# Announcement channels (SCRUM-77, Release A)
+# Announcement channels (SCRUM-77, Releases A and B)
 
 The channel type is independent of public/private visibility. `text` is the
 default for existing rows, legacy inserts and create requests without `type`.
@@ -15,15 +15,18 @@ Full channel responses, including discovery and channel mutations, add:
   does not grant messaging access. `can_manage` remains a separate capability.
 
 `POST /workspaces/{workspace_id}/channels` accepts an optional `type` defaulting
-to `text`. **Release A deliberately refuses announcement creation**: an eligible
-Owner/Admin receives 409 (`Announcement channel creation is not enabled yet.`),
-a workspace Member receives 403, and a non-workspace member receives 404. No
-channel, membership or notification is created. Unknown types return 422.
+to `text`. **Release B enables announcement creation**: an eligible Owner/Admin
+receives 201 and becomes a channel member atomically. A workspace Member receives
+403 and a non-workspace member receives 404; denied requests create no channel,
+membership or notification. Unknown types return 422. Public/private visibility
+is selected independently. The existing Create channel dialog defaults to Text
+and Public, with Announcement available only to current Owner/Admin users.
 There is no type-conversion endpoint or field on rename/topic/organization.
 
 Both `POST .../messages` and `POST .../messages/{parent_id}/replies` first verify
 the session, same origin, current workspace/channel membership and active state.
-The shared message transaction then checks announcement posting authority before
+The shared message transaction then checks announcement posting authority through
+the shared `can_manage` workspace-role policy before
 idempotency lookup or persistence. An authorized channel Member without an
 Owner/Admin role gets 403, including when retrying a previously committed send
 after demotion. Missing/inaccessible/archived channels retain their 404 behavior.
@@ -33,7 +36,7 @@ Rejection has no message, broadcast or notification side effects. Responses reta
 Reading history and joining message rooms still depend on membership, not posting
 authority. Reaction authorization must use that access contract rather than the
 posting guard. Reactions (US-4.4) are a separate dependency, absent from the
-Release A baseline; the Member-react acceptance criterion is not yet verified.
+Release B baseline; the Member-react acceptance criterion is not yet verified.
 
 ## Browser behavior and permission changes
 
@@ -74,12 +77,15 @@ let Members post to an announcement. Therefore:
    Create B's branch from develop only after A merges. Before B is released,
    record sanitized current/previous VPS commit metadata with the Tech Lead and
    prove that the serving app and the exact rollback artifact support enforcement.
+   Release B itself adds no migration; revision `4b5e89fafe4a` remains the head.
 3. On disposable PostgreSQL 17, run those exact backend versions against the
    expanded schema. For A, verify legacy text reads/writes and failed announcement
    creation with no data changes. For B, verify B-created announcement data with
    the A rollback artifact: Member root/reply sends get 403, Owner/Admin members
    can send, and Members can read/react once US-4.4 is integrated. Verify both
    frontends too, including the read-only A rollback UI.
+   Roll back the complete release bundle: backend image and frontend assets from
+   the same commit. A backend-only or frontend-only rollback is unsupported.
 4. B must remain draft/blocked until that evidence and US-4.4 integration tests
    exist. When B activates, A (or a later enforcement-capable release) must be its
    retained rollback target. After announcement data exists, never roll back to

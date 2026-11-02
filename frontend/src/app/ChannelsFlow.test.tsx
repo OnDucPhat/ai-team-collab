@@ -571,15 +571,15 @@ it('shows and edits a topic through the channel header menu', async () => {
   const dialog = screen.getByRole('dialog', { name: 'Edit topic' })
   await user.type(
     within(dialog).getByRole('textbox', { name: 'Channel topic' }),
-    '  Kế hoạch 🚀  ',
+    '  Káº¿ hoáº¡ch ðŸš€  ',
   )
   await user.click(within(dialog).getByRole('button', { name: 'Save topic' }))
-  expect(await screen.findByText('Kế hoạch 🚀')).toBeVisible()
+  expect(await screen.findByText('Káº¿ hoáº¡ch ðŸš€')).toBeVisible()
   expect(fetch).toHaveBeenCalledWith(
     `${base}/general/topic`,
     expect.objectContaining({
       method: 'PATCH',
-      body: JSON.stringify({ topic: 'Kế hoạch 🚀' }),
+      body: JSON.stringify({ topic: 'Káº¿ hoáº¡ch ðŸš€' }),
     }),
   )
   expect(screen.getByRole('heading', { name: 'General' })).toBeVisible()
@@ -707,12 +707,87 @@ it('creates a channel with public default, trims its name and selects it', async
     base,
     expect.objectContaining({
       method: 'POST',
-      body: JSON.stringify({ name: 'Planning', visibility: 'public' }),
+      body: JSON.stringify({
+        name: 'Planning',
+        visibility: 'public',
+        type: 'text',
+      }),
     }),
   )
   expect(screen.getByLabelText('Current route')).toHaveTextContent(
     '/app/workspaces/team/channels/planning',
   )
+})
+
+it.each(['owner', 'admin'])(
+  'creates an announcement through the existing dialog and API as %s',
+  async (role) => {
+    let created = false
+    const channel = {
+      ...channelFixtures[0],
+      id: 'news',
+      name: 'Team news',
+      type: 'announcement',
+    }
+    const fetch = api((path, init) => {
+      if (path === '/workspaces')
+        return reply([{ ...channelWorkspaceFixture, role }])
+      if (path === base && init?.method === 'POST') {
+        created = true
+        return reply(channel, 201)
+      }
+      if (path === base) return reply(created ? [channel] : [])
+    })
+    const user = userEvent.setup()
+    mount('/app/workspaces/team/channels')
+    await user.click(
+      await screen.findByRole('button', { name: 'Create channel' }),
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Create channel' })
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'Channel name' }),
+      'Team news',
+    )
+    await user.click(
+      within(dialog).getByRole('radio', { name: 'Announcement' }),
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }))
+    expect(
+      await screen.findByRole('heading', { name: 'Team news' }),
+    ).toBeVisible()
+    expect(fetch).toHaveBeenCalledWith(
+      base,
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Team news',
+          visibility: 'public',
+          type: 'announcement',
+        }),
+      }),
+    )
+    expect(
+      screen.getByRole('link', { name: 'Team news Announcement' }),
+    ).toBeVisible()
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled(),
+    )
+  },
+)
+
+it('does not offer announcement creation to a workspace member', async () => {
+  api((path) =>
+    path === '/workspaces'
+      ? reply([{ ...channelWorkspaceFixture, role: 'member' }])
+      : undefined,
+  )
+  const user = userEvent.setup()
+  mount()
+  await user.click(
+    await screen.findByRole('button', { name: 'Create channel' }),
+  )
+  expect(screen.getByRole('radio', { name: 'Announcement' })).toBeDisabled()
+  expect(screen.getByRole('radio', { name: 'Text' })).toBeChecked()
 })
 
 it('renames a channel and receives sidebar updates from another session', async () => {
@@ -839,12 +914,12 @@ it('validates topic length, preserves a rejected draft and counts Unicode charac
     fetch.mock.calls.filter(([path]) => path.endsWith('/topic')),
   ).toHaveLength(0)
   await user.clear(input)
-  await user.paste('🚀'.repeat(250))
+  await user.paste('ðŸš€'.repeat(250))
   await user.click(within(dialog).getByRole('button', { name: 'Save topic' }))
   expect(await within(dialog).findByRole('alert')).toHaveTextContent(
     '250 characters',
   )
-  expect(input).toHaveValue('🚀'.repeat(250))
+  expect(input).toHaveValue('ðŸš€'.repeat(250))
   expect(input).toHaveFocus()
   expect(
     fetch.mock.calls.filter(([path]) => path.endsWith('/topic')),
@@ -953,7 +1028,7 @@ it('prevents repeated topic submissions and reconciles an uncertain write', asyn
   expect(
     fetch.mock.calls.filter(([path]) => path.endsWith('/topic')),
   ).toHaveLength(1)
-  expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Savingâ€¦' })).toBeDisabled()
   await act(async () => rejectWrite())
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'could not confirm the change',
@@ -1109,6 +1184,7 @@ it.each(['member', 'admin', 'owner'])(
         body: JSON.stringify({
           name: 'General',
           visibility: canManage ? 'private' : 'public',
+          type: 'text',
         }),
       }),
     )
@@ -1254,7 +1330,9 @@ it('prevents duplicate submissions and reconciles an uncertain write before retr
   const dialog = screen.getByRole('dialog', { name: 'Create channel' })
   await user.type(within(dialog).getByLabelText('Channel name'), 'New')
   await user.dblClick(within(dialog).getByRole('button', { name: 'Create' }))
-  expect(within(dialog).getByRole('button', { name: 'Saving…' })).toBeDisabled()
+  expect(
+    within(dialog).getByRole('button', { name: 'Savingâ€¦' }),
+  ).toBeDisabled()
   expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
   expect(
     fetch.mock.calls.filter(([, init]) => init?.method === 'POST'),

@@ -16,13 +16,13 @@ channel_client = test_messages.channel_client
 
 
 def announcement(client, workspace, visibility="public"):
-    channel = make_channel(client, workspace, visibility=visibility)
-    with get_engine().begin() as connection:
-        connection.execute(
-            text("UPDATE channels SET type='announcement' WHERE id=:c"),
-            {"c": channel["id"]},
-        )
-    return channel
+    response = client.post(
+        f"/workspaces/{workspace}/channels",
+        json={"name": "News", "visibility": visibility, "type": "announcement"},
+        headers=ORIGIN,
+    )
+    assert response.status_code == 201
+    return response.json()
 
 
 def join(client, workspace, channel, user):
@@ -36,10 +36,10 @@ def join(client, workspace, channel, user):
 
 @requires_database
 @pytest.mark.parametrize(
-    "actor,status", [("alice", 409), ("bob", 409), ("carol", 403), ("dave", 404)]
+    "actor,status", [("alice", 201), ("bob", 201), ("carol", 403), ("dave", 404)]
 )
 @pytest.mark.parametrize("visibility", ["public", "private"])
-def test_release_a_blocks_announcement_creation(
+def test_announcement_creation_uses_workspace_authority(
     channel_client, actor, status, visibility
 ):
     client, app, ids, workspace = channel_client
@@ -53,8 +53,22 @@ def test_release_a_blocks_announcement_creation(
     assert response.status_code == status
     assert response.headers["cache-control"] == "no-store"
     with get_engine().connect() as connection:
-        assert connection.scalar(text("SELECT count(*) FROM channels")) == 0
-    app.state.realtime.broadcast_channel_list.assert_not_awaited()
+        assert connection.scalar(text("SELECT count(*) FROM channels")) == (
+            1 if status == 201 else 0
+        )
+        assert connection.scalar(text("SELECT count(*) FROM channel_members")) == (
+            1 if status == 201 else 0
+        )
+    if status == 201:
+        channel = response.json()
+        assert channel["type"] == "announcement"
+        assert channel["visibility"] == visibility
+        assert channel["created_by"] == str(ids[actor])
+        assert channel["can_post"] is True
+        assert channel["is_member"] is True
+        app.state.realtime.broadcast_channel_list.assert_awaited_once()
+    else:
+        app.state.realtime.broadcast_channel_list.assert_not_awaited()
 
 
 @requires_database
