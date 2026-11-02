@@ -1,0 +1,146 @@
+from uuid import UUID
+
+from fastapi import HTTPException
+from sqlalchemy import delete, func, select
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import Session
+
+from app.features.auth.models import User
+from app.features.channels.service import require_channel, transaction
+from app.features.messages.models import Message
+from app.features.messages.reactions_models import MessageReaction
+from app.features.messages.reactions_schemas import (
+    ReactionPage,
+    ReactionSnapshot,
+    ReactionSummary,
+    Reactor,
+    ReactorPage,
+    SetReactionRequest,
+)
+
+
+def require_messages(session: Session, channel_id: UUID, message_ids: list[UUID]):
+    found = set(
+        session.scalars(
+            select(Message.id).where(
+                Message.channel_id == channel_id, Message.id.in_(message_ids)
+            )
+        )
+    )
+    if found != set(message_ids):
+        raise HTTPException(404, "Message not found.")
+
+
+def snapshots(session: Session, user_id: UUID, message_ids: list[UUID]) -> ReactionPage:
+    grouped: dict[UUID, list[ReactionSummary]] = {
+        mid: [] for mid in dict.fromkeys(message_ids)
+    }
+    rows = session.execute(
+        select(
+            MessageReaction.message_id,
+            MessageReaction.emoji,
+            func.count(),
+            func.bool_or(MessageReaction.user_id == user_id),
+        )
+        .where(MessageReaction.message_id.in_(message_ids))
+        .group_by(MessageReaction.message_id, MessageReaction.emoji)
+        .order_by(MessageReaction.emoji)
+    )
+    for mid, value, count, mine in rows:
+        grouped[mid].append(
+            ReactionSummary(emoji=value, count=count, reacted_by_me=mine)
+        )
+    return ReactionPage(
+        items=[
+            ReactionSnapshot(message_id=mid, reactions=items)
+            for mid, items in grouped.items()
+        ]
+    )
+
+
+def list_reactions(
+    session: Session,
+    workspace_id: UUID,
+    channel_id: UUID,
+    user_id: UUID,
+    message_ids: list[UUID],
+) -> ReactionPage:
+    with transaction(session):
+        require_channel(
+            session, workspace_id, channel_id, user_id, require_membership=True
+        )
+        require_messages(session, channel_id, message_ids)
+        return snapshots(session, user_id, message_ids)
+
+
+def set_reaction(
+    session: Session,
+    workspace_id: UUID,
+    channel_id: UUID,
+    user_id: UUID,
+    message_id: UUID,
+    body: SetReactionRequest,
+) -> tuple[ReactionSnapshot, bool]:
+    with transaction(session):
+        # Use read access: announcement readers may react without posting authority.
+        require_channel(
+            session, workspace_id, channel_id, user_id, require_membership=True
+        )
+        require_messages(session, channel_id, [message_id])
+        if body.active:
+            changed = (
+                session.scalar(
+                    insert(MessageReaction)
+                    .values(message_id=message_id, user_id=user_id, emoji=body.emoji)
+                    .on_conflict_do_nothing()
+                    .returning(MessageReaction.message_id)
+                )
+                is not None
+            )
+        else:
+            changed = (
+                session.scalar(
+                    delete(MessageReaction)
+                    .where(
+                        MessageReaction.message_id == message_id,
+                        MessageReaction.user_id == user_id,
+                        MessageReaction.emoji == body.emoji,
+                    )
+                    .returning(MessageReaction.message_id)
+                )
+                is not None
+            )
+        return snapshots(session, user_id, [message_id]).items[0], changed
+
+
+def list_reactors(
+    session: Session,
+    workspace_id: UUID,
+    channel_id: UUID,
+    user_id: UUID,
+    message_id: UUID,
+    value: str,
+    after: UUID | None,
+    limit: int,
+) -> ReactorPage:
+    with transaction(session):
+        require_channel(
+            session, workspace_id, channel_id, user_id, require_membership=True
+        )
+        require_messages(session, channel_id, [message_id])
+        query = (
+            select(User.id, User.display_name)
+            .join(MessageReaction, MessageReaction.user_id == User.id)
+            .where(
+                MessageReaction.message_id == message_id, MessageReaction.emoji == value
+            )
+        )
+        if after is not None:
+            query = query.where(User.id > after)
+        rows = session.execute(query.order_by(User.id).limit(limit + 1)).all()
+        return ReactorPage(
+            items=[
+                Reactor(user_id=uid, display_name=name) for uid, name in rows[:limit]
+            ],
+            next_after=rows[limit - 1][0] if len(rows) > limit else None,
+        )
