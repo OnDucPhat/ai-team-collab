@@ -663,15 +663,15 @@ it('shows and edits a topic through the channel header menu', async () => {
   const dialog = screen.getByRole('dialog', { name: 'Edit topic' })
   await user.type(
     within(dialog).getByRole('textbox', { name: 'Channel topic' }),
-    '  Káº¿ hoáº¡ch ðŸš€  ',
+    '  Kế hoạch 🚀  ',
   )
   await user.click(within(dialog).getByRole('button', { name: 'Save topic' }))
-  expect(await screen.findByText('Káº¿ hoáº¡ch ðŸš€')).toBeVisible()
+  expect(await screen.findByText('Kế hoạch 🚀')).toBeVisible()
   expect(fetch).toHaveBeenCalledWith(
     `${base}/general/topic`,
     expect.objectContaining({
       method: 'PATCH',
-      body: JSON.stringify({ topic: 'Káº¿ hoáº¡ch ðŸš€' }),
+      body: JSON.stringify({ topic: 'Kế hoạch 🚀' }),
     }),
   )
   expect(screen.getByRole('heading', { name: 'General' })).toBeVisible()
@@ -1006,12 +1006,12 @@ it('validates topic length, preserves a rejected draft and counts Unicode charac
     fetch.mock.calls.filter(([path]) => path.endsWith('/topic')),
   ).toHaveLength(0)
   await user.clear(input)
-  await user.paste('ðŸš€'.repeat(250))
+  await user.paste('🚀'.repeat(250))
   await user.click(within(dialog).getByRole('button', { name: 'Save topic' }))
   expect(await within(dialog).findByRole('alert')).toHaveTextContent(
     '250 characters',
   )
-  expect(input).toHaveValue('ðŸš€'.repeat(250))
+  expect(input).toHaveValue('🚀'.repeat(250))
   expect(input).toHaveFocus()
   expect(
     fetch.mock.calls.filter(([path]) => path.endsWith('/topic')),
@@ -1120,7 +1120,7 @@ it('prevents repeated topic submissions and reconciles an uncertain write', asyn
   expect(
     fetch.mock.calls.filter(([path]) => path.endsWith('/topic')),
   ).toHaveLength(1)
-  expect(screen.getByRole('button', { name: 'Savingâ€¦' })).toBeDisabled()
+  expect(screen.getByRole('button', { name: 'Saving…' })).toBeDisabled()
   await act(async () => rejectWrite())
   expect(await screen.findByRole('alert')).toHaveTextContent(
     'could not confirm the change',
@@ -1422,9 +1422,7 @@ it('prevents duplicate submissions and reconciles an uncertain write before retr
   const dialog = screen.getByRole('dialog', { name: 'Create channel' })
   await user.type(within(dialog).getByLabelText('Channel name'), 'New')
   await user.dblClick(within(dialog).getByRole('button', { name: 'Create' }))
-  expect(
-    within(dialog).getByRole('button', { name: 'Savingâ€¦' }),
-  ).toBeDisabled()
+  expect(within(dialog).getByRole('button', { name: 'Saving…' })).toBeDisabled()
   expect(within(dialog).getByRole('button', { name: 'Cancel' })).toBeDisabled()
   expect(
     fetch.mock.calls.filter(([, init]) => init?.method === 'POST'),
