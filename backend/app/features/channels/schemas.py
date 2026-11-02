@@ -89,6 +89,9 @@ class ChannelResponse(BaseModel):
     can_manage: bool
     type: Literal["text", "announcement"]
     can_post: bool
+    # Public channels are listed to every workspace member, but reading and
+    # posting still require joining; clients use this to offer the join step.
+    is_member: bool
 
 
 class AddChannelMemberRequest(BaseModel):
@@ -116,4 +119,4 @@ class ChannelMembersResponse(BaseModel):
 
 
 class ChannelDiscoveryResponse(ChannelResponse):
-    is_member: bool
+    pass

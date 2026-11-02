@@ -576,7 +576,11 @@ current channel membership, including for admins and owners.
 
 Responses for channel metadata preserve `id`, `workspace_id`, `name`,
 `visibility`, `created_by`, `created_at`, `archived_at` and add the
-caller-specific boolean `can_manage` and nullable `topic`; discovery rows also add `is_member`.
+caller-specific booleans `can_manage` and `is_member` and nullable `topic`.
+`is_member` is true when the caller belongs to the channel. Public channels are
+listed to every workspace member, but reading and sending messages require
+membership, so the web app shows a Join channel prompt (`POST /{channel_id}/join`)
+in place of the conversation until `is_member` is true.
 Member routes return `{user_id, display_name, joined_at}`.
 The shared `channels.service.can_manage(role)` helper evaluates the current
 workspace role for private creation, management checks and response capabilities.

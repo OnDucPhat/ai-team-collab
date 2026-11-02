@@ -12,6 +12,7 @@ export type Channel = {
   can_manage: boolean
   type: 'text' | 'announcement'
   can_post: boolean
+  is_member: boolean
 }
 
 export class ChannelRequestError extends Error {
@@ -40,6 +41,7 @@ function isChannel(value: unknown): value is Channel {
     typeof item.can_manage === 'boolean' &&
     (item.type === 'text' || item.type === 'announcement') &&
     typeof item.can_post === 'boolean' &&
+    typeof item.is_member === 'boolean' &&
     (item.category === null || typeof item.category === 'string') &&
     typeof item.sort === 'number' &&
     Number.isInteger(item.sort) &&
@@ -164,6 +166,17 @@ export function archiveChannel(
     { method: 'POST', signal },
     channelId,
   )
+}
+
+export async function joinChannel(
+  workspaceId: string,
+  channelId: string,
+  signal: AbortSignal,
+) {
+  await request(workspaceId, `/${encodeURIComponent(channelId)}/join`, {
+    method: 'POST',
+    signal,
+  })
 }
 
 export function organizeChannel(

@@ -16,6 +16,7 @@ export const channelFixtures = [
     can_manage: true,
     type: 'text',
     can_post: true,
+    is_member: true,
   },
 ] as const satisfies readonly Channel[]
 

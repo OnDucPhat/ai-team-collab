@@ -707,3 +707,22 @@ it.each([false, true])(
     )
   },
 )
+
+it('retries an unavailable conversation from the refresh button', async () => {
+  const user = userEvent.setup()
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  act(() =>
+    realtime.onEvent?.({ type: 'channel.left', payload: { channel_id: 'c1' } }),
+  )
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Refresh messages to try again',
+  )
+  const calls = fetchMock.mock.calls.length
+  fetchMock.mockResolvedValueOnce(page())
+  await user.click(screen.getByRole('button', { name: 'Refresh messages' }))
+  expect(await screen.findByText('Hello team')).toBeVisible()
+  expect(fetchMock.mock.calls.length).toBeGreaterThan(calls)
+  expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled()
+  expect(screen.queryByRole('alert')).toBeNull()
+})

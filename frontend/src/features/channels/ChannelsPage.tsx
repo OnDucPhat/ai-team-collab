@@ -9,6 +9,7 @@ import { Link, useNavigate } from 'react-router'
 import { Button } from '@/components/Button'
 import { RealtimeClient } from '@/lib/realtime'
 import { ChannelHeader } from './components/ChannelHeader'
+import { ChannelJoinPrompt } from './components/ChannelJoinPrompt'
 import { ChannelMembersDialog } from './components/ChannelMembersDialog'
 import { ChannelDialog } from './components/ChannelDialog'
 import { ChannelOrganizationDialog } from './components/ChannelOrganizationDialog'
@@ -18,6 +19,7 @@ import {
   ChannelRequestError,
   channelsPath,
   createChannel,
+  joinChannel,
   listChannels,
   organizeChannel,
   renameChannel,
@@ -72,6 +74,10 @@ export function ChannelsPage({
   const [dialog, setDialog] = useState<DialogState | null>(null)
   const [dialogError, setDialogError] = useState('')
   const [pending, setPending] = useState(false)
+  const [joinError, setJoinError] = useState<{
+    channelId: string
+    message: string
+  } | null>(null)
   const [connection, setConnection] = useState('Connecting')
   const [permissionRevision, setPermissionRevision] = useState(0)
   const [permissionPending, setPermissionPending] = useState(true)
@@ -290,6 +296,55 @@ export function ChannelsPage({
       window.removeEventListener('focus', focus)
     }
   }, [refresh, workspaceId])
+
+  async function join(channel: Channel) {
+    const lifecycleSignal = lifecycle.current?.signal
+    if (
+      !actionContext.current ||
+      submitting.current ||
+      !lifecycleSignal ||
+      lifecycleSignal.aborted
+    )
+      return
+    const signal = AbortSignal.any([
+      lifecycleSignal,
+      actionContext.current.signal,
+    ])
+    submitting.current = true
+    request.current?.abort()
+    setPending(true)
+    setJoinError(null)
+    try {
+      await joinChannel(workspaceId, channel.id, signal)
+      await refresh('', '', signal)
+    } catch (reason) {
+      if (signal.aborted) return
+      // 409 means another tab already joined; 404 means the channel went away.
+      if (
+        reason instanceof ChannelRequestError &&
+        [404, 409].includes(reason.status)
+      ) {
+        await refresh(
+          '',
+          reason.status === 404
+            ? 'This channel or your permissions changed. Review the updated channel list.'
+            : '',
+          signal,
+        )
+        return
+      }
+      if (accessError(reason)) return
+      setJoinError({
+        channelId: channel.id,
+        message: 'We could not join this channel. Please try again.',
+      })
+    } finally {
+      if (!signal.aborted) {
+        submitting.current = false
+        setPending(false)
+      }
+    }
+  }
 
   function open(
     mode: DialogState['mode'],
@@ -573,17 +628,30 @@ export function ChannelsPage({
                       open(action, trigger, selected)
                     }
                   />
-                  {Conversation && (
-                    <Conversation
-                      key={selected.id}
-                      workspaceId={workspaceId}
-                      channelId={selected.id}
-                      canPost={selected.can_post}
-                      checkingPermissions={permissionPending}
-                      announcement={selected.type === 'announcement'}
-                      permissionRevision={permissionRevision}
-                      onPostingDenied={() => void refresh()}
+                  {!selected.is_member ? (
+                    <ChannelJoinPrompt
+                      channel={selected}
+                      pending={pending}
+                      error={
+                        joinError?.channelId === selected.id
+                          ? joinError.message
+                          : ''
+                      }
+                      onJoin={() => void join(selected)}
                     />
+                  ) : (
+                    Conversation && (
+                      <Conversation
+                        key={selected.id}
+                        workspaceId={workspaceId}
+                        channelId={selected.id}
+                        canPost={selected.can_post}
+                        checkingPermissions={permissionPending}
+                        announcement={selected.type === 'announcement'}
+                        permissionRevision={permissionRevision}
+                        onPostingDenied={() => void refresh()}
+                      />
+                    )
                   )}
                 </>
               ) : (

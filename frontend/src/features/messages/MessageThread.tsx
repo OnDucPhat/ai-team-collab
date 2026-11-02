@@ -47,10 +47,12 @@ function mergeMessages(...groups: Message[][]) {
 }
 
 export function MessageThread(props: MessageThreadProps) {
+  const [attempt, setAttempt] = useState(0)
   return (
     <MessageConversation
-      key={`${props.workspaceId}:${props.channelId}`}
+      key={`${props.workspaceId}:${props.channelId}:${attempt}`}
       {...props}
+      onRetry={() => setAttempt((current) => current + 1)}
     />
   )
 }
@@ -63,7 +65,8 @@ function MessageConversation({
   announcement = false,
   permissionRevision = 0,
   onPostingDenied,
-}: MessageThreadProps) {
+  onRetry,
+}: MessageThreadProps & { onRetry: () => void }) {
   const [deniedRevision, setDeniedRevision] = useState<number | null>(null)
   const permission = useRef(permissionRevision)
   useLayoutEffect(() => {
@@ -236,7 +239,7 @@ function MessageConversation({
       setSending(false)
       setLoading(false)
       setError(
-        'This conversation is no longer available. Refresh channels or sign in again.',
+        'This conversation is no longer available. Refresh messages to try again, or sign in again.',
       )
     }
     refresh.current = async (older) => {
@@ -432,8 +435,8 @@ function MessageConversation({
         </p>
         <button
           type="button"
-          disabled={loading || unavailable}
-          onClick={() => void refresh.current()}
+          disabled={loading}
+          onClick={() => (unavailable ? onRetry() : void refresh.current())}
           className="min-h-11 text-sm font-semibold text-accent-text disabled:opacity-60"
         >
           Refresh messages

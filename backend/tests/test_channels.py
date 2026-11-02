@@ -1809,3 +1809,25 @@ def test_organization_preserves_topic_members_and_messages(channel_client):
         )
     assert client.get(f"{path}/members").json() == members
     assert client.get(f"{path}/messages").json()["items"][0]["id"] == sent.json()["id"]
+
+
+@requires_database
+def test_channel_responses_report_caller_membership_until_joined(channel_client):
+    client, app, ids, workspace_id = channel_client
+    general = make_channel(client, workspace_id, "general", "public")
+    channel_url = f"/workspaces/{workspace_id}/channels/{general['id']}"
+    assert client.get(channel_url).json()["is_member"] is True
+
+    # A public channel is listed to every workspace member, but only the creator
+    # starts as a member, so the others must be told they still need to join.
+    act_as(app, ids["carol"])
+    listed = client.get(f"/workspaces/{workspace_id}/channels").json()
+    assert [(c["name"], c["is_member"], c["can_post"]) for c in listed] == [
+        ("general", False, False)
+    ]
+    assert client.get(channel_url).json()["is_member"] is False
+
+    client.post(join_url(workspace_id, general["id"]), headers=ORIGIN)
+    listed = client.get(f"/workspaces/{workspace_id}/channels").json()
+    assert [(c["is_member"], c["can_post"]) for c in listed] == [(True, True)]
+    assert client.get(channel_url).json()["is_member"] is True
