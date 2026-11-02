@@ -36,6 +36,8 @@ type ChannelWorkspace = {
 export type ChannelsPageProps = {
   workspaceId: string
   channelId?: string
+  collapsed: ReadonlySet<string | null>
+  onToggleCategory: (category: string | null) => void
   loadWorkspace: (signal: AbortSignal) => Promise<ChannelWorkspace>
   Conversation?: ComponentType<{
     workspaceId: string
@@ -61,6 +63,8 @@ type DialogState = {
 export function ChannelsPage({
   workspaceId,
   channelId,
+  collapsed,
+  onToggleCategory,
   loadWorkspace,
   Switcher,
   Conversation,
@@ -81,9 +85,6 @@ export function ChannelsPage({
   const [connection, setConnection] = useState('Connecting')
   const [permissionRevision, setPermissionRevision] = useState(0)
   const [permissionPending, setPermissionPending] = useState(true)
-  const [collapsed, setCollapsed] = useState<Set<string | null>>(
-    () => new Set(),
-  )
   const organizationRequest = useRef<{
     controller: AbortController
     channelId: string
@@ -604,14 +605,7 @@ export function ChannelsPage({
                 channelId={channelId}
                 channels={channels}
                 collapsed={collapsed}
-                onToggle={(category) =>
-                  setCollapsed((previous) => {
-                    const next = new Set(previous)
-                    if (next.has(category)) next.delete(category)
-                    else next.add(category)
-                    return next
-                  })
-                }
+                onToggle={onToggleCategory}
               />
             </aside>
             <section

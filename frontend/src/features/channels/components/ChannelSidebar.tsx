@@ -26,6 +26,9 @@ export function ChannelSidebar({
     group.push(channel)
     groups.set(channel.category, group)
   }
+  const showChannel = (channel: Channel) =>
+    !collapsed.has(channel.category) || channel.id === channelId
+
   return (
     <nav aria-label="Channels" className="mt-5 space-y-3">
       {channels.length === 0 && (
@@ -55,10 +58,13 @@ export function ChannelSidebar({
           </button>
           <ul
             id={`${id}-${index}`}
-            hidden={collapsed.has(category)}
+            hidden={
+              collapsed.has(category) &&
+              !items.some((channel) => channel.id === channelId)
+            }
             className="space-y-1"
           >
-            {items.map((channel) => (
+            {items.filter(showChannel).map((channel) => (
               <li key={channel.id}>
                 <Link
                   to={channelsPath(workspaceId, channel.id)}
