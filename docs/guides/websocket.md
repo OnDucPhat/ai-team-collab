@@ -49,6 +49,7 @@ Server events:
 | `channel.list_changed` | `{workspace_id}`; refetch the workspace's visible active channels over REST |
 | `error` | `{code: "invalid_frame"}` or `{code: "channel_unavailable", channel_id}` |
 | `message.created`, `message.updated`, `message.deleted` | Server-owned message payload, with authoritative `channel_id` added by the manager |
+| `message.reactions_updated` | `{channel_id, message_id}`; reload that message's canonical reactions over REST |
 | `typing.started` | `{channel_id, user_id, display_name}`; another member is drafting in a joined room |
 | `typing.stopped` | `{channel_id, user_id}`; that member cleared or sent the draft |
 

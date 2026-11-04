@@ -31,9 +31,11 @@ Rejection has no message, broadcast or notification side effects. Responses reta
 `Cache-Control: no-store`.
 
 Reading history and joining message rooms still depend on membership, not posting
-authority. Reaction authorization must use that access contract rather than the
-posting guard. Reactions (US-4.4) are a separate dependency, absent from the
-Release A baseline; the Member-react acceptance criterion is not yet verified.
+authority. SCRUM-79 implements reaction authorization through that same access
+contract, independently of the posting guard. Its public/private announcement
+tests verify Member add/remove while root/reply sends remain forbidden. See
+[emoji reactions](emoji-reactions.md). Release B must still integrate the merged
+implementation and its final combined verification before its release gate clears.
 
 ## Browser behavior and permission changes
 

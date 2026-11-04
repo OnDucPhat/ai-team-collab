@@ -3,6 +3,7 @@
 from app.features.auth.models import PasswordResetToken, User
 from app.features.channels.models import Channel, ChannelMember
 from app.features.messages.models import Message
+from app.features.messages.reactions_models import MessageReaction
 from app.features.profile.models import UserAvatar
 from app.features.workspaces.invitation_models import Invitation
 from app.features.workspaces.models import Workspace, WorkspaceMember
@@ -13,6 +14,7 @@ __all__ = [
     "ChannelMember",
     "Invitation",
     "Message",
+    "MessageReaction",
     "PasswordResetToken",
     "User",
     "UserAvatar",

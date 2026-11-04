@@ -17,7 +17,13 @@ ChannelAccess = Callable[[UUID, UUID], bool]
 ChannelListAccess = Callable[[UUID, UUID, UUID], bool]
 MemberName = Callable[[UUID], str | None]
 MESSAGE_EVENTS = frozenset(
-    {"message.created", "message.updated", "message.deleted", "message.thread_updated"}
+    {
+        "message.created",
+        "message.updated",
+        "message.deleted",
+        "message.thread_updated",
+        "message.reactions_updated",
+    }
 )
 MAX_CONNECTIONS = 200
 MAX_USER_CONNECTIONS = 5

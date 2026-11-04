@@ -84,6 +84,7 @@ PY
 # Use the production image's transport dependency against the actual Caddy upgrade.
 docker run --rm -i --network container:qldapm-ci-proxy "$image" python - <<'PY'
 import json
+from uuid import uuid4
 
 import httpx
 from websockets.exceptions import ConnectionClosed, InvalidStatus
@@ -96,6 +97,18 @@ with httpx.Client(base_url=base) as client:
     })
     assert response.status_code == 200
     headers = {'Cookie': 'session=' + client.cookies['session']}
+    origin_headers = {'Origin': base}
+    workspace = client.get('/workspaces').json()[0]['id']
+    channels = f'/workspaces/{workspace}/channels'
+    response = client.post(channels, json={'name': 'Reaction smoke'}, headers=origin_headers)
+    assert response.status_code == 201
+    channel = response.json()['id']
+    messages = f'{channels}/{channel}/messages'
+    response = client.post(messages, json={
+        'content': 'React through Caddy', 'client_request_id': str(uuid4()),
+    }, headers=origin_headers)
+    assert response.status_code == 201
+    message = response.json()['id']
     for origin in [None, 'https://foreign.example']:
         try:
             with connect('ws://127.0.0.1:8080/ws', origin=origin,
@@ -103,12 +116,31 @@ with httpx.Client(base_url=base) as client:
                 raise AssertionError('Untrusted WebSocket origin accepted')
         except InvalidStatus as error:
             assert error.response.status_code == 403
-    for _ in range(2):
+    for attempt in range(2):
         with connect('ws://127.0.0.1:8080/ws', origin=base,
                      additional_headers=headers, proxy=None) as socket:
             assert json.loads(socket.recv(timeout=5))['type'] == 'connection.ready'
             socket.send(json.dumps({'type': 'ping', 'payload': {}}))
             assert json.loads(socket.recv(timeout=5))['type'] == 'pong'
+            socket.send(json.dumps({'type': 'channel.join', 'payload': {'channel_id': channel}}))
+            assert json.loads(socket.recv(timeout=5))['type'] == 'channel.joined'
+            response = client.put(f'{messages}/{message}/reactions', json={
+                'emoji': '\U0001f44d', 'active': attempt == 0,
+            }, headers=origin_headers)
+            assert response.status_code == 200
+            assert json.loads(socket.recv(timeout=5)) == {
+                'type': 'message.reactions_updated',
+                'payload': {'channel_id': channel, 'message_id': message},
+            }
+            snapshot = client.get(messages + '/reactions', params={'message_ids': message})
+            assert snapshot.status_code == 200
+            assert snapshot.json()['items'] == [response.json()]
+            if attempt == 0:
+                assert response.json()['reactions'] == [
+                    {'emoji': '\U0001f44d', 'count': 1, 'reacted_by_me': True},
+                ]
+            else:
+                assert response.json()['reactions'] == []
     with connect('ws://127.0.0.1:8080/ws', origin=base,
                  additional_headers=headers, proxy=None) as socket:
         socket.recv(timeout=5)
@@ -119,5 +151,5 @@ with httpx.Client(base_url=base) as client:
             raise AssertionError('Revoked WebSocket session accepted')
         except ConnectionClosed as error:
             assert error.rcvd.code == 4401
-print('WebSocket production proxy smoke passed: cookie, origin, reconnect, revocation.')
+print('WebSocket production proxy smoke passed: cookie, origin, reconnect, reactions, revocation.')
 PY

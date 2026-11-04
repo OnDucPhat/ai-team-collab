@@ -64,6 +64,17 @@ Read [AGENTS.md](AGENTS.md) before you change the frontend. It lists the fronten
 rules for structure, styling, tests, and Git workflow, for people and for AI coding
 agents.
 
+## Emoji reactions (SCRUM-79)
+
+Root messages, replies and search results share live emoji counts and the viewer's
+selected reactions. Open **Add reaction** for the full searchable picker, select
+an emoji again to remove it, or use **View reactions** to inspect who reacted.
+Announcement readers retain reaction access when posting is disabled. Writes use
+idempotent desired states and safe retry after an uncertain response. Migration
+`a79e0044c001` adds the backend-only reactions table; application rollback retains
+it. The production smoke now checks reactions through Caddy as well as WebSocket
+reconnect and revocation. See [the API, recovery and rollback guide](docs/guides/emoji-reactions.md).
+
 ## Frontend
 
 The React frontend lives in `frontend/`. It needs Node.js 22.22.2 or later on the
