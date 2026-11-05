@@ -37,12 +37,21 @@ standalone components, multiple emoji and ordinary text are rejected. Equivalent
 qualified/unqualified forms such as `❤` and `❤️` share the fully qualified key.
 Skin tones remain distinct reactions. The backend owns validation and
 normalization through the `emoji` package; the frontend shares no backend code.
+The backend pins `emoji==2.16.0` so deployments keep the same canonicalization
+dataset. A version change needs explicit review of qualified/unqualified aliases
+and persisted emoji keys before changing the pin; a dependency update must not
+silently split existing reaction counts.
 
 Snapshots include messages with no reactions and aggregate all requested messages
 in a bounded query set. All IDs must belong to the authorized channel. People are
 ordered by user UUID, with the last returned ID as the next cursor. Names reflect
-current profiles. Leaving/removal does not remove a person's historical reaction
-or grant them further read/write access.
+current profiles. Leaving/removal does not remove a person's historical reaction.
+Their reaction still contributes to counts, and their user ID and current display
+name remain in **View reactions** for authorized channel readers. This preserves
+the message's reaction history. The former member loses read/react access until
+they regain the required memberships; appearing in that historical list grants
+no access. Public and private channel regressions verify both the retained name
+and the former member's rejected requests.
 
 ## Realtime and browser recovery
 
