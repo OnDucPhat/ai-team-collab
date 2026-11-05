@@ -1,6 +1,7 @@
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/cn'
 import { MessageAuthor } from './MessageAuthor'
+import { MessageReactions } from './MessageReactions'
 import type { Message } from './messagesApi'
 
 export type MessageItemProps = {
@@ -58,6 +59,7 @@ export function MessageItem({ message, onReply, selected }: MessageItemProps) {
       <p className="mt-2 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap">
         {renderContent(message.content, message.highlights)}
       </p>
+      <MessageReactions messageId={message.id} />
       {onReply && (
         <button
           type="button"

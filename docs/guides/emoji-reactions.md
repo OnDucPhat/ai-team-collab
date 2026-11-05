@@ -1,0 +1,103 @@
+# Emoji reactions (SCRUM-79 / US-4.4)
+
+Channel members can react to root messages and thread replies, including in
+announcement channels where they cannot post. A person may use several different
+emoji, with one reaction per emoji. Selecting an existing own reaction removes it.
+Counts and the current viewer's selected state appear beside each emoji. Hover or
+focus shows who reacted; **View reactions** opens a keyboard-accessible, paginated
+people dialog on every screen size.
+
+The full searchable/category picker is loaded on demand. It uses native glyphs,
+the system light/dark preference, and Unicode Emoji 16.0, including supported skin
+tones, flags and ZWJ sequences. Native rendering depends on the operating system;
+the picker filters unsupported glyphs. No emoji image CDN is used.
+
+## HTTP contract
+
+All paths below share the prefix
+`/workspaces/{workspace_id}/channels/{channel_id}/messages`.
+Every request verifies the current session and both workspace and channel
+membership, including public channels and privileged workspace roles. Archived,
+foreign and inaccessible resources return 404. Missing/expired identity returns
+401. Writes require the existing same-origin Origin check. Responses are no-store.
+Announcement `can_post` is deliberately separate from reaction permission.
+
+| Method and suffix | Request | Response |
+| --- | --- | --- |
+| `GET /reactions` | Repeated `message_ids` UUID query parameters, 1–100 IDs | `{items: [{message_id, reactions: [{emoji, count, reacted_by_me}]}]}` |
+| `PUT /{message_id}/reactions` | `{emoji: string, active: boolean}` | `{message_id, reactions: [{emoji, count, reacted_by_me}]}` |
+| `GET /{message_id}/reactions/users` | Required `emoji`; optional UUID `after`, `limit` 1–100 (default 50) | `{items: [{user_id, display_name}], next_after: UUID \| null}` |
+
+PUT sets the desired state rather than blindly toggling: repeating `active: true`
+or `active: false` is safe after a lost response or a concurrent identical request.
+Only the authenticated user can change their reactions. Body fields beyond
+`emoji`/`active` and non-boolean active values are rejected with 422. Emoji must be
+one recognized sequence of at most 32 Unicode code points, version 16.0 or below;
+standalone components, multiple emoji and ordinary text are rejected. Equivalent
+qualified/unqualified forms such as `❤` and `❤️` share the fully qualified key.
+Skin tones remain distinct reactions. The backend owns validation and
+normalization through the `emoji` package; the frontend shares no backend code.
+
+Snapshots include messages with no reactions and aggregate all requested messages
+in a bounded query set. All IDs must belong to the authorized channel. People are
+ordered by user UUID, with the last returned ID as the next cursor. Names reflect
+current profiles. Leaving/removal does not remove a person's historical reaction
+or grant them further read/write access.
+
+## Realtime and browser recovery
+
+After a changed transaction commits, the server publishes:
+
+```json
+{"type":"message.reactions_updated","payload":{"channel_id":"<uuid>","message_id":"<uuid>"}}
+```
+
+No count, profile, viewer-specific flag or browser-supplied identity is broadcast.
+The existing manager rechecks session and membership before every delivery.
+Clients cannot publish this event. A no-op PUT emits nothing; notification failure
+does not undo a committed change.
+
+A conversation-scoped cache is shared by timeline, search results and replies.
+Mounted message IDs are deduplicated and fetched in batches of at most 100. Events
+invalidate the named snapshot, so repeated or reversed events cannot apply stale
+counts. Request generations discard older snapshots. Focus, room acknowledgement
+and reconnect reload mounted snapshots; remounting a message also reloads it.
+This retains the transport's best-effort delivery/recovery contract.
+
+Writes are serialized per message with an optimistic overlay. An uncertain write
+offers **Retry reaction** with the same desired state. Pending/stale requests are
+aborted or ignored on channel changes, unmount and access loss, and protected
+content is cleared after membership/session revocation. The existing room client
+is reused; no additional socket is opened.
+
+Escape closes the picker/people dialog before the replies panel. Native modal
+focus containment and trigger restoration keep keyboard navigation usable, and
+the selected reaction exposes `aria-pressed` independently of its color.
+
+## Migration and application rollback
+
+Revision `a79e0044c001` follows `4b5e89fafe4a`. It adds only
+`message_reactions`, with primary key `(message_id, user_id, emoji)`, cascading
+message/user foreign keys and a length constraint. RLS is enabled with no client
+policies. No existing table, column, default or HTTP response is changed.
+Authorization and mutation use the existing workspace → membership → channel lock
+order, serializing reaction writes with membership changes and archive operations.
+
+Legacy apps ignore this additional table and continue using their existing message
+and channel contracts. Application rollback leaves the expanded schema and
+reaction rows in place. An explicit Alembic downgrade drops reactions and is only
+for disposable test data or a separately reviewed maintenance plan.
+
+The migration PR must attach actual source/commit compatibility results on
+disposable PostgreSQL 17 for the serving and rollback apps. Public `/release.json`
+identifies the serving commit; deployment history alone does not prove the VPS's
+retained rollback target. Verify `/opt/qldapm/previous.json` through an authorized
+administrator before treating the exact retained-app release gate as satisfied.
+Never run migration/rollback tests on Supabase.
+
+Regression coverage includes concurrent and repeated writes, Unicode sequences,
+root/reply and announcement access, membership revocation at HTTP/socket delivery,
+origin/identity rejection, pagination, notification failure, RLS, uniqueness,
+cascades and metadata/migration agreement. The production image/Caddy smoke also
+checks add/remove, canonical snapshots and room invalidation using the installed
+runtime dependency.

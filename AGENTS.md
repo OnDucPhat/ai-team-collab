@@ -178,6 +178,8 @@ frontend/src/
   proxy tests. `bash deployment/tests/smoke.sh IMAGE` also checks WebSockets through
   the production Caddy proxy using the image's installed transport dependency.
   The smoke services use a private Docker bridge, with loopback-only published ports.
+  The production smoke also adds/removes a reaction over HTTP, verifies its room
+  invalidation through Caddy, and reloads the canonical reaction snapshot.
 
 ## Code style
 

@@ -9,7 +9,14 @@ from starlette.concurrency import run_in_threadpool
 from app.core.csrf import require_same_origin
 from app.core.identity import get_current_user
 from app.features.channels.router import ChannelRoute, CurrentUser, DatabaseSession
-from app.features.messages import service
+from app.features.messages import reactions_service, service
+from app.features.messages.reactions_schemas import (
+    ReactionEmoji,
+    ReactionPage,
+    ReactionSnapshot,
+    ReactorPage,
+    SetReactionRequest,
+)
 from app.features.messages.schemas import (
     MessagePage,
     MessageResponse,
@@ -25,6 +32,68 @@ router = APIRouter(
     route_class=ChannelRoute,
     dependencies=[Depends(get_current_user)],
 )
+
+
+@router.get("/reactions", response_model=ReactionPage)
+def list_reactions(
+    workspace_id: UUID,
+    channel_id: UUID,
+    user: CurrentUser,
+    session: DatabaseSession,
+    message_ids: Annotated[list[UUID], Query(min_length=1, max_length=100)],
+) -> ReactionPage:
+    return reactions_service.list_reactions(
+        session, workspace_id, channel_id, user.id, message_ids
+    )
+
+
+@router.put(
+    "/{message_id}/reactions",
+    response_model=ReactionSnapshot,
+    dependencies=[Depends(require_same_origin)],
+)
+async def set_reaction(
+    workspace_id: UUID,
+    channel_id: UUID,
+    message_id: UUID,
+    body: SetReactionRequest,
+    user: CurrentUser,
+    session: DatabaseSession,
+    request: Request,
+) -> ReactionSnapshot:
+    result, changed = await run_in_threadpool(
+        reactions_service.set_reaction,
+        session,
+        workspace_id,
+        channel_id,
+        user.id,
+        message_id,
+        body,
+    )
+    if changed:
+        try:
+            await request.app.state.realtime.broadcast(
+                channel_id, "message.reactions_updated", {"message_id": str(message_id)}
+            )
+        except Exception:
+            logger.exception("Reaction notification failed after commit.")
+    return result
+
+
+@router.get("/{message_id}/reactions/users", response_model=ReactorPage)
+def list_reactors(
+    workspace_id: UUID,
+    channel_id: UUID,
+    message_id: UUID,
+    user: CurrentUser,
+    session: DatabaseSession,
+    emoji: ReactionEmoji,
+    after: UUID | None = None,
+    limit: Annotated[int, Query(ge=1, le=100)] = 50,
+) -> ReactorPage:
+    return reactions_service.list_reactors(
+        session, workspace_id, channel_id, user.id, message_id, emoji, after, limit
+    )
 
 
 @router.get("", response_model=MessagePage)

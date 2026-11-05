@@ -12,6 +12,8 @@ import { MessageComposer } from './MessageComposer'
 import { TypingIndicator } from './TypingIndicator'
 import { useTypingMembers, useTypingSignal } from './typing'
 import { RealtimeClient } from '@/lib/realtime'
+import { ReactionsContext } from './reactionsContext'
+import { ReactionsStore } from './reactionsStore'
 import {
   findMessages,
   isMessage,
@@ -101,6 +103,11 @@ function MessageConversation({
   const lifecycle = useRef<AbortController | null>(null)
   const refresh = useRef<(older?: string) => Promise<void>>(async () => {})
   const revoke = useRef<() => void>(() => {})
+  const [reactions] = useState(() => new ReactionsStore(workspaceId, channelId))
+  useEffect(() => {
+    reactions.start(() => revoke.current())
+    return () => reactions.dispose()
+  }, [reactions])
   const incoming = useRef<Message[]>([])
   const pending = useRef(false)
   const retry = useRef<{ content: string; id: string } | null>(null)
@@ -145,6 +152,13 @@ function MessageConversation({
           event.payload.channel_id !== channelId
         )
           return
+        if (
+          event.type === 'message.reactions_updated' &&
+          typeof event.payload.message_id === 'string'
+        ) {
+          reactions.invalidate(event.payload.message_id)
+          return
+        }
         if (
           event.type === 'typing.started' &&
           typeof event.payload.user_id === 'string' &&
@@ -209,6 +223,7 @@ function MessageConversation({
             mergeMessages(current, [event.payload as Message]),
           )
         } else if (event.type === 'channel.joined') {
+          reactions.invalidate()
           setThreadRevision((current) => current + 1)
           // Fetch after the join acknowledgement so messages cannot fall into a
           // gap between the initial HTTP snapshot and room subscription.
@@ -224,6 +239,7 @@ function MessageConversation({
     })
     realtimeClient.current = client
     revoke.current = () => {
+      reactions.dispose()
       revoked = true
       typingClear()
       request?.abort()
@@ -321,6 +337,7 @@ function MessageConversation({
     client.setChannel(channelId)
     client.start()
     const focus = () => {
+      reactions.invalidate()
       if (document.visibilityState === 'visible') void refresh.current()
     }
     window.addEventListener('focus', focus)
@@ -331,7 +348,14 @@ function MessageConversation({
       realtimeClient.current = null
       window.removeEventListener('focus', focus)
     }
-  }, [workspaceId, channelId, typingStarted, typingStopped, typingClear])
+  }, [
+    workspaceId,
+    channelId,
+    typingStarted,
+    typingStopped,
+    typingClear,
+    reactions,
+  ])
 
   useLayoutEffect(() => {
     if (focusSelection.current && selection.current && timeline.current) {
@@ -420,161 +444,165 @@ function MessageConversation({
   }
 
   return (
-    <section
-      aria-label="Conversation"
-      className="mt-8 border-t border-line pt-6"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <h3 className="font-semibold">Messages</h3>
-        <p
-          role="status"
-          aria-label="Message connection"
-          className="text-xs text-muted"
-        >
-          {unavailable ? 'Unavailable' : status}
-        </p>
-        <button
-          type="button"
-          disabled={loading}
-          onClick={() => (unavailable ? onRetry() : void refresh.current())}
-          className="min-h-11 text-sm font-semibold text-accent-text disabled:opacity-60"
-        >
-          Refresh messages
-        </button>
-      </div>
-      {!unavailable && (
-        <MessageSearch
-          workspaceId={workspaceId}
-          channelId={channelId}
-          onOpen={(message) => navigate.current(message)}
-          onRevoke={() => revoke.current()}
-          members={[
-            ...new Map(
-              messages.map((message) => [
-                message.author_id,
-                message.author_name,
-              ]),
-            ),
-          ].map(([user_id, display_name]) => ({ user_id, display_name }))}
-        />
-      )}
-      {selected && (
-        <div className="my-3 flex flex-wrap items-center gap-3 text-sm">
-          <p>Viewing a search result in context.</p>
+    <ReactionsContext.Provider value={unavailable ? null : reactions}>
+      <section
+        aria-label="Conversation"
+        className="mt-8 border-t border-line pt-6"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="font-semibold">Messages</h3>
+          <p
+            role="status"
+            aria-label="Message connection"
+            className="text-xs text-muted"
+          >
+            {unavailable ? 'Unavailable' : status}
+          </p>
           <button
             type="button"
-            className="min-h-11 font-semibold text-accent-text"
-            onClick={() => {
-              selection.current = null
-              setSelected(null)
-              setParent(null)
-              focusSelection.current = false
-              followLatest.current = true
-              void refresh.current()
-            }}
+            disabled={loading}
+            onClick={() => (unavailable ? onRetry() : void refresh.current())}
+            className="min-h-11 text-sm font-semibold text-accent-text disabled:opacity-60"
           >
-            Back to latest messages
+            Refresh messages
           </button>
         </div>
-      )}
-      {error && (
-        <p role="alert" className="my-3 text-sm text-ink">
-          {error}
-        </p>
-      )}
-      {before && (
-        <button
-          type="button"
-          disabled={loading || unavailable}
-          onClick={() => {
-            followLatest.current = false
-            void refresh.current(before)
-          }}
-          className="min-h-11 text-sm font-semibold text-accent-text disabled:opacity-60"
-        >
-          Load older messages
-        </button>
-      )}
-      {loading && (
-        <p role="status" className="py-3 text-sm text-muted">
-          Loading messages…
-        </p>
-      )}
-      <div
-        ref={timeline}
-        role="log"
-        aria-label="Messages"
-        aria-live="polite"
-        onScroll={() => {
-          const box = timeline.current
-          if (box) {
-            followLatest.current =
-              !selection.current &&
-              !(before && box.scrollTop < 80) &&
-              box.scrollHeight - box.scrollTop - box.clientHeight < 80
-            if (box.scrollTop < 80 && before && !loading && !unavailable)
+        {!unavailable && (
+          <MessageSearch
+            workspaceId={workspaceId}
+            channelId={channelId}
+            onOpen={(message) => navigate.current(message)}
+            onRevoke={() => revoke.current()}
+            members={[
+              ...new Map(
+                messages.map((message) => [
+                  message.author_id,
+                  message.author_name,
+                ]),
+              ),
+            ].map(([user_id, display_name]) => ({ user_id, display_name }))}
+          />
+        )}
+        {selected && (
+          <div className="my-3 flex flex-wrap items-center gap-3 text-sm">
+            <p>Viewing a search result in context.</p>
+            <button
+              type="button"
+              className="min-h-11 font-semibold text-accent-text"
+              onClick={() => {
+                selection.current = null
+                setSelected(null)
+                setParent(null)
+                focusSelection.current = false
+                followLatest.current = true
+                void refresh.current()
+              }}
+            >
+              Back to latest messages
+            </button>
+          </div>
+        )}
+        {error && (
+          <p role="alert" className="my-3 text-sm text-ink">
+            {error}
+          </p>
+        )}
+        {before && (
+          <button
+            type="button"
+            disabled={loading || unavailable}
+            onClick={() => {
+              followLatest.current = false
               void refresh.current(before)
-          }
-        }}
-        className="max-h-96 space-y-5 overflow-y-auto py-4 [overflow-anchor:none]"
-      >
-        {messages.map((message) => (
-          <MessageItem
-            key={message.id}
-            message={message}
-            selected={selected?.id === message.id}
-            onReply={(trigger) => {
-              replyTrigger.current = trigger
-              setParent(message)
+            }}
+            className="min-h-11 text-sm font-semibold text-accent-text disabled:opacity-60"
+          >
+            Load older messages
+          </button>
+        )}
+        {loading && (
+          <p role="status" className="py-3 text-sm text-muted">
+            Loading messages…
+          </p>
+        )}
+        <div
+          ref={timeline}
+          role="log"
+          aria-label="Messages"
+          aria-live="polite"
+          onScroll={() => {
+            const box = timeline.current
+            if (box) {
+              followLatest.current =
+                !selection.current &&
+                !(before && box.scrollTop < 80) &&
+                box.scrollHeight - box.scrollTop - box.clientHeight < 80
+              if (box.scrollTop < 80 && before && !loading && !unavailable)
+                void refresh.current(before)
+            }
+          }}
+          className="max-h-96 space-y-5 overflow-y-auto py-4 [overflow-anchor:none]"
+        >
+          {messages.map((message) => (
+            <MessageItem
+              key={message.id}
+              message={message}
+              selected={selected?.id === message.id}
+              onReply={(trigger) => {
+                replyTrigger.current = trigger
+                setParent(message)
+              }}
+            />
+          ))}
+        </div>
+        {parent && !unavailable && (
+          <ReplyPanel
+            canPost={canSend}
+            postingReason={postingReason}
+            onPostingDenied={postingDenied}
+            key={`${workspaceId}:${channelId}:${parent.id}`}
+            workspaceId={workspaceId}
+            channelId={channelId}
+            parent={parent}
+            revision={threadRevision}
+            targetId={
+              selected?.parent_message_id === parent.id
+                ? selected.id
+                : undefined
+            }
+            onRevoke={() => revoke.current()}
+            onClose={() => {
+              setParent(null)
+              replyTrigger.current?.focus()
+            }}
+            onParent={(update) => {
+              setMessages((current) =>
+                current.map((item) => (item.id === update.id ? update : item)),
+              )
+              setParent((current) =>
+                current?.id === update.id ? update : current,
+              )
             }}
           />
-        ))}
-      </div>
-      {parent && !unavailable && (
-        <ReplyPanel
+        )}
+        {!loading && !unavailable && messages.length === 0 && (
+          <p className="py-5 text-sm text-muted">
+            No messages yet. Start the conversation.
+          </p>
+        )}
+        {!unavailable && <TypingIndicator names={typing.names} />}
+        <MessageComposer
+          kind="Message"
+          draft={draft}
+          sending={sending}
+          unavailable={unavailable}
           canPost={canSend}
           postingReason={postingReason}
-          onPostingDenied={postingDenied}
-          key={`${workspaceId}:${channelId}:${parent.id}`}
-          workspaceId={workspaceId}
-          channelId={channelId}
-          parent={parent}
-          revision={threadRevision}
-          targetId={
-            selected?.parent_message_id === parent.id ? selected.id : undefined
-          }
-          onRevoke={() => revoke.current()}
-          onClose={() => {
-            setParent(null)
-            replyTrigger.current?.focus()
-          }}
-          onParent={(update) => {
-            setMessages((current) =>
-              current.map((item) => (item.id === update.id ? update : item)),
-            )
-            setParent((current) =>
-              current?.id === update.id ? update : current,
-            )
-          }}
+          inputRef={composer}
+          onDraft={setDraft}
+          onSend={() => void send()}
         />
-      )}
-      {!loading && !unavailable && messages.length === 0 && (
-        <p className="py-5 text-sm text-muted">
-          No messages yet. Start the conversation.
-        </p>
-      )}
-      {!unavailable && <TypingIndicator names={typing.names} />}
-      <MessageComposer
-        kind="Message"
-        draft={draft}
-        sending={sending}
-        unavailable={unavailable}
-        canPost={canSend}
-        postingReason={postingReason}
-        inputRef={composer}
-        onDraft={setDraft}
-        onSend={() => void send()}
-      />
-    </section>
+      </section>
+    </ReactionsContext.Provider>
   )
 }

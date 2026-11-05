@@ -5,6 +5,11 @@ import type { RealtimeOptions } from '@/lib/realtime'
 import { MessageThread } from './MessageThread'
 
 let realtime: RealtimeOptions
+vi.mock('./reactionsApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./reactionsApi')>()),
+  listReactions: async (_workspace: string, _channel: string, ids: string[]) =>
+    ids.map((message_id) => ({ message_id, reactions: [] })),
+}))
 const stop = vi.fn()
 vi.mock('@/lib/realtime', () => ({
   RealtimeClient: class {

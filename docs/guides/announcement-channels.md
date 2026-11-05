@@ -34,9 +34,11 @@ Rejection has no message, broadcast or notification side effects. Responses reta
 `Cache-Control: no-store`.
 
 Reading history and joining message rooms still depend on membership, not posting
-authority. Reaction authorization must use that access contract rather than the
-posting guard. Reactions (US-4.4) are a separate dependency, absent from the
-Release B baseline; the Member-react acceptance criterion is not yet verified.
+authority. SCRUM-79 implements reaction authorization through that same access
+contract, independently of the posting guard. Release B integrates the merged
+implementation; public/private announcement regressions exercise Member
+add/remove on channels created through B's real API while root/reply sends remain
+forbidden. See [emoji reactions](emoji-reactions.md).
 
 ## Browser behavior and permission changes
 
@@ -77,7 +79,8 @@ let Members post to an announcement. Therefore:
    Create B's branch from develop only after A merges. Before B is released,
    record sanitized current/previous VPS commit metadata with the Tech Lead and
    prove that the serving app and the exact rollback artifact support enforcement.
-   Release B itself adds no migration; revision `4b5e89fafe4a` remains the head.
+   Release B itself adds no migration. Its merged SCRUM-79 dependency adds
+   revision `a79e0044c001` after `4b5e89fafe4a`; the combined graph has one head.
 3. On disposable PostgreSQL 17, run those exact backend versions against the
    expanded schema. For A, verify legacy text reads/writes and failed announcement
    creation with no data changes. For B, verify B-created announcement data with
@@ -100,6 +103,6 @@ the PR before its applicable release gate is considered met. See
 [the deployment runbook](vps-deployment.md#activation-and-rollback).
 
 PR #43 currently proposes a separate `0011` migration descending from `0010`.
-Recheck the merged graph before either PR lands. Keep one Alembic head and adapt
+Its unpublished revision must follow merged head `a79e0044c001` before integration. Keep one Alembic head and adapt
 only unpublished migrations; do not modify deployed revisions or import unmerged
 application code to resolve this dependency.

@@ -1,5 +1,15 @@
 # Backend
 
+## Emoji reactions (SCRUM-79)
+
+Run `alembic upgrade head` to add revision `a79e0044c001` after `4b5e89fafe4a`.
+The new RLS-protected table stores one `(message_id, user_id, emoji)` row per
+reaction. Batch snapshots, idempotent PUT state changes and paginated people lists
+use current channel membership independently of announcement posting authority.
+Native Unicode emoji are validated/canonicalized on the server. Changed commits
+publish only a message-ID invalidation through the existing authorized rooms.
+See [the reaction contract and rollback requirements](../docs/guides/emoji-reactions.md).
+
 ## WebSocket transport
 
 `/ws` provides authenticated, same-origin native WebSockets using the existing
