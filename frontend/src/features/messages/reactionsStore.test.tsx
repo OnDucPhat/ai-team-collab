@@ -22,6 +22,57 @@ afterEach(() => {
   fetchMock.mockReset()
 })
 
+it('explains a cap without treating a rejected write as uncertain', async () => {
+  store.watch('m1')
+  await waitFor(() => expect(store.get('m1').loading).toBe(false))
+  fetchMock.mockResolvedValueOnce(
+    Response.json(
+      { detail: { code: 'reaction_limit_reached', limit: 20 } },
+      { status: 409 },
+    ),
+  )
+  await store.set('m1', '👍', true)
+  expect(store.get('m1').error).toContain('20')
+  expect(store.get('m1').error).toContain('Remove')
+  expect(store.get('m1').retry).toBeUndefined()
+  expect(store.get('m1').reactions).toEqual([])
+})
+
+it('blocks additions during Retry-After but permits removals and later recovery', async () => {
+  store.watch('m1')
+  await waitFor(() => expect(store.get('m1').loading).toBe(false))
+  fetchMock.mockResolvedValueOnce(
+    Response.json(
+      { detail: { code: 'reaction_rate_limited' } },
+      { status: 429, headers: { 'Retry-After': '10' } },
+    ),
+  )
+  await store.set('m1', '👍', true)
+  expect(store.get('m1').error).toContain('10 seconds')
+  const until = store.get('m1').addBlockedUntil
+  expect(until).toBeGreaterThan(Date.now())
+  fetchMock.mockClear()
+  await store.set('m1', '🎉', true)
+  expect(
+    fetchMock.mock.calls.filter(([, init]) => init.method === 'PUT'),
+  ).toHaveLength(0)
+  fetchMock.mockImplementation(async (_url, init) =>
+    init.method === 'PUT'
+      ? Response.json({ message_id: 'm1', reactions: [] })
+      : Response.json({ items: [{ message_id: 'm1', reactions: [] }] }),
+  )
+  await store.set('m1', '👍', false)
+  expect(
+    fetchMock.mock.calls.filter(([, init]) => init.method === 'PUT'),
+  ).toHaveLength(1)
+  const now = vi.spyOn(Date, 'now').mockReturnValue(until + 1)
+  await store.set('m1', '🎉', true)
+  expect(
+    fetchMock.mock.calls.filter(([, init]) => init.method === 'PUT'),
+  ).toHaveLength(2)
+  now.mockRestore()
+})
+
 it('batches mounted messages into requests of at most 100 IDs', async () => {
   const remove = Array.from({ length: 205 }, (_, i) => store.watch(`m${i}`))
   await waitFor(() => expect(store.get('m204').loading).toBe(false))

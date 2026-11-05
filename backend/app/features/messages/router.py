@@ -69,6 +69,7 @@ async def set_reaction(
         user.id,
         message_id,
         body,
+        request.app.state.reaction_limiter,
     )
     if changed:
         try:

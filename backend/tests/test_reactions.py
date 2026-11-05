@@ -227,7 +227,7 @@ def test_concurrent_sets_never_duplicate_or_lose_reactions(channel_client):
     from app.features.messages.reactions_schemas import SetReactionRequest
     from app.features.messages.reactions_service import set_reaction
 
-    client, _, ids, workspace, channel, base, message = setup_message(channel_client)
+    client, app, ids, workspace, channel, base, message = setup_message(channel_client)
     for actor in ("bob", "carol"):
         client.post(
             f"/workspaces/{workspace}/channels/{channel['id']}/members",
@@ -247,6 +247,7 @@ def test_concurrent_sets_never_duplicate_or_lose_reactions(channel_client):
                 ids[actor],
                 uuid.UUID(message["id"]),
                 SetReactionRequest(emoji="👍", active=True),
+                app.state.reaction_limiter,
             )
 
     with ThreadPoolExecutor(max_workers=len(actors)) as pool:

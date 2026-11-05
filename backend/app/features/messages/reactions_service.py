@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from app.features.auth.models import User
 from app.features.channels.service import require_channel, transaction
 from app.features.messages.models import Message
+from app.features.messages.reactions_limits import REACTION_LIMIT, ReactionLimiter
 from app.features.messages.reactions_models import MessageReaction
 from app.features.messages.reactions_schemas import (
     ReactionPage,
@@ -80,37 +81,68 @@ def set_reaction(
     user_id: UUID,
     message_id: UUID,
     body: SetReactionRequest,
+    limiter: ReactionLimiter,
 ) -> tuple[ReactionSnapshot, bool]:
-    with transaction(session):
-        # Use read access: announcement readers may react without posting authority.
-        require_channel(
-            session, workspace_id, channel_id, user_id, require_membership=True
-        )
-        require_messages(session, channel_id, [message_id])
-        if body.active:
-            changed = (
-                session.scalar(
-                    insert(MessageReaction)
-                    .values(message_id=message_id, user_id=user_id, emoji=body.emoji)
-                    .on_conflict_do_nothing()
-                    .returning(MessageReaction.message_id)
-                )
-                is not None
+    reservation = None
+    try:
+        with transaction(session):
+            # Use read access: announcement readers may react without posting authority.
+            require_channel(
+                session, workspace_id, channel_id, user_id, require_membership=True
             )
-        else:
-            changed = (
-                session.scalar(
-                    delete(MessageReaction)
+            require_messages(session, channel_id, [message_id])
+            existing = session.scalar(
+                select(MessageReaction).where(
+                    MessageReaction.message_id == message_id,
+                    MessageReaction.user_id == user_id,
+                    MessageReaction.emoji == body.emoji,
+                )
+            )
+            if bool(existing) == body.active:
+                return snapshots(session, user_id, [message_id]).items[0], False
+            if body.active:
+                count = session.scalar(
+                    select(func.count())
+                    .select_from(MessageReaction)
                     .where(
                         MessageReaction.message_id == message_id,
                         MessageReaction.user_id == user_id,
-                        MessageReaction.emoji == body.emoji,
                     )
-                    .returning(MessageReaction.message_id)
                 )
-                is not None
-            )
-        return snapshots(session, user_id, [message_id]).items[0], changed
+                if count >= REACTION_LIMIT:
+                    raise HTTPException(
+                        409, {"code": "reaction_limit_reached", "limit": REACTION_LIMIT}
+                    )
+                reservation = limiter.reserve(user_id, message_id)
+                changed = (
+                    session.scalar(
+                        insert(MessageReaction)
+                        .values(
+                            message_id=message_id, user_id=user_id, emoji=body.emoji
+                        )
+                        .on_conflict_do_nothing()
+                        .returning(MessageReaction.message_id)
+                    )
+                    is not None
+                )
+            else:
+                changed = (
+                    session.scalar(
+                        delete(MessageReaction)
+                        .where(
+                            MessageReaction.message_id == message_id,
+                            MessageReaction.user_id == user_id,
+                            MessageReaction.emoji == body.emoji,
+                        )
+                        .returning(MessageReaction.message_id)
+                    )
+                    is not None
+                )
+            return snapshots(session, user_id, [message_id]).items[0], changed
+    except Exception:
+        if reservation is not None:
+            limiter.release(user_id, message_id, reservation)
+        raise
 
 
 def list_reactors(

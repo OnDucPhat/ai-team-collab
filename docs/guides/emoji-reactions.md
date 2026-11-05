@@ -38,6 +38,33 @@ qualified/unqualified forms such as `❤` and `❤️` share the fully qualified
 Skin tones remain distinct reactions. The backend owns validation and
 normalization through the `emoji` package; the frontend shares no backend code.
 
+### Volume and admission limits
+
+Each person may keep at most **20 distinct canonical emoji on each message**.
+Adding a new emoji at that cap returns HTTP 409 with
+`{"detail":{"code":"reaction_limit_reached","limit":20}}`. Existing rows,
+including any historical set above 20, are retained. Remove reactions to make
+room for new ones. Root messages and replies have independent quotas.
+
+At most **10 new additions per person/message in a sliding 10-second window**
+are admitted. HTTP 429 has `detail.code = "reaction_rate_limited"` and an integer
+`Retry-After` header in seconds. The browser rolls back its optimistic overlay,
+reloads the canonical snapshot, explains the rejection and blocks additions for
+that period; removal remains available. Unchanged desired-state retries and
+removals consume no admission slots and remain allowed at either limit. Access
+and message existence are checked before either quota, using the existing lock
+order. Rejected writes change no rows and publish no event; failed transactions
+release their reserved slot.
+
+The limiter is thread-safe application state in the single API process. Expired
+keys are swept, and process restart resets the short-lived admission window.
+Replace it with shared admission state before running multiple workers/replicas.
+The row cap persists across restarts. These are per-person/message controls, not
+a global channel or aggregate broadcast limit. Throttling additions also bounds
+repeated add/remove loops: in one window, changed removals cannot exceed the rows
+present initially plus admitted additions. A large historical reaction set can
+still produce a finite burst of removals; cleanup is deliberately never blocked.
+
 Snapshots include messages with no reactions and aggregate all requested messages
 in a bounded query set. All IDs must belong to the authorized channel. People are
 ordered by user UUID, with the last returned ID as the next cursor. Names reflect
