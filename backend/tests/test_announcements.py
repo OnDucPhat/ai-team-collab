@@ -120,6 +120,53 @@ def test_announcement_root_reply_permissions_and_no_side_effects(
 
 @requires_database
 @pytest.mark.parametrize("visibility", ["public", "private"])
+def test_api_created_announcement_keeps_member_reactions_independent_of_posting(
+    channel_client, visibility
+):
+    client, app, ids, workspace = channel_client
+    channel = announcement(client, workspace, visibility)
+    join(client, workspace, channel["id"], ids["carol"])
+    endpoint = path(workspace, channel["id"])
+    root = send(client, endpoint, "Announcement").json()
+    reply = send(client, endpoint + f"/{root['id']}/replies", "Reply").json()
+    act_as(app, ids["carol"])
+    metadata = client.get(endpoint.removesuffix("/messages")).json()
+    assert metadata["is_member"] is True
+    assert metadata["can_post"] is False
+    app.state.realtime.broadcast = AsyncMock()
+    for message in (root, reply):
+        reaction = f"{endpoint}/{message['id']}/reactions"
+        expected = {
+            "message_id": message["id"],
+            "reactions": [{"emoji": "👍", "count": 1, "reacted_by_me": True}],
+        }
+        for _ in range(2):
+            response = client.put(
+                reaction, json={"emoji": "👍", "active": True}, headers=ORIGIN
+            )
+            assert response.status_code == 200
+            assert response.json() == expected
+        assert client.get(
+            endpoint + "/reactions", params={"message_ids": message["id"]}
+        ).json() == {"items": [expected]}
+        app.state.realtime.broadcast.assert_awaited_with(
+            uuid.UUID(channel["id"]),
+            "message.reactions_updated",
+            {"message_id": message["id"]},
+        )
+        assert client.put(
+            reaction, json={"emoji": "👍", "active": False}, headers=ORIGIN
+        ).json() == {"message_id": message["id"], "reactions": []}
+    assert app.state.realtime.broadcast.await_count == 4
+    assert send(client, endpoint).status_code == 403
+    assert send(client, endpoint + f"/{root['id']}/replies").status_code == 403
+    with get_engine().connect() as connection:
+        assert connection.scalar(text("SELECT count(*) FROM messages")) == 2
+        assert connection.scalar(text("SELECT count(*) FROM message_reactions")) == 0
+
+
+@requires_database
+@pytest.mark.parametrize("visibility", ["public", "private"])
 @pytest.mark.parametrize("actor", ["bob", "carol", "dave"])
 def test_announcement_never_bypasses_channel_access(channel_client, visibility, actor):
     client, app, ids, workspace = channel_client

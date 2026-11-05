@@ -103,6 +103,6 @@ the PR before its applicable release gate is considered met. See
 [the deployment runbook](vps-deployment.md#activation-and-rollback).
 
 PR #43 currently proposes a separate `0011` migration descending from `0010`.
-Its unpublished revision must follow merged head `a79e0044c001` before integration. Keep one Alembic head and adapt
-only unpublished migrations; do not modify deployed revisions or import unmerged
-application code to resolve this dependency.
+Its unpublished revision must follow merged head `a79e0044c001` before integration.
+Keep one Alembic head and adapt only unpublished migrations; do not modify
+deployed revisions or import unmerged application code to resolve this dependency.
