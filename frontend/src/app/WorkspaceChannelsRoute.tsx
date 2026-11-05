@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
 import { useParams } from 'react-router'
-import { MessageThread } from '@/features/messages/MessageThread'
+import { ChannelConversation } from './ChannelConversation'
 import { ChannelsPage } from '@/features/channels/ChannelsPage'
 import { ChannelRequestError } from '@/features/channels/channelsApi'
 import { WorkspaceSwitcher } from '@/features/workspaces/WorkspaceSwitcher'
@@ -53,7 +53,7 @@ export function WorkspaceChannelsRoute() {
       channelId={channelId}
       loadWorkspace={loadWorkspace}
       Switcher={ChannelWorkspaceSwitcher}
-      Conversation={MessageThread}
+      Conversation={ChannelConversation}
     />
   )
 }

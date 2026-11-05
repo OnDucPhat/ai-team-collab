@@ -3,7 +3,7 @@ from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
-from fastapi import APIRouter, Depends, Query, Request
+from fastapi import APIRouter, Depends, Query, Request, Response
 from starlette.concurrency import run_in_threadpool
 
 from app.core.csrf import require_same_origin
@@ -18,6 +18,7 @@ from app.features.messages.reactions_schemas import (
     SetReactionRequest,
 )
 from app.features.messages.schemas import (
+    EditMessageRequest,
     MessagePage,
     MessageResponse,
     MessageSearchPage,
@@ -136,6 +137,81 @@ async def send_message(
             # Delivery is best effort; retrying a committed write must not duplicate it.
             logger.exception("Message notification failed after commit.")
     return result
+
+
+@router.patch(
+    "/{message_id}",
+    response_model=MessageResponse,
+    dependencies=[Depends(require_same_origin)],
+)
+async def edit_message(
+    workspace_id: UUID,
+    channel_id: UUID,
+    message_id: UUID,
+    body: EditMessageRequest,
+    user: CurrentUser,
+    session: DatabaseSession,
+    request: Request,
+) -> MessageResponse:
+    result, changed = await run_in_threadpool(
+        service.edit_message,
+        session,
+        workspace_id,
+        channel_id,
+        user.id,
+        message_id,
+        body,
+    )
+    if changed:
+        try:
+            await request.app.state.realtime.broadcast(
+                channel_id, "message.updated", result.model_dump(mode="json")
+            )
+        except Exception:
+            logger.exception("Edit notification failed after commit.")
+    return result
+
+
+@router.delete(
+    "/{message_id}",
+    status_code=204,
+    dependencies=[Depends(require_same_origin)],
+)
+async def delete_message(
+    workspace_id: UUID,
+    channel_id: UUID,
+    message_id: UUID,
+    user: CurrentUser,
+    session: DatabaseSession,
+    request: Request,
+) -> Response:
+    parent_id = await run_in_threadpool(
+        service.delete_message, session, workspace_id, channel_id, user.id, message_id
+    )
+    try:
+        await request.app.state.realtime.broadcast(
+            channel_id,
+            "message.deleted",
+            {
+                "id": str(message_id),
+                "parent_message_id": str(parent_id) if parent_id else None,
+            },
+        )
+        if parent_id is not None:
+            parent = await run_in_threadpool(
+                service.parent_snapshot,
+                session,
+                workspace_id,
+                channel_id,
+                user.id,
+                parent_id,
+            )
+            await request.app.state.realtime.broadcast(
+                channel_id, "message.thread_updated", parent.model_dump(mode="json")
+            )
+    except Exception:
+        logger.exception("Delete notification failed after commit.")
+    return Response(status_code=204)
 
 
 @router.get("/{parent_message_id}/replies", response_model=ReplyPage)

@@ -1,7 +1,10 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { MessageComposer } from './MessageComposer'
 import { MessageItem } from './MessageItem'
+import { changeFailure } from './messageChanges'
 import {
+  deleteMessage,
+  editMessage,
   findMessages,
   listMessages,
   MessageRequestError,
@@ -21,6 +24,7 @@ export type ReplyPanelProps = {
   canPost: boolean
   postingReason: string
   onPostingDenied: () => void
+  currentUserId?: string | null
 }
 
 export function ReplyPanel({
@@ -35,6 +39,7 @@ export function ReplyPanel({
   canPost,
   postingReason,
   onPostingDenied,
+  currentUserId,
 }: ReplyPanelProps) {
   const [items, setItems] = useState<Message[]>([])
   const [before, setBefore] = useState<string | null>(null)
@@ -201,6 +206,44 @@ export function ReplyPanel({
       if (!signal.aborted) setSending(false)
     }
   }
+  async function change(reply: Message, content?: string) {
+    const signal = lifecycle.current?.signal
+    if (!signal || signal.aborted)
+      throw new Error(changeFailure(null, content ? 'edit' : 'delete'))
+    let failure: unknown
+    try {
+      if (content === undefined) {
+        await deleteMessage(workspaceId, channelId, reply.id, signal)
+        setItems((current) => current.filter((item) => item.id !== reply.id))
+        // Reload so the parent's reply count comes from the server.
+        void load.current()
+      } else {
+        const update = await editMessage(
+          workspaceId,
+          channelId,
+          reply,
+          content,
+          signal,
+        )
+        setItems((current) =>
+          current.map((item) => (item.id === update.id ? update : item)),
+        )
+      }
+      return
+    } catch (reason) {
+      failure = reason
+    }
+    if (failure instanceof MessageRequestError && failure.status === 401)
+      revoke.current()
+    throw new Error(
+      changeFailure(failure, content === undefined ? 'delete' : 'edit'),
+    )
+  }
+  const own = (reply: Message) =>
+    Boolean(currentUserId) &&
+    reply.author_id === currentUserId &&
+    !reply.deleted_at
+  const parentDeleted = Boolean(parent.deleted_at)
   return (
     <section
       role="dialog"
@@ -259,6 +302,12 @@ export function ReplyPanel({
             key={item.id}
             message={item}
             selected={targetId === item.id}
+            onEdit={
+              own(item) && canPost
+                ? (content) => change(item, content)
+                : undefined
+            }
+            onDelete={own(item) ? () => change(item) : undefined}
           />
         ))}
       </div>
@@ -271,8 +320,12 @@ export function ReplyPanel({
         </p>
       )}
       <MessageComposer
-        canPost={canPost}
-        postingReason={postingReason}
+        canPost={canPost && !parentDeleted}
+        postingReason={
+          parentDeleted
+            ? 'This message was deleted, so it cannot get new replies.'
+            : postingReason
+        }
         kind="Reply"
         draft={draft}
         sending={sending}

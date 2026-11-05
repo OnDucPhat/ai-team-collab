@@ -14,7 +14,10 @@ import { useTypingMembers, useTypingSignal } from './typing'
 import { RealtimeClient } from '@/lib/realtime'
 import { ReactionsContext } from './reactionsContext'
 import { ReactionsStore } from './reactionsStore'
+import { changeFailure, isShown, withDeleted } from './messageChanges'
 import {
+  deleteMessage,
+  editMessage,
   findMessages,
   isMessage,
   listMessages,
@@ -31,6 +34,7 @@ export type MessageThreadProps = {
   announcement?: boolean
   permissionRevision?: number
   onPostingDenied?: () => void
+  currentUserId?: string | null
 }
 
 function mergeMessages(...groups: Message[][]) {
@@ -67,6 +71,7 @@ function MessageConversation({
   announcement = false,
   permissionRevision = 0,
   onPostingDenied,
+  currentUserId,
   onRetry,
 }: MessageThreadProps & { onRetry: () => void }) {
   const [deniedRevision, setDeniedRevision] = useState<number | null>(null)
@@ -109,6 +114,8 @@ function MessageConversation({
     return () => reactions.dispose()
   }, [reactions])
   const incoming = useRef<Message[]>([])
+  // Thread counts only grow, except right after a reply is deleted.
+  const shrinkingThreads = useRef(new Set<string>())
   const pending = useRef(false)
   const retry = useRef<{ content: string; id: string } | null>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
@@ -182,31 +189,40 @@ function MessageConversation({
           !event.payload.parent_message_id
         ) {
           const update = event.payload
-          incoming.current.push(update)
+          const exact = shrinkingThreads.current.delete(update.id)
+          if (!exact) incoming.current.push(update)
+          const count = (item: Message) =>
+            exact
+              ? (update.reply_count ?? 0)
+              : Math.max(item.reply_count ?? 0, update.reply_count ?? 0)
           setMessages((current) =>
             current.map((item) =>
               item.id === update.id
-                ? {
-                    ...update,
-                    reply_count: Math.max(
-                      item.reply_count ?? 0,
-                      update.reply_count ?? 0,
-                    ),
-                  }
+                ? { ...update, reply_count: count(item) }
                 : item,
             ),
           )
-          setParent((current) =>
-            current?.id === update.id
-              ? {
-                  ...update,
-                  reply_count: Math.max(
-                    current.reply_count ?? 0,
-                    update.reply_count ?? 0,
-                  ),
-                }
-              : current,
-          )
+          setParent((current) => {
+            if (current?.id !== update.id) return current
+            const next = { ...update, reply_count: count(current) }
+            return isShown(next) ? next : null
+          })
+        } else if (
+          event.type === 'message.updated' &&
+          isMessage(event.payload)
+        ) {
+          if (event.payload.parent_message_id)
+            setThreadRevision((current) => current + 1)
+          else applyUpdate(event.payload)
+        } else if (
+          event.type === 'message.deleted' &&
+          typeof event.payload.id === 'string'
+        ) {
+          const parentId = event.payload.parent_message_id
+          if (typeof parentId === 'string') {
+            shrinkingThreads.current.add(parentId)
+            setThreadRevision((current) => current + 1)
+          } else applyDeletion(event.payload.id)
         } else if (
           event.type === 'message.created' &&
           isMessage(event.payload) &&
@@ -356,6 +372,52 @@ function MessageConversation({
     typingClear,
     reactions,
   ])
+
+  function applyUpdate(update: Message) {
+    const merge = (item: Message) =>
+      item.id === update.id ? { ...item, ...update } : item
+    setMessages((current) => current.map(merge))
+    setParent((current) => current && merge(current))
+  }
+
+  function applyDeletion(id: string) {
+    setMessages((current) => withDeleted(current, id))
+    setParent((current) => {
+      if (current?.id !== id) return current
+      const [next] = withDeleted([current], id)
+      return isShown(next) ? next : null
+    })
+  }
+
+  async function change(message: Message, content?: string) {
+    const signal = lifecycle.current?.signal
+    if (!signal || signal.aborted)
+      throw new Error(changeFailure(null, content ? 'edit' : 'delete'))
+    let failure: unknown
+    try {
+      if (content === undefined) {
+        await deleteMessage(workspaceId, channelId, message.id, signal)
+        applyDeletion(message.id)
+      } else
+        applyUpdate(
+          await editMessage(workspaceId, channelId, message, content, signal),
+        )
+      return
+    } catch (reason) {
+      failure = reason
+    }
+    if (failure instanceof MessageRequestError && failure.status === 401)
+      revoke.current()
+    throw new Error(
+      changeFailure(failure, content === undefined ? 'delete' : 'edit'),
+    )
+  }
+
+  const own = (message: Message) =>
+    Boolean(currentUserId) &&
+    message.author_id === currentUserId &&
+    !message.deleted_at &&
+    !unavailable
 
   useLayoutEffect(() => {
     if (focusSelection.current && selection.current && timeline.current) {
@@ -543,7 +605,7 @@ function MessageConversation({
           }}
           className="max-h-96 space-y-5 overflow-y-auto py-4 [overflow-anchor:none]"
         >
-          {messages.map((message) => (
+          {messages.filter(isShown).map((message) => (
             <MessageItem
               key={message.id}
               message={message}
@@ -552,11 +614,18 @@ function MessageConversation({
                 replyTrigger.current = trigger
                 setParent(message)
               }}
+              onEdit={
+                own(message) && canSend
+                  ? (content) => change(message, content)
+                  : undefined
+              }
+              onDelete={own(message) ? () => change(message) : undefined}
             />
           ))}
         </div>
         {parent && !unavailable && (
           <ReplyPanel
+            currentUserId={currentUserId}
             canPost={canSend}
             postingReason={postingReason}
             onPostingDenied={postingDenied}
@@ -585,7 +654,7 @@ function MessageConversation({
             }}
           />
         )}
-        {!loading && !unavailable && messages.length === 0 && (
+        {!loading && !unavailable && !messages.some(isShown) && (
           <p className="py-5 text-sm text-muted">
             No messages yet. Start the conversation.
           </p>
