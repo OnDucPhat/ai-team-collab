@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.features.auth.models import User
 from app.features.channels.service import require_channel, transaction
+from app.features.messages.mentions_service import validate_mentions
 from app.features.messages.models import Message
 from app.features.messages.schemas import (
     MessageMatch,
@@ -16,6 +17,7 @@ from app.features.messages.schemas import (
     ReplyPage,
     SendMessageRequest,
 )
+from app.features.notifications.models import MentionNotification
 from app.features.workspaces.models import WorkspaceMember
 
 
@@ -32,6 +34,7 @@ def response(
         author_name=author_name,
         author_role=author_role,
         content=message.content,
+        mentions=message.mentions,
         created_at=message.created_at,
         parent_message_id=message.parent_message_id,
         reply_count=reply_count,
@@ -70,18 +73,27 @@ def send_message(
         if message is not None and (
             message.content != body.content
             or message.parent_message_id != parent_message_id
+            or message.mentions != [m.model_dump(mode="json") for m in body.mentions]
         ):
             raise HTTPException(409, "This request already sent different text.")
         if message is None:
+            validate_mentions(session, channel_id, body)
             message = Message(
                 channel_id=channel_id,
                 author_id=user_id,
                 client_request_id=body.client_request_id,
                 content=body.content,
+                mentions=[m.model_dump(mode="json") for m in body.mentions],
                 parent_message_id=parent_message_id,
             )
             session.add(message)
             session.flush()
+            session.add_all(
+                [
+                    MentionNotification(message_id=message.id, recipient_id=recipient)
+                    for recipient in {m.user_id for m in body.mentions} - {user_id}
+                ]
+            )
         name = session.scalar(select(User.display_name).where(User.id == user_id))
         count = session.scalar(
             select(func.count()).where(Message.parent_message_id == message.id)

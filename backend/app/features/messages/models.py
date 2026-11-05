@@ -14,6 +14,7 @@ from sqlalchemy import (
     func,
     text,
 )
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -43,6 +44,9 @@ class Message(Base):
     )
     client_request_id: Mapped[uuid.UUID] = mapped_column(Uuid)
     content: Mapped[str] = mapped_column(Text)
+    mentions: Mapped[list[dict]] = mapped_column(
+        JSONB, server_default=text("'[]'::jsonb")
+    )
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.clock_timestamp()
     )

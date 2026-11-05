@@ -7,6 +7,7 @@ import {
   MessageRequestError,
   sendMessage,
   type Message,
+  type MessageMention,
 } from './messagesApi'
 
 export type ReplyPanelProps = {
@@ -48,7 +49,11 @@ export function ReplyPanel({
   const textarea = useRef<HTMLTextAreaElement>(null)
   const lifecycle = useRef<AbortController | null>(null)
   const request = useRef<AbortController | null>(null)
-  const retry = useRef<{ content: string; id: string } | null>(null)
+  const retry = useRef<{
+    content: string
+    id: string
+    mentions: MessageMention[]
+  } | null>(null)
   const pending = useRef(false)
   const load = useRef<(older?: string) => Promise<void>>(async () => {})
   const revoke = useRef(onRevoke)
@@ -147,7 +152,7 @@ export function ReplyPanel({
       element.scrollIntoView?.({ block: 'nearest' })
     }
   }, [items, targetId])
-  async function send() {
+  async function send(mentions: MessageMention[] = []) {
     const signal = lifecycle.current?.signal
     if (
       !signal ||
@@ -159,9 +164,10 @@ export function ReplyPanel({
     )
       return
     const attempt =
-      retry.current?.content === draft
+      retry.current?.content === draft &&
+      JSON.stringify(retry.current.mentions) === JSON.stringify(mentions)
         ? retry.current
-        : { content: draft, id: crypto.randomUUID() }
+        : { content: draft, id: crypto.randomUUID(), mentions }
     retry.current = attempt
     pending.current = true
     setSending(true)
@@ -175,6 +181,7 @@ export function ReplyPanel({
         attempt.id,
         signal,
         parent.id,
+        attempt.mentions,
       )
       if (signal.aborted) return
       setDraft('')
@@ -187,6 +194,13 @@ export function ReplyPanel({
       if (signal.aborted) return
       if (reason instanceof MessageRequestError && reason.status === 403) {
         onPostingDenied()
+      } else if (
+        reason instanceof MessageRequestError &&
+        reason.status === 422
+      ) {
+        setError(
+          'Check your text and select mentions again with @. A mentioned member may have changed.',
+        )
       } else if (
         reason instanceof MessageRequestError &&
         [401, 404].includes(reason.status)
@@ -271,6 +285,8 @@ export function ReplyPanel({
         </p>
       )}
       <MessageComposer
+        workspaceId={workspaceId}
+        channelId={channelId}
         canPost={canPost}
         postingReason={postingReason}
         kind="Reply"
@@ -278,7 +294,7 @@ export function ReplyPanel({
         sending={sending}
         inputRef={textarea}
         onDraft={setDraft}
-        onSend={() => void send()}
+        onSend={(mentions) => void send(mentions)}
       />
     </section>
   )

@@ -271,3 +271,22 @@ class ConnectionManager:
 
     async def shutdown(self) -> None:
         await asyncio.gather(*(self.close(c, 1012) for c in tuple(self.connections)))
+
+    async def notify_mentions(
+        self, workspace_id: UUID, channel_id: UUID, recipients: set[UUID]
+    ) -> None:
+        async def deliver(connection: Connection) -> None:
+            if await self.authenticated(connection) and await self.authorized(
+                connection, channel_id
+            ):
+                await self.send(
+                    connection,
+                    {
+                        "type": "notification.changed",
+                        "payload": {"workspace_id": str(workspace_id)},
+                    },
+                )
+
+        await asyncio.gather(
+            *(deliver(c) for c in tuple(self.connections) if c.user_id in recipients)
+        )

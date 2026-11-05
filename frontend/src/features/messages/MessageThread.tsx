@@ -21,6 +21,7 @@ import {
   MessageRequestError,
   sendMessage,
   type Message,
+  type MessageMention,
 } from './messagesApi'
 
 export type MessageThreadProps = {
@@ -31,6 +32,9 @@ export type MessageThreadProps = {
   announcement?: boolean
   permissionRevision?: number
   onPostingDenied?: () => void
+  targetId?: string
+  targetParentId?: string
+  onClearTarget?: () => void
 }
 
 function mergeMessages(...groups: Message[][]) {
@@ -67,6 +71,9 @@ function MessageConversation({
   announcement = false,
   permissionRevision = 0,
   onPostingDenied,
+  targetId,
+  targetParentId,
+  onClearTarget,
   onRetry,
 }: MessageThreadProps & { onRetry: () => void }) {
   const [deniedRevision, setDeniedRevision] = useState<number | null>(null)
@@ -85,10 +92,21 @@ function MessageConversation({
     setDeniedRevision(permission.current)
     onPostingDenied?.()
   }
-  const [selected, setSelected] = useState<Message | null>(null)
-  const selection = useRef<Message | null>(null)
-  const focusSelection = useRef(false)
-  const navigate = useRef<(message: Message) => Promise<void>>(async () => {})
+  const initialSelection = targetId
+    ? { id: targetId, parent_message_id: targetParentId }
+    : null
+  const [selected, setSelected] = useState<Pick<
+    Message,
+    'id' | 'parent_message_id'
+  > | null>(initialSelection)
+  const selection = useRef<Pick<Message, 'id' | 'parent_message_id'> | null>(
+    initialSelection,
+  )
+  const focusSelection = useRef(!!targetId)
+  const previousTarget = useRef(`${targetId ?? ''}:${targetParentId ?? ''}`)
+  const navigate = useRef<
+    (message: Pick<Message, 'id' | 'parent_message_id'>) => Promise<void>
+  >(async () => {})
   const [parent, setParent] = useState<Message | null>(null)
   const [threadRevision, setThreadRevision] = useState(0)
   const replyTrigger = useRef<HTMLButtonElement | null>(null)
@@ -110,10 +128,22 @@ function MessageConversation({
   }, [reactions])
   const incoming = useRef<Message[]>([])
   const pending = useRef(false)
-  const retry = useRef<{ content: string; id: string } | null>(null)
+  const retry = useRef<{
+    content: string
+    id: string
+    mentions: MessageMention[]
+  } | null>(null)
   const composer = useRef<HTMLTextAreaElement>(null)
   const timeline = useRef<HTMLDivElement>(null)
   const followLatest = useRef(true)
+  const showLatest = useCallback(() => {
+    selection.current = null
+    setSelected(null)
+    setParent(null)
+    focusSelection.current = false
+    followLatest.current = true
+    void refresh.current()
+  }, [])
   const historyAnchor = useRef<{ element: Element; top: number } | null>(null)
   const realtimeClient = useRef<RealtimeClient | null>(null)
   const typing = useTypingMembers()
@@ -357,6 +387,25 @@ function MessageConversation({
     reactions,
   ])
 
+  useEffect(() => {
+    const key = `${targetId ?? ''}:${targetParentId ?? ''}`
+    if (previousTarget.current === key) return
+    previousTarget.current = key
+    let cancelled = false
+    void Promise.resolve().then(() => {
+      if (cancelled) return
+      if (targetId)
+        void navigate.current({
+          id: targetId,
+          parent_message_id: targetParentId,
+        })
+      else showLatest()
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [targetId, targetParentId, showLatest])
+
   useLayoutEffect(() => {
     if (focusSelection.current && selection.current && timeline.current) {
       const rootId = selection.current.parent_message_id ?? selection.current.id
@@ -390,7 +439,7 @@ function MessageConversation({
       timeline.current.scrollTop = timeline.current.scrollHeight
   }, [messages])
 
-  async function send() {
+  async function send(mentions: MessageMention[] = []) {
     const signal = lifecycle.current?.signal
     if (
       !signal ||
@@ -402,9 +451,10 @@ function MessageConversation({
     )
       return
     const attempt =
-      retry.current?.content === draft
+      retry.current?.content === draft &&
+      JSON.stringify(retry.current.mentions) === JSON.stringify(mentions)
         ? retry.current
-        : { content: draft, id: crypto.randomUUID() }
+        : { content: draft, id: crypto.randomUUID(), mentions }
     retry.current = attempt
     pending.current = true
     setSending(true)
@@ -416,6 +466,8 @@ function MessageConversation({
         attempt.content,
         attempt.id,
         signal,
+        undefined,
+        attempt.mentions,
       )
       if (signal.aborted) return
       incoming.current.push(message)
@@ -428,6 +480,13 @@ function MessageConversation({
       if (signal.aborted) return
       if (reason instanceof MessageRequestError && reason.status === 403) {
         postingDenied()
+      } else if (
+        reason instanceof MessageRequestError &&
+        reason.status === 422
+      ) {
+        setError(
+          'Check your text and select mentions again with @. A mentioned member may have changed.',
+        )
       } else if (
         reason instanceof MessageRequestError &&
         [401, 404].includes(reason.status)
@@ -485,17 +544,16 @@ function MessageConversation({
         )}
         {selected && (
           <div className="my-3 flex flex-wrap items-center gap-3 text-sm">
-            <p>Viewing a search result in context.</p>
+            <p>Viewing a message in context.</p>
             <button
               type="button"
               className="min-h-11 font-semibold text-accent-text"
               onClick={() => {
-                selection.current = null
-                setSelected(null)
-                setParent(null)
-                focusSelection.current = false
-                followLatest.current = true
-                void refresh.current()
+                if (targetId && onClearTarget) {
+                  onClearTarget()
+                  return
+                }
+                showLatest()
               }}
             >
               Back to latest messages
@@ -592,6 +650,8 @@ function MessageConversation({
         )}
         {!unavailable && <TypingIndicator names={typing.names} />}
         <MessageComposer
+          workspaceId={workspaceId}
+          channelId={channelId}
           kind="Message"
           draft={draft}
           sending={sending}
@@ -600,7 +660,7 @@ function MessageConversation({
           postingReason={postingReason}
           inputRef={composer}
           onDraft={setDraft}
-          onSend={() => void send()}
+          onSend={(mentions) => void send(mentions)}
         />
       </section>
     </ReactionsContext.Provider>

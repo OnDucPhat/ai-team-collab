@@ -32,6 +32,101 @@ const message = {
 }
 const page = (items = [message]) => Response.json({ items, next_before: null })
 const fetchMock = vi.fn()
+
+it('keeps the draft and asks to reselect a mention rejected by the server', async () => {
+  const user = userEvent.setup()
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url.includes('/mention-members'))
+      return Response.json([{ id: 'carol', display_name: 'Carol' }])
+    if (init?.method === 'POST') return new Response(null, { status: 422 })
+    return page()
+  })
+  render(<MessageThread workspaceId="w1" channelId="c1" canPost />)
+  await screen.findByText('Hello team')
+  const input = screen.getByRole('textbox', { name: 'Message' })
+  await user.type(input, '@Car')
+  await user.click(await screen.findByRole('option', { name: '@Carol' }))
+  await user.click(screen.getByRole('button', { name: 'Send message' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'select mentions again with @',
+  )
+  expect(input).toHaveValue('@Carol ')
+})
+
+it('retries a selected mention with the same identity, ranges and request ID', async () => {
+  const user = userEvent.setup()
+  const bodies: Record<string, unknown>[] = []
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url.includes('/mention-members'))
+      return Response.json([{ id: 'carol', display_name: 'Carol' }])
+    if (init?.method === 'POST') {
+      const body = JSON.parse(String(init.body))
+      bodies.push(body)
+      if (bodies.length === 1) throw new TypeError('offline')
+      return Response.json({
+        ...message,
+        id: 'sent',
+        content: body.content,
+        mentions: body.mentions,
+      })
+    }
+    return page()
+  })
+  render(<MessageThread workspaceId="w1" channelId="c1" canPost />)
+  await screen.findByText('Hello team')
+  const input = screen.getByRole('textbox', { name: 'Message' })
+  await user.type(input, '@Car')
+  await user.click(await screen.findByRole('option', { name: '@Carol' }))
+  await user.click(screen.getByRole('button', { name: 'Send message' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'could not confirm delivery',
+  )
+  expect(input).toHaveValue('@Carol ')
+  await user.click(screen.getByRole('button', { name: 'Send message' }))
+  await waitFor(() => expect(input).toHaveValue(''))
+  expect(bodies).toHaveLength(2)
+  expect(bodies[0]).toEqual(bodies[1])
+  expect(bodies[0].mentions).toEqual([{ user_id: 'carol', start: 0, end: 6 }])
+})
+
+it.each([false, true])(
+  'opens a notification target in history (reply=%s)',
+  async (reply) => {
+    const root = { ...message, id: 'old-root', content: 'An older root' }
+    const child = {
+      ...message,
+      id: 'old-reply',
+      parent_message_id: root.id,
+      content: 'An older mention',
+    }
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes('/replies/context'))
+        return Response.json({
+          items: [child],
+          parent: root,
+          next_before: null,
+        })
+      if (url.endsWith('/context')) return page([root])
+      return page([])
+    })
+    render(
+      <MessageThread
+        workspaceId="w1"
+        channelId="c1"
+        canPost
+        targetId={reply ? child.id : root.id}
+        targetParentId={reply ? root.id : undefined}
+      />,
+    )
+    expect(
+      await screen.findByRole('article', { name: 'Selected message' }),
+    ).toHaveTextContent(reply ? child.content : root.content)
+    if (reply)
+      expect(
+        screen.getByRole('dialog', { name: 'Thread replies' }),
+      ).toBeVisible()
+  },
+)
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock)
   fetchMock.mockResolvedValue(page())

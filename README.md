@@ -75,6 +75,14 @@ idempotent desired states and safe retry after an uncertain response. Migration
 it. The production smoke now checks reactions through Caddy as well as WebSocket
 reconnect and revocation. See [the API, recovery and rollback guide](docs/guides/emoji-reactions.md).
 
+## Member mentions and notifications
+
+Type `@` in a channel message or reply and select a member to notify them.
+Workspace **Notifications** shows unread mentions, explicit mark-as-read controls,
+and links to the exact message or reply. Migration `b80e0045c001` adds optional
+message annotations and the backend-only inbox; rollback retains both. See the
+[API, live-delivery and migration guide](docs/guides/member-mentions.md).
+
 ## Frontend
 
 The React frontend lives in `frontend/`. It needs Node.js 22.22.2 or later on the

@@ -1,5 +1,6 @@
-import { useCallback } from 'react'
-import { useParams } from 'react-router'
+import { useCallback, type ComponentProps } from 'react'
+import { useParams, useSearchParams } from 'react-router'
+import { NotificationsButton } from '@/features/notifications/NotificationsButton'
 import { MessageThread } from '@/features/messages/MessageThread'
 import { ChannelsPage } from '@/features/channels/ChannelsPage'
 import { ChannelRequestError } from '@/features/channels/channelsApi'
@@ -20,6 +21,30 @@ function ChannelWorkspaceSwitcher({
     <WorkspaceSwitcher
       currentWorkspace={workspace}
       onUnauthorized={onUnauthorized}
+    />
+  )
+}
+
+function ChannelConversation(props: ComponentProps<typeof MessageThread>) {
+  const [params, setParams] = useSearchParams()
+  const targetId = params.get('message') ?? undefined
+  const targetParentId = params.get('thread') ?? undefined
+  return (
+    <MessageThread
+      {...props}
+      targetId={targetId}
+      targetParentId={targetParentId}
+      onClearTarget={() => {
+        setParams(
+          (current) => {
+            const next = new URLSearchParams(current)
+            next.delete('message')
+            next.delete('thread')
+            return next
+          },
+          { replace: true },
+        )
+      }}
     />
   )
 }
@@ -53,7 +78,8 @@ export function WorkspaceChannelsRoute() {
       channelId={channelId}
       loadWorkspace={loadWorkspace}
       Switcher={ChannelWorkspaceSwitcher}
-      Conversation={MessageThread}
+      Conversation={ChannelConversation}
+      Notifications={NotificationsButton}
     />
   )
 }

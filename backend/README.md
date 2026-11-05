@@ -1,5 +1,9 @@
 # Backend
 
+Member mention request metadata and workspace notification endpoints are documented
+in [the mentions guide](../docs/guides/member-mentions.md). Apply migration
+`b80e0045c001` before starting the updated API.
+
 ## Emoji reactions (SCRUM-79)
 
 Run `alembic upgrade head` to add revision `a79e0044c001` after `4b5e89fafe4a`.

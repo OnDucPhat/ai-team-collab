@@ -2,13 +2,37 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+class MessageMention(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    user_id: UUID
+    start: int = Field(ge=0, strict=True)
+    end: int = Field(gt=0, strict=True)
+
+
+class MentionMember(BaseModel):
+    id: UUID
+    display_name: str
 
 
 class SendMessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str = Field(min_length=1, max_length=5000)
     client_request_id: UUID
+    mentions: list[MessageMention] = Field(default_factory=list, max_length=50)
+
+    @model_validator(mode="after")
+    def valid_mentions(self):
+        previous_end = 0
+        for mention in self.mentions:
+            if not previous_end <= mention.start < mention.end <= len(self.content):
+                raise ValueError("Mention ranges must be ordered, nonoverlapping text.")
+            if not self.content[mention.start : mention.end].startswith("@"):
+                raise ValueError("A mention must start with @.")
+            previous_end = mention.end
+        return self
 
     @field_validator("content")
     @classmethod
@@ -27,6 +51,7 @@ class MessageResponse(BaseModel):
     author_name: str
     author_role: Literal["owner", "admin", "member"] | None
     content: str
+    mentions: list[MessageMention] = Field(default_factory=list)
     created_at: datetime
     parent_message_id: UUID | None
     reply_count: int
