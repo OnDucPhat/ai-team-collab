@@ -10,8 +10,8 @@ export type ReactionSnapshot = {
   reactions: ReactionSummary[]
 }
 export type ReactorPage = {
-  items: { user_id: string; display_name: string }[]
-  next_after: string | null
+  items: { user_id: string; display_name: string; reacted_at: string | null }[]
+  next_cursor: string | null
 }
 
 export class ReactionRequestError extends MessageRequestError {
@@ -123,8 +123,8 @@ export async function listReactors(
   signal: AbortSignal,
   after?: string,
 ): Promise<ReactorPage> {
-  const params = new URLSearchParams({ emoji })
-  if (after) params.set('after', after)
+  const params = new URLSearchParams({ emoji, order: 'time' })
+  if (after) params.set('cursor', after)
   const value = (await request(
     `${base(workspaceId, channelId)}/${encodeURIComponent(id)}/reactions/users?${params}`,
     signal,
@@ -137,9 +137,12 @@ export async function listReactors(
       (i) =>
         i &&
         typeof i.user_id === 'string' &&
-        typeof i.display_name === 'string',
+        typeof i.display_name === 'string' &&
+        (i.reacted_at === null ||
+          (typeof i.reacted_at === 'string' &&
+            Number.isFinite(Date.parse(i.reacted_at)))),
     ) ||
-    !(value.next_after === null || typeof value.next_after === 'string')
+    !(value.next_cursor === null || typeof value.next_cursor === 'string')
   )
     throw new Error('Invalid reaction members')
   return value
