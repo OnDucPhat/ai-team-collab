@@ -45,8 +45,28 @@
     "tailwindcss": "^4.3.3",
     "typescript": "~5.6.2",
     "typescript-eslint": "^8.70.1",
-    "vite": "^6.0.3",
-    "vitest": "^5.0.1"
+    "vite": "6.4.5",
+    "vitest": "5.0.3"
+  },
+  "overrides": {
+    "jsdom": {
+      "undici": "8.12.2"
+    },
+    "eslint-plugin-react-hooks": {
+      "zod": "4.6.6"
+    },
+    "eslint": {
+      "minimatch": "11.0.1"
+    },
+    "@eslint/config-array": {
+      "minimatch": "11.0.1"
+    },
+    "@typescript-eslint/typescript-estree": {
+      "minimatch": "11.0.1"
+    },
+    "eslint-plugin-jsx-a11y-x": {
+      "minimatch": "11.0.1"
+    }
   },
   "allowScripts": {
     "esbuild@0.25.12": true,
