@@ -81,6 +81,63 @@ afterEach(() => {
   fetchMock.mockReset()
 })
 
+it('announces the cap and keeps the canonical selection after rejection', async () => {
+  const user = userEvent.setup()
+  const standard = fetchMock.getMockImplementation()!
+  fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+    init?.method === 'PUT'
+      ? Response.json(
+          { detail: { code: 'reaction_limit_reached', limit: 20 } },
+          { status: 409 },
+        )
+      : standard(url, init),
+  )
+  render(<MessageThread workspaceId="w1" channelId="c1" canPost />)
+  await user.click(
+    await screen.findByRole('button', { name: '👍: 1 reaction' }),
+  )
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'Remove a reaction before adding another.',
+  )
+  expect(
+    screen.getByRole('button', { name: '👍: 1 reaction' }),
+  ).toHaveAttribute('aria-pressed', 'false')
+  expect(
+    screen.queryByRole('button', { name: 'Retry reaction' }),
+  ).not.toBeInTheDocument()
+})
+
+it('disables additions during cooldown while allowing an existing reaction to be removed', async () => {
+  mine = true
+  const user = userEvent.setup()
+  const standard = fetchMock.getMockImplementation()!
+  fetchMock.mockImplementation((url: string, init?: RequestInit) =>
+    init?.method === 'PUT' && JSON.parse(String(init.body)).active
+      ? Response.json(
+          { detail: { code: 'reaction_rate_limited' } },
+          { status: 429, headers: { 'Retry-After': '10' } },
+        )
+      : standard(url, init),
+  )
+  render(
+    <MessageThread
+      workspaceId="w1"
+      channelId="c1"
+      canPost={false}
+      announcement
+    />,
+  )
+  const own = await screen.findByRole('button', { name: '👍: 1 reaction' })
+  await user.click(own)
+  await user.click(await screen.findByRole('button', { name: 'Add reaction' }))
+  await user.click(
+    await screen.findByRole('button', { name: 'Choose thumbs up' }),
+  )
+  expect(await screen.findByRole('alert')).toHaveTextContent('10 seconds')
+  expect(screen.getByRole('button', { name: 'Add reaction' })).toBeDisabled()
+  expect(screen.getByRole('textbox', { name: 'Message' })).toBeDisabled()
+})
+
 it('allows an announcement reader to toggle and inspect reactions', async () => {
   const user = userEvent.setup()
   render(

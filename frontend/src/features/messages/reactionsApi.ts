@@ -14,6 +14,16 @@ export type ReactorPage = {
   next_after: string | null
 }
 
+export class ReactionRequestError extends MessageRequestError {
+  constructor(
+    status: number,
+    public code?: string,
+    public retryAfter = 0,
+  ) {
+    super(status)
+  }
+}
+
 function base(workspaceId: string, channelId: string) {
   return `/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/messages`
 }
@@ -29,7 +39,15 @@ async function request(
     credentials: 'same-origin',
     cache: 'no-store',
   })
-  if (!response.ok) throw new MessageRequestError(response.status)
+  if (!response.ok) {
+    const body = await response.json().catch(() => null)
+    const seconds = Number(response.headers.get('Retry-After'))
+    throw new ReactionRequestError(
+      response.status,
+      typeof body?.detail?.code === 'string' ? body.detail.code : undefined,
+      Number.isFinite(seconds) && seconds > 0 ? Math.ceil(seconds) : 10,
+    )
+  }
   return response.json()
 }
 
