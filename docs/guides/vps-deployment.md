@@ -108,6 +108,9 @@ Announcement channels require a two-release authorization gate; follow
 Do not enable creation until the exact rollback app enforces posting restrictions.
 Once announcement rows exist, a pre-enforcement backend is not an eligible
 application rollback target.
+For SCRUM-77, rollback must switch both frontend assets and backend image from
+the same release commit, using the receiver's complete release bundle. Do not
+roll back either application component independently.
 
 Every automatically deployed Alembic migration must support the app that is
 still serving during migration and the previous retained app that can be rolled

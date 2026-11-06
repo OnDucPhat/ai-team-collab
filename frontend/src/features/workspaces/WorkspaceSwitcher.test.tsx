@@ -1,7 +1,12 @@
+import type { ReactNode } from 'react'
+import { MemoryRouter } from 'react-router'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { WorkspaceSwitcher } from './WorkspaceSwitcher'
+function mount(ui: ReactNode) {
+  return render(ui, { wrapper: MemoryRouter })
+}
 const workspace = {
   id: 'a',
   name: 'Đội Alpha',
@@ -21,7 +26,7 @@ it('returns focus when closing on a non-focusable outside area', async () => {
     ),
   )
   const user = userEvent.setup()
-  render(
+  mount(
     <>
       <WorkspaceSwitcher />
       <h1>Outside heading</h1>
@@ -43,9 +48,7 @@ it('loads current and default workspaces, searches and restores focus on Escape'
     ),
   )
   const user = userEvent.setup()
-  render(
-    <WorkspaceSwitcher currentWorkspace={{ id: 'a', name: 'Đội Alpha' }} />,
-  )
+  mount(<WorkspaceSwitcher currentWorkspace={{ id: 'a', name: 'Đội Alpha' }} />)
   const trigger = screen.getByRole('button', {
     name: 'Switch workspace: Đội Alpha',
   })
@@ -76,7 +79,7 @@ it('reloads on reopen, closes outside and retries network errors', async () => {
     }),
   )
   const user = userEvent.setup()
-  render(
+  mount(
     <>
       <WorkspaceSwitcher />
       <button type="button">Outside</button>
@@ -102,7 +105,7 @@ it('clears private names when the session is rejected', async () => {
     ),
   )
   const user = userEvent.setup()
-  render(<WorkspaceSwitcher onUnauthorized={onUnauthorized} />)
+  mount(<WorkspaceSwitcher onUnauthorized={onUnauthorized} />)
   await user.click(screen.getByRole('button', { name: 'Switch workspace' }))
   expect(await screen.findByText('Sign in to switch workspaces.')).toBeVisible()
   expect(

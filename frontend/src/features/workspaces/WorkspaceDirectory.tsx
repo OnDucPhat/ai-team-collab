@@ -1,4 +1,5 @@
 import { useState, type ReactNode } from 'react'
+import { Link } from 'react-router'
 import { cn } from '@/lib/cn'
 import { Icon } from '@/components/Icon'
 import { workspacePath } from './workspacePreferences'
@@ -132,8 +133,8 @@ export function WorkspaceDirectory({
                   scope="row"
                   className="min-w-0 text-left font-normal sm:w-[42%] sm:px-3 sm:py-3"
                 >
-                  <a
-                    href={workspacePath(workspace.id)}
+                  <Link
+                    to={workspacePath(workspace.id)}
                     className="flex min-h-11 items-center gap-3 rounded-lg hover:bg-periwinkle/20"
                   >
                     <span
@@ -157,7 +158,7 @@ export function WorkspaceDirectory({
                         </span>
                       )}
                     </span>
-                  </a>
+                  </Link>
                 </th>
                 <td className="col-start-1 row-start-2 pl-12 text-xs text-muted sm:px-3 sm:py-3 sm:text-sm sm:text-ink">
                   {roleLabels[workspace.role]}

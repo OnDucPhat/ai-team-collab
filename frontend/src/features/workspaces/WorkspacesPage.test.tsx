@@ -1,3 +1,4 @@
+import { MemoryRouter } from 'react-router'
 import {
   cleanup,
   fireEvent,
@@ -70,7 +71,7 @@ describe('WorkspacesPage', () => {
         ),
     )
     const user = userEvent.setup()
-    render(<WorkspacesPage />)
+    render(<WorkspacesPage />, { wrapper: MemoryRouter })
     await user.click(
       await screen.findByRole('button', { name: 'Manage Design team' }),
     )
@@ -92,7 +93,7 @@ describe('WorkspacesPage', () => {
     const fetch = vi.fn().mockResolvedValue(reply([workspace]))
     vi.stubGlobal('fetch', fetch)
     const user = userEvent.setup()
-    render(<WorkspacesPage />)
+    render(<WorkspacesPage />, { wrapper: MemoryRouter })
     const create = await screen.findByRole('button', {
       name: 'Create workspace',
     })
@@ -111,7 +112,7 @@ describe('WorkspacesPage', () => {
   it('reveals row actions on demand and closes them with Escape', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply([workspace])))
     const user = userEvent.setup()
-    render(<WorkspacesPage />)
+    render(<WorkspacesPage />, { wrapper: MemoryRouter })
     const trigger = await screen.findByRole('button', {
       name: 'Manage Design team',
     })
@@ -146,7 +147,7 @@ describe('WorkspacesPage', () => {
         .mockResolvedValueOnce(new Response(null, { status: 204 })),
     )
     const user = userEvent.setup()
-    render(<WorkspacesPage />)
+    render(<WorkspacesPage />, { wrapper: MemoryRouter })
     await screen.findByRole('heading', { name: 'Design team' })
     await user.click(screen.getByRole('button', { name: 'Manage Design team' }))
     await user.click(screen.getByRole('button', { name: 'Edit workspace' }))
@@ -176,7 +177,7 @@ describe('WorkspacesPage', () => {
         .mockResolvedValueOnce(reply({}, 401)),
     )
     const user = userEvent.setup()
-    render(<WorkspacesPage />)
+    render(<WorkspacesPage />, { wrapper: MemoryRouter })
     await screen.findByRole('heading', { name: 'Design team' })
     await user.click(screen.getByRole('button', { name: 'Manage Design team' }))
     await user.click(screen.getByRole('button', { name: 'Edit workspace' }))
@@ -201,7 +202,7 @@ describe('WorkspacesPage', () => {
       )
     vi.stubGlobal('fetch', fetch)
     const user = userEvent.setup()
-    render(<WorkspacesPage />)
+    render(<WorkspacesPage />, { wrapper: MemoryRouter })
     await screen.findByText('No workspaces yet.')
     await user.click(screen.getByRole('button', { name: 'Create workspace' }))
     await user.type(screen.getByLabelText('Workspace name'), 'Design team')
@@ -229,7 +230,7 @@ describe('WorkspacesPage', () => {
     'shows a retry when the list response is invalid: %j',
     async (body) => {
       vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply(body)))
-      render(<WorkspacesPage />)
+      render(<WorkspacesPage />, { wrapper: MemoryRouter })
       expect(await screen.findByRole('alert')).toHaveTextContent(
         "We couldn't load your workspaces",
       )
@@ -248,7 +249,7 @@ describe('WorkspacesPage', () => {
         ),
     )
     const user = userEvent.setup()
-    render(<WorkspacesPage />)
+    render(<WorkspacesPage />, { wrapper: MemoryRouter })
     await screen.findByText('No workspaces yet.')
     await user.click(screen.getByRole('button', { name: 'Create workspace' }))
     await user.type(screen.getByLabelText('Workspace name'), 'Design team')
@@ -280,7 +281,7 @@ describe('WorkspacesPage', () => {
         .mockResolvedValueOnce(reply({}, 401)),
     )
     const user = userEvent.setup()
-    render(<WorkspacesPage />)
+    render(<WorkspacesPage />, { wrapper: MemoryRouter })
     await screen.findByRole('heading', { name: 'Design team' })
     await user.click(screen.getByRole('button', { name: 'Create workspace' }))
     await user.type(screen.getByLabelText('Workspace name'), 'Another team')
@@ -303,7 +304,7 @@ describe('WorkspacesPage', () => {
     const fetch = vi.fn().mockResolvedValue(reply([]))
     vi.stubGlobal('fetch', fetch)
     const user = userEvent.setup()
-    render(<WorkspacesPage />)
+    render(<WorkspacesPage />, { wrapper: MemoryRouter })
     await screen.findByText('No workspaces yet.')
     await user.click(screen.getByRole('button', { name: 'Create workspace' }))
     await user.click(screen.getByLabelText('Workspace name'))
@@ -319,7 +320,7 @@ describe('WorkspacesPage', () => {
   it('loads the signed-in user’s workspaces and roles', async () => {
     const fetch = vi.fn().mockResolvedValue(reply([workspace]))
     vi.stubGlobal('fetch', fetch)
-    render(<WorkspacesPage />)
+    render(<WorkspacesPage />, { wrapper: MemoryRouter })
     expect(screen.getByRole('status')).toHaveTextContent('Loading')
     expect(
       await screen.findByRole('heading', { name: 'Design team' }),
@@ -338,7 +339,7 @@ describe('WorkspacesPage', () => {
       .mockResolvedValueOnce(reply(workspace, 201))
     vi.stubGlobal('fetch', fetch)
     const user = userEvent.setup()
-    render(<WorkspacesPage />)
+    render(<WorkspacesPage />, { wrapper: MemoryRouter })
     expect(await screen.findByText('No workspaces yet.')).toBeVisible()
     await user.click(screen.getByRole('button', { name: 'Create workspace' }))
     await user.type(screen.getByLabelText('Workspace name'), '  Design team  ')
@@ -369,7 +370,7 @@ describe('WorkspacesPage', () => {
     const fetch = vi.fn().mockResolvedValue(reply([]))
     vi.stubGlobal('fetch', fetch)
     const user = userEvent.setup()
-    render(<WorkspacesPage />)
+    render(<WorkspacesPage />, { wrapper: MemoryRouter })
     await screen.findByText('No workspaces yet.')
     await user.click(screen.getByRole('button', { name: 'Create workspace' }))
     await user.type(screen.getByLabelText('Workspace name'), '   ')
@@ -385,7 +386,7 @@ describe('WorkspacesPage', () => {
 
   it('shows a sign-in requirement without a creation form on 401', async () => {
     vi.stubGlobal('fetch', vi.fn().mockResolvedValue(reply({}, 401)))
-    render(<WorkspacesPage />)
+    render(<WorkspacesPage />, { wrapper: MemoryRouter })
     expect(
       await screen.findByText('Sign in to view your workspaces.'),
     ).toBeVisible()
@@ -403,7 +404,7 @@ describe('WorkspacesPage', () => {
       .mockResolvedValueOnce(reply([]))
     vi.stubGlobal('fetch', fetch)
     const user = userEvent.setup()
-    render(<WorkspacesPage />)
+    render(<WorkspacesPage />, { wrapper: MemoryRouter })
     await screen.findByRole('alert')
     await user.click(screen.getByRole('button', { name: 'Try again' }))
     expect(await screen.findByText('No workspaces yet.')).toBeVisible()
@@ -422,7 +423,7 @@ describe('WorkspacesPage', () => {
       )
     vi.stubGlobal('fetch', fetch)
     const user = userEvent.setup()
-    render(<WorkspacesPage />)
+    render(<WorkspacesPage />, { wrapper: MemoryRouter })
     await screen.findByText('No workspaces yet.')
     await user.click(screen.getByRole('button', { name: 'Create workspace' }))
     await user.type(screen.getByLabelText('Workspace name'), 'Design team')
