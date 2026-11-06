@@ -1,14 +1,14 @@
 """Allow direct and group conversations as member-only channel types.
 
 Revision ID: e87d0001c001
-Revises: a79e0044c001
+Revises: b79e0055c001
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "e87d0001c001"
-down_revision = "a79e0044c001"
+down_revision = "b79e0055c001"
 branch_labels = None
 depends_on = None
 
