@@ -6,6 +6,7 @@ from fastapi import HTTPException
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.core.database import get_engine
 from app.features.auth.models import User
 from app.features.channels.models import Channel, ChannelMember
 from app.features.channels.service import (
@@ -202,3 +203,24 @@ def get_conversation(
         if channel is None:
             raise HTTPException(404, "Conversation not found.")
         return conversation_responses(session, [channel])[0]
+
+
+def conversation_participants(
+    conversation_id: uuid.UUID,
+) -> tuple[uuid.UUID, set[uuid.UUID]] | None:
+    with Session(get_engine()) as session:
+        workspace_id = session.scalar(
+            select(Channel.workspace_id).where(
+                Channel.id == conversation_id,
+                Channel.type.in_(CONVERSATION_TYPES),
+                Channel.archived_at.is_(None),
+            )
+        )
+        if workspace_id is None:
+            return None
+        members = session.scalars(
+            select(ChannelMember.user_id).where(
+                ChannelMember.channel_id == conversation_id
+            )
+        )
+        return workspace_id, set(members)

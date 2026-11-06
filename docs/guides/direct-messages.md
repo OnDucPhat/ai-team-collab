@@ -52,10 +52,22 @@ and 404 when any chosen person is not a current workspace member.
 Send and read messages with the existing message API, using the conversation ID
 as the channel ID: `/workspaces/{workspace_id}/channels/{conversation_id}/messages`.
 
-A new conversation sends the existing `channel.list_changed` WebSocket event to its
-participants, so their conversation lists refresh. A message in a conversation that
-is not open does not reorder the list until the next refresh (focus, reconnect or a
-list event).
+## Live updates
+
+- An open conversation receives `message.created` and the other room events live,
+  exactly like a channel.
+- A new conversation sends the existing `channel.list_changed` event to its
+  participants, so it appears in their lists without a refresh.
+- Every new message or reply in a conversation also sends `conversation.activity`
+  to each participant's connections, whether or not they have it open:
+  `{workspace_id, conversation_id, from_me}`. It carries no message content; the
+  server builds it from current membership and rechecks the session before
+  sending. Clients re-fetch the list over REST.
+- The conversation list re-sorts live and marks conversations with a **New** badge
+  when someone else posts in one that is not open. Opening it clears the badge.
+  On the channels page, the **Direct messages** link shows **New** too.
+- Unread state lasts only for the current page visit. Read receipts and stored
+  unread counts are not part of this story.
 
 ## Migration and rollback
 

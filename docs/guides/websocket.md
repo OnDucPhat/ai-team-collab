@@ -50,6 +50,7 @@ Server events:
 | `error` | `{code: "invalid_frame"}` or `{code: "channel_unavailable", channel_id}` |
 | `message.created`, `message.updated`, `message.deleted` | Server-owned message payload, with authoritative `channel_id` added by the manager |
 | `message.reactions_updated` | `{channel_id, message_id}`; reload that message's canonical reactions over REST |
+| `conversation.activity` | `{workspace_id, conversation_id, from_me}`; sent to every participant of a direct or group conversation after a new message, joined room or not; refetch the conversation list over REST (SCRUM-87) |
 | `typing.started` | `{channel_id, user_id, display_name}`; another member is drafting in a joined room |
 | `typing.stopped` | `{channel_id, user_id}`; that member cleared or sent the draft |
 

@@ -247,3 +247,88 @@ it('links from channels to direct messages', async () => {
     await screen.findByRole('link', { name: 'Direct messages' }),
   ).toHaveAttribute('href', '/app/workspaces/team/messages')
 })
+
+function activity(
+  conversationId: string,
+  fromMe = false,
+  workspaceId = 'team',
+) {
+  for (const socket of sockets.options)
+    act(() =>
+      socket.onEvent?.({
+        type: 'conversation.activity',
+        payload: {
+          workspace_id: workspaceId,
+          conversation_id: conversationId,
+          from_me: fromMe,
+        },
+      }),
+    )
+}
+
+it('re-sorts the list and marks unread conversations when a message arrives', async () => {
+  const user = userEvent.setup()
+  let items: readonly (typeof conversationFixtures)[number][] =
+    conversationFixtures
+  api((path) => {
+    if (path === conversations) return reply(items)
+  })
+  mount('/app/workspaces/team/messages/dm-bob')
+  const list = await screen.findByRole('navigation', {
+    name: 'Direct messages',
+  })
+  await screen.findByRole('textbox', { name: 'Message' })
+  items = [conversationFixtures[1], conversationFixtures[0]]
+  activity('group-1')
+  await waitFor(() =>
+    expect(
+      within(list)
+        .getAllByRole('link')
+        .map((link) => link.getAttribute('aria-label')),
+    ).toEqual(['Bob, Cy 3 people, new messages', 'Bob']),
+  )
+  // Activity in the open conversation, or sent by the viewer, is not unread.
+  activity('dm-bob')
+  activity('group-1', true, 'other')
+  expect(within(list).getByRole('link', { name: 'Bob' })).toBeInTheDocument()
+  await user.click(
+    within(list).getByRole('link', { name: 'Bob, Cy 3 people, new messages' }),
+  )
+  expect(
+    await within(list).findByRole('link', { name: 'Bob, Cy 3 people' }),
+  ).toHaveAttribute('aria-current', 'page')
+})
+
+it('ignores my own messages and other workspaces when marking unread', async () => {
+  api()
+  mount()
+  const list = await screen.findByRole('navigation', {
+    name: 'Direct messages',
+  })
+  activity('group-1', true)
+  activity('dm-bob', false, 'other')
+  await act(async () => {})
+  expect(
+    within(list)
+      .getAllByRole('link')
+      .map((link) => link.getAttribute('aria-label')),
+  ).toEqual(['Bob', 'Bob, Cy 3 people'])
+})
+
+it('shows new direct messages on the channels page', async () => {
+  const user = userEvent.setup()
+  api()
+  mount('/app/workspaces/team/channels')
+  const link = await screen.findByRole('link', { name: 'Direct messages' })
+  activity('dm-bob', true)
+  activity('dm-bob', false, 'other')
+  expect(link).toHaveAccessibleName('Direct messages')
+  activity('dm-bob')
+  await waitFor(() =>
+    expect(link).toHaveAccessibleName('Direct messages, new messages'),
+  )
+  await user.click(link)
+  expect(
+    await screen.findByRole('navigation', { name: 'Direct messages' }),
+  ).toBeInTheDocument()
+})

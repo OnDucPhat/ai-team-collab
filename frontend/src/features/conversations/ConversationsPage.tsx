@@ -45,10 +45,22 @@ export function ConversationsPage({
   const [dialog, setDialog] = useState<HTMLElement | null>(null)
   const [dialogError, setDialogError] = useState('')
   const [pending, setPending] = useState(false)
+  // Unread state lasts for this page visit; read receipts are not stored.
+  const [unread, setUnread] = useState<ReadonlySet<string>>(() => new Set())
+  const openConversation = useRef(conversationId)
   const lifecycle = useRef<AbortController | null>(null)
   const request = useRef<AbortController | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const selected = conversations.find((item) => item.id === conversationId)
+
+  if (conversationId && unread.has(conversationId)) {
+    const next = new Set(unread)
+    next.delete(conversationId)
+    setUnread(next)
+  }
+  useEffect(() => {
+    openConversation.current = conversationId
+  }, [conversationId])
 
   const accessError = useCallback((reason: unknown) => {
     if (
@@ -105,13 +117,19 @@ export function ConversationsPage({
         if (value === 'closed' && !controller.signal.aborted) void refresh()
       },
       onEvent: (event) => {
+        if (event.payload.workspace_id !== workspaceId) return
         // Conversations share channel storage, so a new one invalidates the
         // same list event for every participant.
+        if (event.type === 'channel.list_changed') void refresh()
+        if (event.type !== 'conversation.activity') return
+        const id = event.payload.conversation_id
         if (
-          event.type === 'channel.list_changed' &&
-          event.payload.workspace_id === workspaceId
+          typeof id === 'string' &&
+          event.payload.from_me !== true &&
+          id !== openConversation.current
         )
-          void refresh()
+          setUnread((current) => new Set(current).add(id))
+        void refresh()
       },
     })
     client.start()
@@ -254,6 +272,7 @@ export function ConversationsPage({
                 conversationId={conversationId}
                 currentUserId={people.currentUserId}
                 conversations={conversations}
+                unread={unread}
               />
             </aside>
             <section

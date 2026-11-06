@@ -1,5 +1,6 @@
 import uuid
 from unittest.mock import AsyncMock
+from uuid import uuid4
 
 import pytest
 import test_channels
@@ -7,6 +8,7 @@ from fastapi.testclient import TestClient
 from sqlalchemy import delete, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
+from starlette.websockets import WebSocketDisconnect
 from test_channels import (  # noqa: F401
     ORIGIN,
     act_as,
@@ -16,6 +18,8 @@ from test_channels import (  # noqa: F401
 
 from app.core.database import get_engine, get_session
 from app.core.identity import AuthenticatedUser, get_current_user
+from app.core.realtime import deny_channel_access
+from app.features.auth import session as auth_session
 from app.features.channels.models import Channel, ChannelMember
 from app.features.workspaces.models import WorkspaceMember
 from app.main import create_app
@@ -295,3 +299,145 @@ def test_database_allows_one_direct_conversation_per_pair(channel_client):
                 ),
                 {"w": workspace_id, "n": existing.name, "u": ids["bob"]},
             )
+
+
+WS_ORIGIN = {"origin": "http://testserver"}
+
+
+@pytest.fixture
+def activity_client(monkeypatch):
+    user_id = uuid4()
+    monkeypatch.setenv("SESSION_SECRET", "websocket-test-secret-at-least-32-bytes")
+    monkeypatch.setattr(
+        auth_session, "_verified_identity", lambda *_: AuthenticatedUser(user_id)
+    )
+    app = create_app(channel_access=deny_channel_access)
+    with TestClient(app) as client:
+        client.cookies.set("session", auth_session.create_session_token(user_id, 0))
+        yield client, app, user_id
+
+
+def assert_no_event(socket):
+    socket.send_json({"type": "ping", "payload": {}})
+    assert socket.receive_json()["type"] == "pong"
+
+
+def test_new_conversation_message_reaches_participants_outside_the_room(
+    activity_client,
+):
+    client, app, user_id = activity_client
+    workspace_id, conversation_id, channel_id = uuid4(), uuid4(), uuid4()
+    other = uuid4()
+    participants = {user_id, other}
+    app.state.realtime.conversation_members = lambda target: (
+        (workspace_id, participants) if target == conversation_id else None
+    )
+    manager = app.state.realtime
+    with client.websocket_connect("/ws", headers=WS_ORIGIN) as socket:
+        socket.receive_json()
+        client.portal.call(
+            manager.broadcast,
+            conversation_id,
+            "message.created",
+            {"author_id": str(other), "content": "secret"},
+        )
+        assert socket.receive_json() == {
+            "type": "conversation.activity",
+            "payload": {
+                "workspace_id": str(workspace_id),
+                "conversation_id": str(conversation_id),
+                "from_me": False,
+            },
+        }
+        client.portal.call(
+            manager.broadcast,
+            conversation_id,
+            "message.created",
+            {"author_id": str(user_id)},
+        )
+        assert socket.receive_json()["payload"]["from_me"] is True
+        # Regular channels, other event types and removed participants get nothing.
+        client.portal.call(
+            manager.broadcast,
+            channel_id,
+            "message.created",
+            {"author_id": str(other)},
+        )
+        client.portal.call(
+            manager.broadcast,
+            conversation_id,
+            "message.reactions_updated",
+            {"message_id": str(uuid4())},
+        )
+        participants.discard(user_id)
+        client.portal.call(
+            manager.broadcast,
+            conversation_id,
+            "message.created",
+            {"author_id": str(other)},
+        )
+        assert_no_event(socket)
+
+
+def test_revoked_session_never_receives_conversation_activity(
+    activity_client, monkeypatch
+):
+    client, app, user_id = activity_client
+    conversation_id = uuid4()
+    app.state.realtime.conversation_members = lambda _: (uuid4(), {user_id})
+    with client.websocket_connect("/ws", headers=WS_ORIGIN) as socket:
+        socket.receive_json()
+        monkeypatch.setattr(auth_session, "_verified_identity", lambda *_: None)
+        client.portal.call(
+            app.state.realtime.broadcast,
+            conversation_id,
+            "message.created",
+            {"author_id": str(uuid4())},
+        )
+        with pytest.raises(WebSocketDisconnect) as closed:
+            socket.receive_json()
+        assert closed.value.code == 4401
+
+
+def test_activity_lookup_failure_does_not_break_room_delivery(activity_client):
+    client, app, _ = activity_client
+
+    def broken(_):
+        raise RuntimeError("database unavailable")
+
+    app.state.realtime.conversation_members = broken
+    with client.websocket_connect("/ws", headers=WS_ORIGIN) as socket:
+        socket.receive_json()
+        client.portal.call(
+            app.state.realtime.broadcast,
+            uuid4(),
+            "message.created",
+            {"author_id": str(uuid4())},
+        )
+        assert_no_event(socket)
+
+
+@requires_database
+def test_app_resolves_current_conversation_participants(channel_client):
+    client, app, ids, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    group = start(client, workspace_id, ids["bob"], ids["carol"], status=201).json()
+    lookup = app.state.realtime.conversation_members
+    assert lookup(uuid.UUID(group["id"])) == (
+        workspace_id,
+        {ids["alice"], ids["bob"], ids["carol"]},
+    )
+    assert lookup(uuid.UUID(channel["id"])) is None
+    assert lookup(uuid4()) is None
+
+
+@requires_database
+def test_sending_to_a_conversation_announces_activity(channel_client):
+    client, app, ids, workspace_id = channel_client
+    direct = start(client, workspace_id, ids["bob"], status=201).json()
+    app.state.realtime.notify_conversation = AsyncMock()
+    assert send(client, workspace_id, direct["id"]).status_code == 201
+    app.state.realtime.notify_conversation.assert_awaited_once()
+    assert app.state.realtime.notify_conversation.await_args.args[0] == uuid.UUID(
+        direct["id"]
+    )

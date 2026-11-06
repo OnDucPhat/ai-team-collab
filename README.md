@@ -81,7 +81,8 @@ Members can open **Direct messages** from the channels page to talk privately wi
 one person or a group of up to nine. Starting a conversation with the same people
 reopens it. Conversations reuse channel storage and the message thread, so
 replies, reactions, search and typing work there too, but the channel API never
-lists or manages them. Migration `e87d0001c001` only widens the channel type
+lists or manages them. New messages arrive live, and conversations with unseen
+messages are marked **New** in the list and on the channels page. Migration `e87d0001c001` only widens the channel type
 check and adds a unique index. See
 [the design, API and rollback guide](docs/guides/direct-messages.md).
 
