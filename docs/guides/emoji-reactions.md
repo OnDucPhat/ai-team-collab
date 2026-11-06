@@ -26,7 +26,7 @@ Announcement `can_post` is deliberately separate from reaction permission.
 | --- | --- | --- |
 | `GET /reactions` | Repeated `message_ids` UUID query parameters, 1–100 IDs | `{items: [{message_id, reactions: [{emoji, count, reacted_by_me}]}]}` |
 | `PUT /{message_id}/reactions` | `{emoji: string, active: boolean}` | `{message_id, reactions: [{emoji, count, reacted_by_me}]}` |
-| `GET /{message_id}/reactions/users` | Required `emoji`; optional UUID `after`, `limit` 1–100 (default 50) | `{items: [{user_id, display_name}], next_after: UUID \| null}` |
+| `GET /{message_id}/reactions/users` | Required `emoji`; optional `limit` 1–100 (default 50). Legacy UUID order takes `after`; `order=time` takes `cursor` instead | Legacy: `{items: [{user_id, display_name}], next_after: UUID \| null}`. `order=time`: `{items: [{user_id, display_name, reacted_at}], next_after: null, next_cursor: string \| null}` |
 
 PUT sets the desired state rather than blindly toggling: repeating `active: true`
 or `active: false` is safe after a lost response or a concurrent identical request.
