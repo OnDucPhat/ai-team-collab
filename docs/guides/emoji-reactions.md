@@ -26,7 +26,7 @@ Announcement `can_post` is deliberately separate from reaction permission.
 | --- | --- | --- |
 | `GET /reactions` | Repeated `message_ids` UUID query parameters, 1–100 IDs | `{items: [{message_id, reactions: [{emoji, count, reacted_by_me}]}]}` |
 | `PUT /{message_id}/reactions` | `{emoji: string, active: boolean}` | `{message_id, reactions: [{emoji, count, reacted_by_me}]}` |
-| `GET /{message_id}/reactions/users` | Required `emoji`; optional UUID `after`, `limit` 1–100 (default 50) | `{items: [{user_id, display_name}], next_after: UUID \| null}` |
+| `GET /{message_id}/reactions/users` | Required `emoji`; optional `limit` 1–100 (default 50). Legacy UUID order takes `after`; `order=time` takes `cursor` instead | Legacy: `{items: [{user_id, display_name}], next_after: UUID \| null}`. `order=time`: `{items: [{user_id, display_name, reacted_at}], next_after: null, next_cursor: string \| null}` |
 
 PUT sets the desired state rather than blindly toggling: repeating `active: true`
 or `active: false` is safe after a lost response or a concurrent identical request.
@@ -70,15 +70,48 @@ present initially plus admitted additions. A large historical reaction set can
 still produce a finite burst of removals; cleanup is deliberately never blocked.
 
 Snapshots include messages with no reactions and aggregate all requested messages
-in a bounded query set. All IDs must belong to the authorized channel. People are
-ordered by user UUID, with the last returned ID as the next cursor. Names reflect
-current profiles. Leaving/removal does not remove a person's historical reaction.
-Their reaction still contributes to counts, and their user ID and current display
-name remain in **View reactions** for authorized channel readers. This preserves
-the message's reaction history. The former member loses read/react access until
-they regain the required memberships; appearing in that historical list grants
-no access. Public and private channel regressions verify both the retained name
-and the former member's rejected requests.
+in a bounded query set. All IDs must belong to the authorized channel. The legacy
+people endpoint defaults to user UUID order, with the last returned ID as
+`next_after`. Names reflect current profiles. Leaving/removal does not remove a
+person's historical reaction. Their reaction still contributes to counts, and their
+user ID and current display name remain in **View reactions** for authorized channel
+readers. This preserves the message's reaction history. The former member loses
+read/react access until they regain the required memberships; appearing in that
+historical list grants no access. Public and private channel regressions verify both
+the retained name and the former member's rejected requests.
+
+### Time-ordered people pagination
+
+New clients request `GET /{message_id}/reactions/users?emoji=…&order=time`.
+The response is `{items: [{user_id, display_name, reacted_at}], next_after: null,
+next_cursor: string | null}`. Supply `cursor=next_cursor` for subsequent pages;
+the existing limit remains 1–100, default 50. Do not combine `after` with
+`order=time`, or `cursor` with the legacy `order=user` (the default); these
+combinations return 422. Legacy requests and responses keep their UUID contract.
+
+People are ordered earliest first, breaking equal timestamps by user UUID.
+Historical rows have `reacted_at: null`: their original time is unknown, and the
+UI explains this. They precede known times, ordered by UUID within that group.
+Successful new additions receive a database-generated UTC timestamp; a no-op
+retry preserves it, while removing and re-adding receives a new time.
+
+Cursors are versioned base64url JSON containing message ID, canonical emoji,
+nullable timestamp and user UUID. Treat them as opaque. Malformed, unsupported
+or cross-message/emoji cursors return 422 after access checks. Cursor contents
+never authorize access. Pagination does not look up the last reactor, so deleting
+that reaction cannot invalidate an otherwise valid cursor. A stable dataset has
+no duplicates or skips. This is not a frozen snapshot across requests: concurrent
+removal/re-addition may move someone behind the cursor. The browser deduplicates
+user IDs and reloads people when reaction invalidations arrive.
+
+Revision `b79e0055c001` expands `a79e0044c001` with nullable `reacted_at` and an
+index on `(message_id, emoji, reacted_at ASC NULLS FIRST, user_id)`. It first adds
+the column without a default, then sets `clock_timestamp()` for future inserts;
+existing rows remain honestly unknown. Keys, counts and RLS are unchanged. Old
+apps can omit the new column and continue reading/writing reactions. Application
+rollback retains this expanded schema/data; downgrade is only for disposable
+tests or a separate maintenance plan. Frontend/backend roll back together. The
+UUID pagination contract remains available throughout the rollout.
 
 ## Realtime and browser recovery
 
