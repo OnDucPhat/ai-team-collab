@@ -36,6 +36,8 @@ type ChannelWorkspace = {
 export type ChannelsPageProps = {
   workspaceId: string
   channelId?: string
+  collapsed: ReadonlySet<string | null>
+  onToggleCategory: (category: string | null) => void
   loadWorkspace: (signal: AbortSignal) => Promise<ChannelWorkspace>
   Conversation?: ComponentType<{
     workspaceId: string
@@ -61,6 +63,8 @@ type DialogState = {
 export function ChannelsPage({
   workspaceId,
   channelId,
+  collapsed,
+  onToggleCategory,
   loadWorkspace,
   Switcher,
   Conversation,
@@ -81,9 +85,6 @@ export function ChannelsPage({
   const [connection, setConnection] = useState('Connecting')
   const [permissionRevision, setPermissionRevision] = useState(0)
   const [permissionPending, setPermissionPending] = useState(true)
-  const [collapsed, setCollapsed] = useState<Set<string | null>>(
-    () => new Set(),
-  )
   const organizationRequest = useRef<{
     controller: AbortController
     channelId: string
@@ -359,6 +360,7 @@ export function ChannelsPage({
     name: string,
     visibility: Channel['visibility'],
     organization?: { category: string | null; sort: number },
+    type: Channel['type'] = 'text',
   ) {
     const lifecycleSignal = lifecycle.current?.signal
     if (
@@ -400,7 +402,7 @@ export function ChannelsPage({
               signal,
             )
           : mode === 'create'
-            ? await createChannel(workspaceId, name, visibility, signal)
+            ? await createChannel(workspaceId, name, visibility, type, signal)
             : mode === 'rename' && target
               ? await renameChannel(workspaceId, target.id, name, signal)
               : mode === 'topic' && target
@@ -604,14 +606,7 @@ export function ChannelsPage({
                 channelId={channelId}
                 channels={channels}
                 collapsed={collapsed}
-                onToggle={(category) =>
-                  setCollapsed((previous) => {
-                    const next = new Set(previous)
-                    if (next.has(category)) next.delete(category)
-                    else next.add(category)
-                    return next
-                  })
-                }
+                onToggle={onToggleCategory}
               />
             </aside>
             <section
@@ -704,11 +699,14 @@ export function ChannelsPage({
             mode={dialog.mode}
             channel={dialog.channel}
             canCreatePrivate={workspace?.canCreatePrivate ?? false}
+            canCreateAnnouncement={workspace?.canCreatePrivate ?? false}
             pending={pending}
             error={dialogError}
             returnFocus={dialog.trigger}
             onCancel={() => setDialog(null)}
-            onSubmit={(name, visibility) => void save(name, visibility)}
+            onSubmit={(name, visibility, type) =>
+              void save(name, visibility, undefined, type)
+            }
           />
         )}
     </div>

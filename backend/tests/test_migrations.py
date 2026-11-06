@@ -41,7 +41,8 @@ def insert_user(connection, email: str) -> None:
 def test_categories_follow_the_merged_topic_migration_with_one_head():
     scripts = ScriptDirectory.from_config(alembic_config())
     assert scripts.get_heads() == ["c5d83e7f1a20"]
-    assert scripts.get_revision("c5d83e7f1a20").down_revision == "a79e0044c001"
+    assert scripts.get_revision("c5d83e7f1a20").down_revision == "b79e0055c001"
+    assert scripts.get_revision("b79e0055c001").down_revision == "a79e0044c001"
     assert scripts.get_revision("a79e0044c001").down_revision == "4b5e89fafe4a"
     assert scripts.get_revision("4b5e89fafe4a").down_revision == "dc2355470d78"
     assert scripts.get_revision("dc2355470d78").down_revision == "0010"
@@ -481,7 +482,7 @@ def test_message_edit_expansion_keeps_legacy_writes_and_scrubs_deletions(
         "VALUES (:id,:c,:u,gen_random_uuid(),:content)"
     )
     try:
-        command.upgrade(config, "a79e0044c001")
+        command.upgrade(config, "b79e0055c001")
         with engine.begin() as connection:
             connection.execute(
                 text(
@@ -525,7 +526,7 @@ def test_message_edit_expansion_keeps_legacy_writes_and_scrubs_deletions(
                 text("UPDATE messages SET content='',deleted_at=now() WHERE id=:m"),
                 ids,
             )
-        command.downgrade(config, "a79e0044c001")
+        command.downgrade(config, "b79e0055c001")
         with engine.begin() as connection:
             assert (
                 connection.scalar(text("SELECT content FROM messages WHERE id=:m"), ids)

@@ -85,7 +85,7 @@ it('updates the marker from server visibility without changing selection or navi
   )
 })
 
-it('keeps private links inside keyboard and mouse category disclosures', async () => {
+it('keeps the selected private channel visible while collapsing its peers by mouse and keyboard', async () => {
   const user = userEvent.setup()
   function Sidebar() {
     const [collapsed, setCollapsed] = useState<Set<string | null>>(new Set())
@@ -99,6 +99,12 @@ it('keeps private links inside keyboard and mouse category disclosures', async (
               ...channelFixtures[0],
               category: 'Projects',
               visibility: 'private',
+            },
+            {
+              ...channelFixtures[0],
+              id: 'other',
+              name: 'Other',
+              category: 'Projects',
             },
           ]}
           collapsed={collapsed}
@@ -117,16 +123,60 @@ it('keeps private links inside keyboard and mouse category disclosures', async (
     expanded: true,
   })
   await user.click(toggle)
-  expect(
-    screen.queryByRole('link', { name: /^General\s*Private$/ }),
-  ).not.toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'General Private' })).toBeVisible()
+  expect(screen.queryByRole('link', { name: 'Other' })).not.toBeInTheDocument()
   expect(toggle).toHaveAttribute('aria-expanded', 'false')
   await user.keyboard('{Enter}')
   const link = screen.getByRole('link', { name: /^General\s*Private$/ })
   expect(link).toHaveAttribute('aria-current', 'page')
   expect(within(link).getByText('lock')).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Other' })).toBeVisible()
   await user.keyboard(' ')
+  expect(screen.getByRole('link', { name: 'General Private' })).toBeVisible()
+  expect(screen.queryByRole('link', { name: 'Other' })).not.toBeInTheDocument()
+})
+
+it('updates the visible selection in collapsed groups without reviving a removed private channel', () => {
+  const channels = [
+    { ...channelFixtures[0], visibility: 'private' as const },
+    { ...channelFixtures[0], id: 'other', name: 'Other', category: 'Projects' },
+  ]
+  function Sidebar({
+    channelId,
+    removed = false,
+  }: {
+    channelId: string
+    removed?: boolean
+  }) {
+    return (
+      <MemoryRouter>
+        <ChannelSidebar
+          workspaceId="team"
+          channelId={channelId}
+          channels={removed ? channels.slice(1) : channels}
+          collapsed={new Set([null, 'Projects'])}
+          onToggle={vi.fn()}
+        />
+      </MemoryRouter>
+    )
+  }
+  const view = render(<Sidebar channelId="general" />)
+  expect(screen.getByRole('link', { name: 'General Private' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
+  expect(screen.queryByRole('link', { name: 'Other' })).not.toBeInTheDocument()
+  view.rerender(<Sidebar channelId="other" />)
+  expect(screen.getByRole('link', { name: 'Other' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
   expect(
-    screen.queryByRole('link', { name: /^General\s*Private$/ }),
+    screen.queryByRole('link', { name: 'General Private' }),
+  ).not.toBeInTheDocument()
+  view.rerender(<Sidebar channelId="general" removed />)
+  expect(screen.queryByRole('link')).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Uncategorized' }),
   ).not.toBeInTheDocument()
 })

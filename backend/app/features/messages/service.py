@@ -6,7 +6,7 @@ from sqlalchemy import delete, exists, func, select, tuple_
 from sqlalchemy.orm import Session, aliased
 
 from app.features.auth.models import User
-from app.features.channels.service import require_channel, transaction
+from app.features.channels.service import can_manage, require_channel, transaction
 from app.features.messages.models import Message
 from app.features.messages.reactions_models import MessageReaction
 from app.features.messages.schemas import (
@@ -79,7 +79,7 @@ def send_message(
         channel, role = require_channel(
             session, workspace_id, channel_id, user_id, require_membership=True
         )
-        if channel.type == "announcement" and role not in ("owner", "admin"):
+        if channel.type == "announcement" and not can_manage(role):
             raise HTTPException(
                 403,
                 "Only workspace admins and owners can post in announcement channels.",

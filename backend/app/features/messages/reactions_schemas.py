@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Annotated
 from uuid import UUID
 
@@ -47,8 +48,10 @@ class ReactionPage(BaseModel):
 class Reactor(BaseModel):
     user_id: UUID
     display_name: str
+    reacted_at: datetime | None = None
 
 
 class ReactorPage(BaseModel):
     items: list[Reactor]
     next_after: UUID | None
+    next_cursor: str | None = None

@@ -24,7 +24,15 @@ function ChannelWorkspaceSwitcher({
   )
 }
 
-export function WorkspaceChannelsRoute() {
+type WorkspaceChannelsRouteProps = {
+  collapsedByWorkspace: ReadonlyMap<string, ReadonlySet<string | null>>
+  onToggleCategory: (workspaceId: string, category: string | null) => void
+}
+
+export function WorkspaceChannelsRoute({
+  collapsedByWorkspace,
+  onToggleCategory,
+}: WorkspaceChannelsRouteProps) {
   const { workspaceId = '', channelId } = useParams()
   const loadWorkspace = useCallback(
     async (signal: AbortSignal) => {
@@ -51,6 +59,8 @@ export function WorkspaceChannelsRoute() {
       key={workspaceId}
       workspaceId={workspaceId}
       channelId={channelId}
+      collapsed={collapsedByWorkspace.get(workspaceId) ?? new Set()}
+      onToggleCategory={(category) => onToggleCategory(workspaceId, category)}
       loadWorkspace={loadWorkspace}
       Switcher={ChannelWorkspaceSwitcher}
       Conversation={ChannelConversation}

@@ -269,7 +269,11 @@ it('refreshes privacy labels and private-only categories from the authoritative 
 
 it('groups visible channels and collapses by mouse and keyboard while retaining selection and refresh state', async () => {
   const channel = { ...channelFixtures[0], category: 'Projects', sort: 2 }
-  api((path) => (path === base ? reply([channel]) : undefined))
+  api((path) =>
+    path === base
+      ? reply([channel, { ...channel, id: 'other', name: 'Other' }])
+      : undefined,
+  )
   const user = userEvent.setup()
   const view = mount()
   const toggle = await screen.findByRole('button', {
@@ -279,9 +283,8 @@ it('groups visible channels and collapses by mouse and keyboard while retaining 
   expect(toggle).toHaveAttribute('aria-controls')
   await user.click(toggle)
   expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  expect(
-    screen.queryByRole('link', { name: 'General' }),
-  ).not.toBeInTheDocument()
+  expect(screen.getByRole('link', { name: 'General' })).toBeVisible()
+  expect(screen.queryByRole('link', { name: 'Other' })).not.toBeInTheDocument()
   expect(screen.getByRole('heading', { name: 'General' })).toBeVisible()
   act(() =>
     sockets.options
@@ -302,10 +305,99 @@ it('groups visible channels and collapses by mouse and keyboard while retaining 
   )
   await user.keyboard(' ')
   expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await user.click(screen.getByRole('button', { name: 'Open another channel' }))
+  expect(screen.getByRole('link', { name: 'Other' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
+  expect(
+    screen.queryByRole('link', { name: 'General' }),
+  ).not.toBeInTheDocument()
   view.unmount()
   mount()
   expect(
     await screen.findByRole('button', { name: 'Projects', expanded: true }),
+  ).toBeVisible()
+})
+
+it('remembers category disclosures separately for each workspace across navigation', async () => {
+  api((path) => {
+    if (path === '/workspaces')
+      return reply([
+        channelWorkspaceFixture,
+        { ...channelWorkspaceFixture, id: 'other', name: 'Other team' },
+      ])
+    const workspaceId =
+      path === base
+        ? 'team'
+        : path === '/workspaces/other/channels'
+          ? 'other'
+          : null
+    if (workspaceId)
+      return reply([
+        {
+          ...channelFixtures[0],
+          workspace_id: workspaceId,
+          category: 'Projects',
+        },
+        {
+          ...channelFixtures[0],
+          workspace_id: workspaceId,
+          id: 'peer',
+          name: 'Peer',
+          category: 'Projects',
+        },
+        {
+          ...channelFixtures[0],
+          workspace_id: workspaceId,
+          id: 'loose',
+          name: 'Loose',
+        },
+      ])
+  })
+  const user = userEvent.setup()
+  async function switchWorkspace(name: string) {
+    await user.click(screen.getByRole('button', { name: /^Switch workspace:/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Switch workspace' })
+    await user.click(
+      await within(dialog).findByRole('link', { name: new RegExp('^' + name) }),
+    )
+  }
+  mount()
+  await user.click(await screen.findByRole('button', { name: 'Projects' }))
+  await user.click(screen.getByRole('button', { name: 'Uncategorized' }))
+  await switchWorkspace('Other team')
+  expect(
+    await screen.findByRole('button', { name: 'Projects', expanded: true }),
+  ).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Uncategorized', expanded: true }),
+  ).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Uncategorized' }))
+  await switchWorkspace('Project team')
+  expect(
+    await screen.findByRole('button', { name: 'Projects', expanded: false }),
+  ).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Uncategorized', expanded: false }),
+  ).toBeVisible()
+  expect(screen.queryByRole('link', { name: 'Peer' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Uncategorized' }))
+  await switchWorkspace('Other team')
+  expect(
+    await screen.findByRole('button', { name: 'Projects', expanded: true }),
+  ).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Uncategorized', expanded: false }),
+  ).toBeVisible()
+  await user.click(screen.getByRole('link', { name: 'All workspaces' }))
+  await screen.findByRole('heading', { name: 'Your workspaces' })
+  await user.click(screen.getByRole('link', { name: /^Project team/ }))
+  expect(
+    await screen.findByRole('button', { name: 'Projects', expanded: false }),
+  ).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Uncategorized', expanded: true }),
   ).toBeVisible()
 })
 
@@ -707,12 +799,87 @@ it('creates a channel with public default, trims its name and selects it', async
     base,
     expect.objectContaining({
       method: 'POST',
-      body: JSON.stringify({ name: 'Planning', visibility: 'public' }),
+      body: JSON.stringify({
+        name: 'Planning',
+        visibility: 'public',
+        type: 'text',
+      }),
     }),
   )
   expect(screen.getByLabelText('Current route')).toHaveTextContent(
     '/app/workspaces/team/channels/planning',
   )
+})
+
+it.each(['owner', 'admin'])(
+  'creates an announcement through the existing dialog and API as %s',
+  async (role) => {
+    let created = false
+    const channel = {
+      ...channelFixtures[0],
+      id: 'news',
+      name: 'Team news',
+      type: 'announcement',
+    }
+    const fetch = api((path, init) => {
+      if (path === '/workspaces')
+        return reply([{ ...channelWorkspaceFixture, role }])
+      if (path === base && init?.method === 'POST') {
+        created = true
+        return reply(channel, 201)
+      }
+      if (path === base) return reply(created ? [channel] : [])
+    })
+    const user = userEvent.setup()
+    mount('/app/workspaces/team/channels')
+    await user.click(
+      await screen.findByRole('button', { name: 'Create channel' }),
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Create channel' })
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'Channel name' }),
+      'Team news',
+    )
+    await user.click(
+      within(dialog).getByRole('radio', { name: 'Announcement' }),
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }))
+    expect(
+      await screen.findByRole('heading', { name: 'Team news' }),
+    ).toBeVisible()
+    expect(fetch).toHaveBeenCalledWith(
+      base,
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Team news',
+          visibility: 'public',
+          type: 'announcement',
+        }),
+      }),
+    )
+    expect(
+      screen.getByRole('link', { name: 'Team news Announcement' }),
+    ).toBeVisible()
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled(),
+    )
+  },
+)
+
+it('does not offer announcement creation to a workspace member', async () => {
+  api((path) =>
+    path === '/workspaces'
+      ? reply([{ ...channelWorkspaceFixture, role: 'member' }])
+      : undefined,
+  )
+  const user = userEvent.setup()
+  mount()
+  await user.click(
+    await screen.findByRole('button', { name: 'Create channel' }),
+  )
+  expect(screen.getByRole('radio', { name: 'Announcement' })).toBeDisabled()
+  expect(screen.getByRole('radio', { name: 'Text' })).toBeChecked()
 })
 
 it('renames a channel and receives sidebar updates from another session', async () => {
@@ -1109,6 +1276,7 @@ it.each(['member', 'admin', 'owner'])(
         body: JSON.stringify({
           name: 'General',
           visibility: canManage ? 'private' : 'public',
+          type: 'text',
         }),
       }),
     )

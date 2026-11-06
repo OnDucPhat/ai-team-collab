@@ -4,6 +4,7 @@ import {
   setReaction,
   listReactors,
   type ReactionSummary,
+  ReactionRequestError,
 } from './reactionsApi'
 
 type Intent = { emoji: string; active: boolean }
@@ -14,6 +15,7 @@ type ReactionState = {
   error: string
   retry?: Intent
   revision: number
+  addBlockedUntil: number
 }
 const empty: ReactionState = {
   reactions: [],
@@ -21,6 +23,7 @@ const empty: ReactionState = {
   pending: false,
   error: '',
   revision: 0,
+  addBlockedUntil: 0,
 }
 
 export class ReactionsStore {
@@ -31,6 +34,7 @@ export class ReactionsStore {
   private listeners = new Set<() => void>()
   private requests = new Set<AbortController>()
   private timer: ReturnType<typeof setTimeout> | undefined
+  private cooldowns = new Map<string, ReturnType<typeof setTimeout>>()
   private running = false
   private onRevoke = () => {}
 
@@ -47,6 +51,8 @@ export class ReactionsStore {
   dispose() {
     this.running = false
     clearTimeout(this.timer)
+    for (const timer of this.cooldowns.values()) clearTimeout(timer)
+    this.cooldowns.clear()
     this.timer = undefined
     for (const request of this.requests) request.abort()
     this.requests.clear()
@@ -155,6 +161,7 @@ export class ReactionsStore {
   async set(id: string, emoji: string, active: boolean) {
     const previous = this.get(id)
     if (!this.running || previous.pending || previous.loading) return
+    if (active && previous.addBlockedUntil > Date.now()) return
     const intent = { emoji, active }
     const old = previous.reactions.find((r) => r.emoji === emoji)
     const count =
@@ -181,13 +188,37 @@ export class ReactionsStore {
       if (this.revoked(reason)) return
       const uncertain =
         !(reason instanceof MessageRequestError) || reason.status >= 500
+      const capped =
+        reason instanceof ReactionRequestError &&
+        reason.status === 409 &&
+        reason.code === 'reaction_limit_reached'
+      const throttled =
+        reason instanceof ReactionRequestError &&
+        reason.status === 429 &&
+        reason.code === 'reaction_rate_limited'
+      if (throttled) {
+        const until = Date.now() + reason.retryAfter * 1000
+        this.update(id, { addBlockedUntil: until })
+        clearTimeout(this.cooldowns.get(id))
+        this.cooldowns.set(
+          id,
+          setTimeout(() => {
+            this.cooldowns.delete(id)
+            if (this.running) this.update(id, { addBlockedUntil: 0 })
+          }, reason.retryAfter * 1000),
+        )
+      }
       this.update(id, {
         reactions: previous.reactions,
         pending: false,
         retry: uncertain ? intent : undefined,
-        error: uncertain
-          ? 'We could not confirm the reaction. Retry the same change safely.'
-          : 'We could not update the reaction. Please try again.',
+        error: capped
+          ? 'You can use up to 20 emoji on one message. Remove a reaction before adding another.'
+          : throttled
+            ? `Wait ${reason.retryAfter} seconds before adding another reaction. You can still remove reactions.`
+            : uncertain
+              ? 'We could not confirm the reaction. Retry the same change safely.'
+              : 'We could not update the reaction. Please try again.',
       })
     } finally {
       this.requests.delete(request)

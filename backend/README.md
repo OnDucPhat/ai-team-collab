@@ -629,11 +629,13 @@ category/sort metadata through a separate authorized organization endpoint.
 
 [Announcement channels](../docs/guides/announcement-channels.md) add `type`
 (`text` by default, or `announcement`) and a membership/role-derived `can_post`
-to full channel responses. Release A accepts the create request field but rejects
-announcement creation (409 for an eligible Owner/Admin, 403 for a Member).
+to full channel responses. Release B enables announcement creation (201 for an
+eligible Owner/Admin, 403 for a Member); the creator joins the new channel in
+the same transaction. Omitting `type` still creates a text channel.
 Root and reply sends in existing announcement channels require current
-Owner/Admin authority after the normal membership checks. Creation is enabled
-only by a later release after rollback enforcement has been verified.
+Owner/Admin authority through the shared `can_manage` policy after the normal
+membership checks. FE and BE must be rolled back together to an
+enforcement-capable release.
 
 Changing visibility and restore belong to
 separate stories.

@@ -8,8 +8,22 @@ import { LandingPage } from '@/features/landing/LandingPage'
 import { WorkspacesPage } from '@/features/workspaces/WorkspacesPage'
 import { WorkspaceMembersPage } from '@/features/workspaces/WorkspaceMembersPage'
 import { AcceptInvitationPage } from '@/features/workspaces/AcceptInvitationPage'
+import { useState } from 'react'
 
 export function App() {
+  const [collapsedByWorkspace, setCollapsedByWorkspace] = useState<
+    ReadonlyMap<string, ReadonlySet<string | null>>
+  >(() => new Map())
+
+  function toggleCategory(workspaceId: string, category: string | null) {
+    setCollapsedByWorkspace((previous) => {
+      const categories = new Set(previous.get(workspaceId))
+      if (categories.has(category)) categories.delete(category)
+      else categories.add(category)
+      return new Map(previous).set(workspaceId, categories)
+    })
+  }
+
   return (
     <Routes>
       <Route path="/" element={<LandingPage />} />
@@ -27,7 +41,12 @@ export function App() {
       <Route path="/app/workspaces" element={<WorkspacesPage />} />
       <Route
         path="/app/workspaces/:workspaceId/channels/:channelId?"
-        element={<WorkspaceChannelsRoute />}
+        element={
+          <WorkspaceChannelsRoute
+            collapsedByWorkspace={collapsedByWorkspace}
+            onToggleCategory={toggleCategory}
+          />
+        }
       />
       <Route path="/accept-invitation" element={<AcceptInvitationPage />} />
       <Route

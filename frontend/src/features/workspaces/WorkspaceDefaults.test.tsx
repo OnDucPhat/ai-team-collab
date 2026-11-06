@@ -1,3 +1,4 @@
+import { MemoryRouter } from 'react-router'
 import { act, render, screen, waitFor } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -28,7 +29,7 @@ it('shows the persisted default and changes it only after a successful save', as
     }),
   )
   const user = userEvent.setup()
-  render(<WorkspacesPage />)
+  render(<WorkspacesPage />, { wrapper: MemoryRouter })
   await screen.findByRole('heading', { name: 'Design team' })
   expect(await screen.findByText('Default workspace')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Manage Design team' }))
@@ -59,7 +60,7 @@ it('removes the directory when the preference request reports an expired session
       path === '/workspaces' ? reply([workspace]) : reply({}, 401),
     ),
   )
-  render(<WorkspacesPage />)
+  render(<WorkspacesPage />, { wrapper: MemoryRouter })
   expect(
     await screen.findByText('Sign in to view your workspaces.'),
   ).toBeVisible()
@@ -78,7 +79,7 @@ it('reloads the default controls when the user restores a session and retries', 
     }),
   )
   const user = userEvent.setup()
-  render(<WorkspacesPage />)
+  render(<WorkspacesPage />, { wrapper: MemoryRouter })
   await screen.findByText('Sign in to view your workspaces.')
   signedIn = true
   await user.click(screen.getByRole('button', { name: 'Try again' }))
@@ -99,7 +100,7 @@ it('explains the sign-in destination and offers an explicit link without navigat
         : reply({ workspace_id: 'team' }),
     ),
   )
-  render(<WorkspacesPage />)
+  render(<WorkspacesPage />, { wrapper: MemoryRouter })
   const summary = await screen.findByRole('region', {
     name: 'Default workspace preference',
   })
@@ -124,7 +125,7 @@ it('distinguishes loading from no preference and explains the fallback after cle
           }),
     ),
   )
-  render(<WorkspacesPage />)
+  render(<WorkspacesPage />, { wrapper: MemoryRouter })
   await screen.findByRole('heading', { name: 'Design team' })
   expect(screen.getByText('Loading your sign-in preference…')).toBeVisible()
   expect(screen.queryByText('No default selected')).not.toBeInTheDocument()
@@ -152,7 +153,7 @@ it('announces set and clear only after the server confirms, and names the saved 
     }),
   )
   const user = userEvent.setup()
-  render(<WorkspacesPage />)
+  render(<WorkspacesPage />, { wrapper: MemoryRouter })
   await user.click(
     await screen.findByRole('button', { name: 'Manage Design team' }),
   )
@@ -197,7 +198,7 @@ it('does not show a saved destination or a success message after an ambiguous sa
     }),
   )
   const user = userEvent.setup()
-  render(<WorkspacesPage />)
+  render(<WorkspacesPage />, { wrapper: MemoryRouter })
   await user.click(
     await screen.findByRole('button', { name: 'Manage Design team' }),
   )
@@ -225,7 +226,7 @@ it('requires the saved response to confirm the requested choice before announcin
     }),
   )
   const user = userEvent.setup()
-  render(<WorkspacesPage />)
+  render(<WorkspacesPage />, { wrapper: MemoryRouter })
   await user.click(
     await screen.findByRole('button', { name: 'Manage Design team' }),
   )
@@ -250,7 +251,7 @@ it('stops labeling the previous choice as confirmed after a save with an unknown
     }),
   )
   const user = userEvent.setup()
-  render(<WorkspacesPage />)
+  render(<WorkspacesPage />, { wrapper: MemoryRouter })
   expect(await screen.findByText('Default workspace')).toBeVisible()
   await user.click(screen.getByRole('button', { name: 'Manage Other team' }))
   await user.click(
@@ -279,7 +280,7 @@ it('restores controls when refreshing cancels a pending save and ignores its lat
     }),
   )
   const user = userEvent.setup()
-  render(<WorkspacesPage />)
+  render(<WorkspacesPage />, { wrapper: MemoryRouter })
   await user.click(
     await screen.findByRole('button', { name: 'Manage Design team' }),
   )

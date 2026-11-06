@@ -19,6 +19,7 @@ from app.features.channels.service import (
     member_display_name,
 )
 from app.features.health.router import router as health_router
+from app.features.messages.reactions_limits import ReactionLimiter
 from app.features.messages.router import router as messages_router
 from app.features.profile.router import router as profile_router
 from app.features.realtime.router import router as realtime_router
@@ -42,6 +43,7 @@ def create_app(*, channel_access: ChannelAccess = can_access_channel) -> FastAPI
     )
     application.state.auth_limiter = RateLimiter()
     application.state.avatar_limiter = RateLimiter(attempt_limit=10)
+    application.state.reaction_limiter = ReactionLimiter()
     application.state.realtime = ConnectionManager(
         channel_access, can_receive_channel_update, member_display_name
     )
