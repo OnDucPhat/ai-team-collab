@@ -35,6 +35,15 @@ def transaction(session: Session):
         raise
 
 
+# Direct and group conversations reuse channel storage and messaging, but they
+# are never listed, discovered, joined or managed through channel endpoints.
+CONVERSATION_TYPES = ("direct", "group")
+
+
+def is_channel():
+    return Channel.type.not_in(CONVERSATION_TYPES)
+
+
 def member_of_channel(user_id: uuid.UUID):
     return (
         select(ChannelMember.channel_id)
@@ -95,7 +104,10 @@ def require_channel(
         .where(
             Channel.id == channel_id,
             Channel.workspace_id == workspace_id,
-            member_of_channel(user_id) if require_membership else visible_to(user_id),
+            # Message endpoints require membership and serve conversations too.
+            member_of_channel(user_id)
+            if require_membership
+            else (visible_to(user_id) & is_channel()),
         )
         .with_for_update()
     )
@@ -115,7 +127,9 @@ def require_available_name(
     # All channel writers hold the workspace lock. This also protects Unicode
     # casefold comparisons without changing the deployed schema or legacy names.
     names = session.execute(
-        select(Channel.id, Channel.name).where(Channel.workspace_id == workspace_id)
+        select(Channel.id, Channel.name).where(
+            Channel.workspace_id == workspace_id, is_channel()
+        )
     )
     if any(
         existing_id != channel_id and existing.strip().casefold() == name.casefold()
@@ -173,6 +187,7 @@ def list_channels(
                 Channel.workspace_id == workspace_id,
                 Channel.archived_at.is_(None),
                 visible_to(user_id),
+                is_channel(),
             )
             .order_by(Channel.sort, Channel.created_at.desc(), Channel.id.desc())
         ).all()

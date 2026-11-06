@@ -40,7 +40,8 @@ def insert_user(connection, email: str) -> None:
 
 def test_categories_follow_the_merged_topic_migration_with_one_head():
     scripts = ScriptDirectory.from_config(alembic_config())
-    assert scripts.get_heads() == ["a79e0044c001"]
+    assert scripts.get_heads() == ["e87d0001c001"]
+    assert scripts.get_revision("e87d0001c001").down_revision == "a79e0044c001"
     assert scripts.get_revision("a79e0044c001").down_revision == "4b5e89fafe4a"
     assert scripts.get_revision("4b5e89fafe4a").down_revision == "dc2355470d78"
     assert scripts.get_revision("dc2355470d78").down_revision == "0010"
@@ -462,6 +463,77 @@ def test_channel_upgrade_preserves_existing_workspace_reads_and_writes(monkeypat
                 )
                 == workspace_id
             )
+    finally:
+        engine.dispose()
+        command.downgrade(config, "base")
+
+
+@requires_database
+def test_conversation_types_keep_legacy_channels_and_downgrade_cleanly(monkeypatch):
+    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+    config = alembic_config()
+    engine = create_engine(database_url())
+    values = {"u": uuid.uuid4(), "w": uuid.uuid4(), "c": uuid.uuid4()}
+    try:
+        command.upgrade(config, "a79e0044c001")
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO users (id,email,password_hash,display_name) "
+                    "VALUES (:u,'legacy@example.com','hash','Legacy')"
+                ),
+                values,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO workspaces (id,name,created_by) "
+                    "VALUES (:w,'Legacy',:u)"
+                ),
+                values,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO channels (id,workspace_id,name,visibility,created_by) "
+                    "VALUES (:c,:w,'Before','public',:u)"
+                ),
+                values,
+            )
+        command.upgrade(config, "e87d0001c001")
+        insert = text(
+            "INSERT INTO channels (workspace_id,name,visibility,type,created_by) "
+            "VALUES (:w,:n,'private',:t,:u)"
+        )
+        with engine.begin() as connection:
+            # The previous app keeps writing text channels without a type.
+            connection.execute(
+                text(
+                    "INSERT INTO channels (workspace_id,name,visibility,created_by) "
+                    "VALUES (:w,'After','public',:u)"
+                ),
+                values,
+            )
+            connection.execute(
+                text("UPDATE channels SET name='Renamed' WHERE id=:c"), values
+            )
+            for name, kind in [("direct:a:b", "direct"), ("group:x", "group")]:
+                connection.execute(insert, {**values, "n": name, "t": kind})
+            # Group and channel names stay free to repeat; only direct keys are unique.
+            connection.execute(insert, {**values, "n": "group:x", "t": "group"})
+            connection.execute(insert, {**values, "n": "direct:a:b", "t": "text"})
+        with pytest.raises(IntegrityError):
+            with engine.begin() as connection:
+                connection.execute(insert, {**values, "n": "direct:a:b", "t": "direct"})
+        command.downgrade(config, "a79e0044c001")
+        with engine.begin() as connection:
+            assert (
+                connection.scalar(
+                    text(
+                        "SELECT count(*) FROM channels WHERE type IN ('direct','group')"
+                    )
+                )
+                == 0
+            )
+            assert connection.scalar(text("SELECT count(*) FROM channels")) == 3
     finally:
         engine.dispose()
         command.downgrade(config, "base")

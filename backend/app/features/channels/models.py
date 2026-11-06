@@ -8,6 +8,7 @@ from sqlalchemy import (
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
+    Index,
     Integer,
     String,
     UniqueConstraint,
@@ -25,11 +26,20 @@ class Channel(Base):
     __table_args__ = (
         CheckConstraint("length(trim(name)) > 0", name="name_not_blank"),
         CheckConstraint("visibility IN ('public', 'private')", name="visibility_valid"),
-        CheckConstraint("type IN ('text', 'announcement')", name="type_valid"),
+        CheckConstraint(
+            "type IN ('text', 'announcement', 'direct', 'group')", name="type_valid"
+        ),
         CheckConstraint("sort >= 0", name="sort_nonnegative"),
         # A composite foreign key from channel_members points here, so (id,
         # workspace_id) needs a unique key even though id alone is the primary key.
         UniqueConstraint("id", "workspace_id", name="uq_channels_id_workspace_id"),
+        Index(
+            "uq_channels_direct_key",
+            "workspace_id",
+            "name",
+            unique=True,
+            postgresql_where=text("type = 'direct'"),
+        ),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(

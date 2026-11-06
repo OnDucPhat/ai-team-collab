@@ -509,6 +509,14 @@ export function ChannelsPage({
                 View members
               </Link>
             )}
+            {workspace && (
+              <Link
+                to={`/app/workspaces/${encodeURIComponent(workspaceId)}/messages`}
+                className="min-h-11 content-center"
+              >
+                Direct messages
+              </Link>
+            )}
             <Link to="/profile" className="min-h-11 content-center">
               My profile
             </Link>
