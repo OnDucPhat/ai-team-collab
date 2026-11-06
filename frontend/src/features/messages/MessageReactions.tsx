@@ -67,6 +67,7 @@ function ReactionControls({
   const [hovered, setHovered] = useState<string | null>(null)
   const tooltip = useId()
   const disabled = state.loading || state.pending || Boolean(state.retry)
+  const additionsBlocked = state.addBlockedUntil > 0
   const selectedEmoji = state.reactions.some((r) => r.emoji === selected)
     ? selected
     : state.reactions[0]?.emoji
@@ -92,7 +93,9 @@ function ReactionControls({
           >
             <button
               type="button"
-              disabled={disabled}
+              disabled={
+                disabled || (additionsBlocked && !reaction.reacted_by_me)
+              }
               aria-label={`${reaction.emoji}: ${reaction.count} ${reaction.count === 1 ? 'reaction' : 'reactions'}`}
               aria-pressed={reaction.reacted_by_me}
               aria-describedby={
@@ -145,7 +148,7 @@ function ReactionControls({
         <button
           type="button"
           ref={addTrigger}
-          disabled={disabled}
+          disabled={disabled || additionsBlocked}
           onClick={() => {
             setHovered(null)
             setPicker(true)
