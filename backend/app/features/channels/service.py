@@ -148,13 +148,8 @@ def create_channel(
 ) -> ChannelResponse:
     with transaction(session):
         _, role = require_workspace_role(session, workspace_id, user_id, "member")
-        if channel_type == "announcement":
-            if not can_manage(role):
-                raise WorkspaceForbidden
-            # Release A must remain safe with a pre-enforcement rollback app.
-            raise HTTPException(
-                409, "Announcement channel creation is not enabled yet."
-            )
+        if channel_type == "announcement" and not can_manage(role):
+            raise WorkspaceForbidden
         if visibility == "private" and not can_manage(role):
             raise WorkspaceForbidden
         require_available_name(session, workspace_id, name)
@@ -534,9 +529,7 @@ def discover_channels(
         )
         return [
             ChannelDiscoveryResponse(
-                **channel_response(
-                    channel, role, channel.id in member_ids
-                ).model_dump()
+                **channel_response(channel, role, channel.id in member_ids).model_dump()
             )
             for channel in channels
         ]
