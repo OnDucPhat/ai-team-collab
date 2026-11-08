@@ -26,8 +26,14 @@ class Channel(Base):
     __table_args__ = (
         CheckConstraint("length(trim(name)) > 0", name="name_not_blank"),
         CheckConstraint("visibility IN ('public', 'private')", name="visibility_valid"),
+        CheckConstraint("type IN ('text', 'announcement')", name="type_valid"),
         CheckConstraint(
-            "type IN ('text', 'announcement', 'direct', 'group')", name="type_valid"
+            "conversation_type IS NULL OR conversation_type IN ('direct', 'group')",
+            name="conversation_type_valid",
+        ),
+        CheckConstraint(
+            "conversation_type IS NULL OR (type = 'text' AND visibility = 'private')",
+            name="conversation_private_text",
         ),
         CheckConstraint("sort >= 0", name="sort_nonnegative"),
         # A composite foreign key from channel_members points here, so (id,
@@ -38,7 +44,7 @@ class Channel(Base):
             "workspace_id",
             "name",
             unique=True,
-            postgresql_where=text("type = 'direct'"),
+            postgresql_where=text("conversation_type = 'direct'"),
         ),
     )
 
@@ -55,6 +61,9 @@ class Channel(Base):
     topic: Mapped[str | None] = mapped_column(String(250), nullable=True)
     visibility: Mapped[str] = mapped_column(String(10))
     type: Mapped[str] = mapped_column(String(12), server_default=text("'text'"))
+    # Direct and group conversations are private text channels with this marker.
+    # Earlier app versions read every channel row as text or announcement.
+    conversation_type: Mapped[str | None] = mapped_column(String(12), nullable=True)
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.now()

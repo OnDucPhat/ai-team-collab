@@ -10,7 +10,7 @@ from app.core.database import get_engine
 from app.features.auth.models import User
 from app.features.channels.models import Channel, ChannelMember
 from app.features.channels.service import (
-    CONVERSATION_TYPES,
+    is_conversation,
     member_of_channel,
     transaction,
 )
@@ -21,6 +21,10 @@ from app.features.conversations.schemas import (
 from app.features.messages.models import Message
 from app.features.workspaces.authorization import require_workspace_role
 from app.features.workspaces.models import WorkspaceMember
+
+# Set for the current transaction only, so the trigger in the e87 migration lets the
+# conversations service add participants while the previous app's writes stay blocked.
+CONVERSATION_WRITE_SETTING = "app.conversation_write"
 
 
 def direct_key(first: uuid.UUID, second: uuid.UUID) -> str:
@@ -52,7 +56,7 @@ def conversation_responses(
         ConversationResponse(
             id=channel.id,
             workspace_id=channel.workspace_id,
-            type=channel.type,
+            type=channel.conversation_type,
             members=members[channel.id],
             created_at=channel.created_at,
             last_message_at=latest.get(channel.id),
@@ -84,7 +88,7 @@ def find_group(
         .join(Channel, Channel.id == ChannelMember.channel_id)
         .where(
             Channel.workspace_id == workspace_id,
-            Channel.type == "group",
+            Channel.conversation_type == "group",
             Channel.archived_at.is_(None),
             ChannelMember.channel_id.in_(
                 select(ChannelMember.channel_id).where(
@@ -122,7 +126,7 @@ def start_conversation(
             channel = session.scalar(
                 select(Channel).where(
                     Channel.workspace_id == workspace_id,
-                    Channel.type == "direct",
+                    Channel.conversation_type == "direct",
                     Channel.name == key,
                 )
             )
@@ -137,11 +141,13 @@ def start_conversation(
                 workspace_id=workspace_id,
                 name=key,
                 visibility="private",
-                type=channel_type,
+                type="text",
+                conversation_type=channel_type,
                 created_by=user_id,
             )
             session.add(channel)
             session.flush()
+        session.scalar(select(func.set_config(CONVERSATION_WRITE_SETTING, "on", True)))
         present = set(
             session.scalars(
                 select(ChannelMember.user_id).where(
@@ -170,7 +176,7 @@ def list_conversations(
         channels = session.scalars(
             select(Channel).where(
                 Channel.workspace_id == workspace_id,
-                Channel.type.in_(CONVERSATION_TYPES),
+                is_conversation(),
                 Channel.archived_at.is_(None),
                 member_of_channel(user_id),
             )
@@ -195,7 +201,7 @@ def get_conversation(
             select(Channel).where(
                 Channel.id == conversation_id,
                 Channel.workspace_id == workspace_id,
-                Channel.type.in_(CONVERSATION_TYPES),
+                is_conversation(),
                 Channel.archived_at.is_(None),
                 member_of_channel(user_id),
             )
@@ -212,7 +218,7 @@ def conversation_participants(
         workspace_id = session.scalar(
             select(Channel.workspace_id).where(
                 Channel.id == conversation_id,
-                Channel.type.in_(CONVERSATION_TYPES),
+                is_conversation(),
                 Channel.archived_at.is_(None),
             )
         )

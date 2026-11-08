@@ -5,7 +5,7 @@ from uuid import uuid4
 import pytest
 import test_channels
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select, text
+from sqlalchemy import delete, func, select, text
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 from starlette.websockets import WebSocketDisconnect
@@ -233,7 +233,9 @@ def test_internal_conversation_keys_do_not_reserve_channel_names(channel_client)
     client, _, ids, workspace_id = channel_client
     start(client, workspace_id, ids["bob"], status=201)
     with Session(get_engine()) as session:
-        key = session.scalar(select(Channel.name).where(Channel.type == "direct"))
+        key = session.scalar(
+            select(Channel.name).where(Channel.conversation_type == "direct")
+        )
     make_channel(client, workspace_id, name=key)
 
 
@@ -289,16 +291,109 @@ def test_database_allows_one_direct_conversation_per_pair(channel_client):
     client, _, ids, workspace_id = channel_client
     start(client, workspace_id, ids["bob"], status=201)
     with Session(get_engine()) as session:
-        existing = session.scalar(select(Channel).where(Channel.type == "direct"))
+        existing = session.scalar(
+            select(Channel).where(Channel.conversation_type == "direct")
+        )
         with pytest.raises(IntegrityError):
             session.execute(
                 text(
                     "INSERT INTO channels "
-                    "(workspace_id, name, visibility, type, created_by) "
-                    "VALUES (:w, :n, 'private', 'direct', :u)"
+                    "(workspace_id, name, visibility, type, created_by, "
+                    "conversation_type) "
+                    "VALUES (:w, :n, 'private', 'text', :u, 'direct')"
                 ),
                 {"w": workspace_id, "n": existing.name, "u": ids["bob"]},
             )
+
+
+def conversation_state(conversation_id):
+    with get_engine().connect() as connection:
+        row = connection.execute(
+            text(
+                "SELECT name, type, visibility, conversation_type, "
+                "archived_at IS NULL, topic FROM channels WHERE id = :c"
+            ),
+            {"c": uuid.UUID(conversation_id)},
+        ).one()
+        members = sorted(
+            str(user_id)
+            for user_id in connection.scalars(
+                text("SELECT user_id FROM channel_members WHERE channel_id = :c"),
+                {"c": uuid.UUID(conversation_id)},
+            )
+        )
+    return tuple(row), members
+
+
+@requires_database
+def test_conversation_rows_are_private_text_channels_for_the_previous_app(
+    channel_client,
+):
+    client, _, ids, workspace_id = channel_client
+    direct = start(client, workspace_id, ids["bob"], status=201).json()
+    state, _ = conversation_state(direct["id"])
+    assert state[1:4] == ("text", "private", "direct")
+
+
+@requires_database
+@pytest.mark.parametrize(
+    "statement",
+    [
+        "UPDATE channels SET name = 'Renamed' WHERE id = :c",
+        "UPDATE channels SET topic = 'Topic' WHERE id = :c",
+        "UPDATE channels SET archived_at = now() WHERE id = :c",
+        "UPDATE channels SET category = 'Teams', sort = 1 WHERE id = :c",
+        "INSERT INTO channel_members (channel_id, workspace_id, user_id) "
+        "VALUES (:c, :w, :carol)",
+        "DELETE FROM channel_members WHERE channel_id = :c AND user_id = :bob",
+    ],
+)
+def test_previous_app_writes_cannot_change_a_conversation(channel_client, statement):
+    client, _, ids, workspace_id = channel_client
+    direct = start(client, workspace_id, ids["bob"], status=201).json()
+    before = conversation_state(direct["id"])
+    with pytest.raises(IntegrityError):
+        with get_engine().begin() as connection:
+            connection.execute(
+                text(statement),
+                {
+                    "c": uuid.UUID(direct["id"]),
+                    "w": workspace_id,
+                    "bob": ids["bob"],
+                    "carol": ids["carol"],
+                },
+            )
+    assert conversation_state(direct["id"]) == before
+
+
+@requires_database
+def test_removing_a_workspace_member_removes_only_their_conversation_seat(
+    channel_client,
+):
+    client, _, ids, workspace_id = channel_client
+    group = start(client, workspace_id, ids["bob"], ids["carol"], status=201).json()
+    response = client.delete(
+        f"/workspaces/{workspace_id}/members/{ids['carol']}", headers=ORIGIN
+    )
+    assert response.status_code == 204
+    _, members = conversation_state(group["id"])
+    assert members == sorted({str(ids["alice"]), str(ids["bob"])})
+
+
+@requires_database
+def test_deleting_the_workspace_removes_its_conversations(channel_client):
+    client, _, ids, workspace_id = channel_client
+    start(client, workspace_id, ids["bob"], status=201)
+    start(client, workspace_id, ids["bob"], ids["carol"], status=201)
+    response = client.delete(f"/workspaces/{workspace_id}", headers=ORIGIN)
+    assert response.status_code == 204
+    with Session(get_engine()) as session:
+        remaining = session.scalar(
+            select(func.count())
+            .select_from(Channel)
+            .where(Channel.workspace_id == workspace_id)
+        )
+    assert remaining == 0
 
 
 WS_ORIGIN = {"origin": "http://testserver"}

@@ -470,11 +470,17 @@ def test_channel_upgrade_preserves_existing_workspace_reads_and_writes(monkeypat
 
 
 @requires_database
-def test_conversation_types_keep_legacy_channels_and_downgrade_cleanly(monkeypatch):
+def test_conversations_are_guarded_private_text_channels_and_downgrade_cleanly(
+    monkeypatch,
+):
     monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
     config = alembic_config()
     engine = create_engine(database_url())
     values = {"u": uuid.uuid4(), "w": uuid.uuid4(), "c": uuid.uuid4()}
+    insert = text(
+        "INSERT INTO channels (workspace_id,name,visibility,type,created_by,"
+        "conversation_type) VALUES (:w,:n,'private','text',:u,:k)"
+    )
     try:
         command.upgrade(config, "a79e0044c001")
         with engine.begin() as connection:
@@ -500,12 +506,8 @@ def test_conversation_types_keep_legacy_channels_and_downgrade_cleanly(monkeypat
                 values,
             )
         command.upgrade(config, "e87d0001c001")
-        insert = text(
-            "INSERT INTO channels (workspace_id,name,visibility,type,created_by) "
-            "VALUES (:w,:n,'private',:t,:u)"
-        )
         with engine.begin() as connection:
-            # The previous app keeps writing text channels without a type.
+            # The previous app keeps writing text channels without a conversation type.
             connection.execute(
                 text(
                     "INSERT INTO channels (workspace_id,name,visibility,created_by) "
@@ -516,25 +518,55 @@ def test_conversation_types_keep_legacy_channels_and_downgrade_cleanly(monkeypat
             connection.execute(
                 text("UPDATE channels SET name='Renamed' WHERE id=:c"), values
             )
-            for name, kind in [("direct:a:b", "direct"), ("group:x", "group")]:
-                connection.execute(insert, {**values, "n": name, "t": kind})
-            # Group and channel names stay free to repeat; only direct keys are unique.
-            connection.execute(insert, {**values, "n": "group:x", "t": "group"})
-            connection.execute(insert, {**values, "n": "direct:a:b", "t": "text"})
-        with pytest.raises(IntegrityError):
-            with engine.begin() as connection:
-                connection.execute(insert, {**values, "n": "direct:a:b", "t": "direct"})
-        command.downgrade(config, "a79e0044c001")
+            connection.execute(insert, {**values, "n": "direct:a:b", "k": "direct"})
+            # Group names stay free to repeat; only direct keys are unique.
+            connection.execute(insert, {**values, "n": "group:x", "k": "group"})
+            connection.execute(insert, {**values, "n": "group:x", "k": "group"})
+        full_insert = text(
+            "INSERT INTO channels (workspace_id,name,visibility,type,created_by,"
+            "conversation_type) VALUES (:w,:n,:v,:t,:u,:k)"
+        )
+        rejected = [
+            {"n": "direct:a:b", "v": "private", "t": "text", "k": "direct"},
+            {"n": "x", "v": "public", "t": "text", "k": "direct"},
+            {"n": "y", "v": "private", "t": "announcement", "k": "group"},
+        ]
+        for row in rejected:
+            with pytest.raises(IntegrityError):
+                with engine.begin() as connection:
+                    connection.execute(full_insert, {**values, **row})
+        with engine.connect() as connection:
+            assert (
+                connection.scalar(
+                    text(
+                        "SELECT count(*) FROM pg_trigger WHERE tgname LIKE "
+                        "'%conversation%' AND NOT tgisinternal"
+                    )
+                )
+                == 3
+            )
+        command.downgrade(config, "b79e0055c001")
         with engine.begin() as connection:
             assert (
                 connection.scalar(
                     text(
-                        "SELECT count(*) FROM channels WHERE type IN ('direct','group')"
+                        "SELECT count(*) FROM information_schema.columns "
+                        "WHERE table_name='channels' "
+                        "AND column_name='conversation_type'"
                     )
                 )
                 == 0
             )
-            assert connection.scalar(text("SELECT count(*) FROM channels")) == 3
+            assert connection.scalar(text("SELECT count(*) FROM channels")) == 2
+            assert (
+                connection.scalar(
+                    text(
+                        "SELECT count(*) FROM pg_trigger WHERE tgname LIKE "
+                        "'%conversation%' AND NOT tgisinternal"
+                    )
+                )
+                == 0
+            )
     finally:
         engine.dispose()
         command.downgrade(config, "base")

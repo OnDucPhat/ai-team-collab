@@ -37,11 +37,12 @@ def transaction(session: Session):
 
 # Direct and group conversations reuse channel storage and messaging, but they
 # are never listed, discovered, joined or managed through channel endpoints.
-CONVERSATION_TYPES = ("direct", "group")
-
-
 def is_channel():
-    return Channel.type.not_in(CONVERSATION_TYPES)
+    return Channel.conversation_type.is_(None)
+
+
+def is_conversation():
+    return Channel.conversation_type.is_not(None)
 
 
 def member_of_channel(user_id: uuid.UUID):
