@@ -83,6 +83,7 @@ export function ChannelsPage({
     message: string
   } | null>(null)
   const [connection, setConnection] = useState('Connecting')
+  const [directUnread, setDirectUnread] = useState(false)
   const [permissionRevision, setPermissionRevision] = useState(0)
   const [permissionPending, setPermissionPending] = useState(true)
   const organizationRequest = useRef<{
@@ -275,6 +276,12 @@ export function ChannelsPage({
         if (!submitting.current) void refresh()
       },
       onEvent: (event) => {
+        if (
+          event.type === 'conversation.activity' &&
+          event.payload.workspace_id === workspaceId &&
+          event.payload.from_me !== true
+        )
+          setDirectUnread(true)
         if (
           event.type === 'channel.list_changed' &&
           event.payload.workspace_id === workspaceId &&
@@ -509,6 +516,25 @@ export function ChannelsPage({
                 className="min-h-11 content-center"
               >
                 View members
+              </Link>
+            )}
+            {workspace && (
+              <Link
+                to={`/app/workspaces/${encodeURIComponent(workspaceId)}/messages`}
+                aria-label={
+                  directUnread ? 'Direct messages, new messages' : undefined
+                }
+                className="flex min-h-11 items-center gap-2"
+              >
+                Direct messages
+                {directUnread && (
+                  <span
+                    aria-hidden="true"
+                    className="rounded-full bg-cobalt px-2 py-0.5 text-xs text-white"
+                  >
+                    New
+                  </span>
+                )}
               </Link>
             )}
             <Link to="/profile" className="min-h-11 content-center">

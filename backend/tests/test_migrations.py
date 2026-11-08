@@ -41,7 +41,8 @@ def insert_user(connection, email: str) -> None:
 def test_categories_follow_the_merged_topic_migration_with_one_head():
     scripts = ScriptDirectory.from_config(alembic_config())
     assert scripts.get_heads() == ["c5d83e7f1a20"]
-    assert scripts.get_revision("c5d83e7f1a20").down_revision == "b79e0055c001"
+    assert scripts.get_revision("c5d83e7f1a20").down_revision == "e87d0001c001"
+    assert scripts.get_revision("e87d0001c001").down_revision == "b79e0055c001"
     assert scripts.get_revision("b79e0055c001").down_revision == "a79e0044c001"
     assert scripts.get_revision("a79e0044c001").down_revision == "4b5e89fafe4a"
     assert scripts.get_revision("4b5e89fafe4a").down_revision == "dc2355470d78"
@@ -470,6 +471,109 @@ def test_channel_upgrade_preserves_existing_workspace_reads_and_writes(monkeypat
 
 
 @requires_database
+def test_conversations_are_guarded_private_text_channels_and_downgrade_cleanly(
+    monkeypatch,
+):
+    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+    config = alembic_config()
+    engine = create_engine(database_url())
+    values = {"u": uuid.uuid4(), "w": uuid.uuid4(), "c": uuid.uuid4()}
+    insert = text(
+        "INSERT INTO channels (workspace_id,name,visibility,type,created_by,"
+        "conversation_type) VALUES (:w,:n,'private','text',:u,:k)"
+    )
+    try:
+        command.upgrade(config, "a79e0044c001")
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO users (id,email,password_hash,display_name) "
+                    "VALUES (:u,'legacy@example.com','hash','Legacy')"
+                ),
+                values,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO workspaces (id,name,created_by) "
+                    "VALUES (:w,'Legacy',:u)"
+                ),
+                values,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO channels (id,workspace_id,name,visibility,created_by) "
+                    "VALUES (:c,:w,'Before','public',:u)"
+                ),
+                values,
+            )
+        command.upgrade(config, "e87d0001c001")
+        with engine.begin() as connection:
+            # The previous app keeps writing text channels without a conversation type.
+            connection.execute(
+                text(
+                    "INSERT INTO channels (workspace_id,name,visibility,created_by) "
+                    "VALUES (:w,'After','public',:u)"
+                ),
+                values,
+            )
+            connection.execute(
+                text("UPDATE channels SET name='Renamed' WHERE id=:c"), values
+            )
+            connection.execute(insert, {**values, "n": "direct:a:b", "k": "direct"})
+            # Group names stay free to repeat; only direct keys are unique.
+            connection.execute(insert, {**values, "n": "group:x", "k": "group"})
+            connection.execute(insert, {**values, "n": "group:x", "k": "group"})
+        full_insert = text(
+            "INSERT INTO channels (workspace_id,name,visibility,type,created_by,"
+            "conversation_type) VALUES (:w,:n,:v,:t,:u,:k)"
+        )
+        rejected = [
+            {"n": "direct:a:b", "v": "private", "t": "text", "k": "direct"},
+            {"n": "x", "v": "public", "t": "text", "k": "direct"},
+            {"n": "y", "v": "private", "t": "announcement", "k": "group"},
+        ]
+        for row in rejected:
+            with pytest.raises(IntegrityError):
+                with engine.begin() as connection:
+                    connection.execute(full_insert, {**values, **row})
+        with engine.connect() as connection:
+            assert (
+                connection.scalar(
+                    text(
+                        "SELECT count(*) FROM pg_trigger WHERE tgname LIKE "
+                        "'%conversation%' AND NOT tgisinternal"
+                    )
+                )
+                == 3
+            )
+        command.downgrade(config, "b79e0055c001")
+        with engine.begin() as connection:
+            assert (
+                connection.scalar(
+                    text(
+                        "SELECT count(*) FROM information_schema.columns "
+                        "WHERE table_name='channels' "
+                        "AND column_name='conversation_type'"
+                    )
+                )
+                == 0
+            )
+            assert connection.scalar(text("SELECT count(*) FROM channels")) == 2
+            assert (
+                connection.scalar(
+                    text(
+                        "SELECT count(*) FROM pg_trigger WHERE tgname LIKE "
+                        "'%conversation%' AND NOT tgisinternal"
+                    )
+                )
+                == 0
+            )
+    finally:
+        engine.dispose()
+        command.downgrade(config, "base")
+
+
+@requires_database
 def test_message_edit_expansion_keeps_legacy_writes_and_scrubs_deletions(
     monkeypatch,
 ):
@@ -482,7 +586,9 @@ def test_message_edit_expansion_keeps_legacy_writes_and_scrubs_deletions(
         "VALUES (:id,:c,:u,gen_random_uuid(),:content)"
     )
     try:
-        command.upgrade(config, "b79e0055c001")
+        # Known develop pair after #64: serving e87d0001c001 (2fd055f), previous
+        # b79e0055c001 (232417d). Neither app writes edited_at/deleted_at.
+        command.upgrade(config, "e87d0001c001")
         with engine.begin() as connection:
             connection.execute(
                 text(
@@ -510,7 +616,7 @@ def test_message_edit_expansion_keeps_legacy_writes_and_scrubs_deletions(
                 ids,
             ).one()
             assert tuple(row) == ("Old", None, None)
-            # The previous release writes without the new columns.
+            # The currently serving and previous retained apps omit the new columns.
             connection.execute(legacy_insert, {**ids, "id": ids["r"], "content": "Hi"})
         for content, deleted in (("  ", False), ("Kept", True)):
             with pytest.raises(IntegrityError), engine.begin() as connection:
@@ -526,7 +632,7 @@ def test_message_edit_expansion_keeps_legacy_writes_and_scrubs_deletions(
                 text("UPDATE messages SET content='',deleted_at=now() WHERE id=:m"),
                 ids,
             )
-        command.downgrade(config, "b79e0055c001")
+        command.downgrade(config, "e87d0001c001")
         with engine.begin() as connection:
             assert (
                 connection.scalar(text("SELECT content FROM messages WHERE id=:m"), ids)
@@ -539,3 +645,4 @@ def test_message_edit_expansion_keeps_legacy_writes_and_scrubs_deletions(
     finally:
         engine.dispose()
         command.downgrade(config, "base")
+

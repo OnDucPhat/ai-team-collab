@@ -16,6 +16,8 @@ from app.features.auth.session import verify_session_token
 ChannelAccess = Callable[[UUID, UUID], bool]
 ChannelListAccess = Callable[[UUID, UUID, UUID], bool]
 MemberName = Callable[[UUID], str | None]
+# Returns (workspace_id, participant IDs) for a conversation, or None otherwise.
+ConversationMembers = Callable[[UUID], tuple[UUID, set[UUID]] | None]
 MESSAGE_EVENTS = frozenset(
     {
         "message.created",
@@ -56,6 +58,9 @@ class Connection:
 
 
 class ConnectionManager:
+    # Set by the application; without it no conversation activity is announced.
+    conversation_members: ConversationMembers | None = None
+
     def __init__(
         self,
         channel_access: ChannelAccess = deny_channel_access,
@@ -193,6 +198,46 @@ class ConnectionManager:
         if len(json.dumps(event).encode()) > 65536:
             raise ValueError("Server event exceeds 64 KiB")
         await self.deliver_to_room(channel_id, event)
+        if event_type == "message.created":
+            await self.notify_conversation(channel_id, payload.get("author_id"))
+
+    async def notify_conversation(
+        self, conversation_id: UUID, author_id: object = None
+    ) -> None:
+        """Tell every participant, in any room or none, that a conversation changed.
+
+        The event names the conversation only; clients fetch content over REST.
+        """
+        lookup = self.conversation_members
+        if lookup is None:
+            return
+        try:
+            found = await run_in_threadpool(lookup, conversation_id)
+        except (RuntimeError, SQLAlchemyError):
+            # Room delivery already happened; the list catches up on refresh.
+            return
+        if found is None:
+            return
+        workspace_id, participants = found
+
+        async def deliver(connection: Connection) -> None:
+            if not await self.authenticated(connection):
+                return
+            await self.send(
+                connection,
+                {
+                    "type": "conversation.activity",
+                    "payload": {
+                        "workspace_id": str(workspace_id),
+                        "conversation_id": str(conversation_id),
+                        "from_me": str(connection.user_id) == author_id,
+                    },
+                },
+            )
+
+        await asyncio.gather(
+            *(deliver(c) for c in tuple(self.connections) if c.user_id in participants)
+        )
 
     async def deliver_to_room(
         self, channel_id: UUID, event: dict, skip_user: UUID | None = None
