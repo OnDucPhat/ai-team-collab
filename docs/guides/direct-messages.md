@@ -12,11 +12,17 @@ list shows the other participants' names and is ordered by latest message.
 
 ## Design
 
-A conversation is stored as a member-only row in `channels` with `type` set to
+A conversation is a private `text` row in `channels` with `conversation_type` set to
 `direct` or `group`, and its participants are `channel_members` rows. Messages,
 thread replies, reactions, search, typing indicators and WebSocket rooms already
 authorize on channel membership, so conversations reuse them unchanged, including
 the frontend `MessageThread`.
+
+The database guards conversation rows as well as the API. Triggers reject updates
+to a conversation row and inserts or deletes of its participants, unless the
+conversations service has set `app.conversation_write` for its own transaction.
+Removing a workspace member or deleting the workspace still removes that person's
+participation through the existing cascades.
 
 Conversations are never channels to the channel API. Channel list, discovery,
 detail, rename, topic, organization, archive, member management, join and leave
@@ -27,7 +33,9 @@ treat them as not found (404). Channel name uniqueness ignores them.
   conversation per pair even when two requests race.
 - A group's internal `name` is `group:` plus a random UUID. The workspace lock
   serializes find-or-create, which reuses a group whose participant set is the same.
-- Participants are fixed. Nobody can add, remove, leave or rename a conversation.
+- Participants are fixed. Nobody can add, remove, leave or rename a conversation,
+  and the database rejects those writes even when they come from an earlier app
+  version (see Migration and rollback).
 - Removing someone from the workspace removes their participation through the
   existing cascade; their messages stay. If they come back and start the direct
   message again, they rejoin the same conversation and its history.
@@ -71,17 +79,61 @@ as the channel ID: `/workspaces/{workspace_id}/channels/{conversation_id}/messag
 
 ## Migration and rollback
 
-Migration `e87d0001c001` widens `ck_channels_type_valid` to accept `direct` and
-`group` and adds the partial unique index. It changes no column and no existing row.
+Migration `e87d0001c001` runs after `b79e0055c001` and changes no existing row's
+meaning:
 
-Compatibility with the previous retained app (rollback): the old app keeps
-reading and writing text and announcement channels unchanged; it never writes the
-new types or the indexed `direct:` keys. If the app is rolled back while
-conversations exist, the old channel sidebar shows them to their participants
-only, as private channels named with their internal key. Messages stay readable
-by participants and invisible to everyone else. Admin participants could rename
-or archive them through the old app. No data is lost.
+- It adds the nullable `channels.conversation_type` column. Existing rows stay
+  `NULL` and remain ordinary channels.
+- It adds the check `conversation_private_text`, so a conversation is always a
+  private `text` channel.
+- It creates `uq_channels_direct_key` on `(workspace_id, name)` where
+  `conversation_type = 'direct'`, so each pair has at most one direct conversation.
+- It creates the guard triggers described under Design.
 
-A manual database downgrade deletes all conversations and their messages, because
-the previous schema cannot represent them. Application rollback never downgrades
-the database automatically.
+A database that already applied an earlier type-based revision of `e87d0001c001`
+needs separate review before this revision is deployed.
+
+### Previous app compatibility
+
+These results come from a synthetic harness, not from the VPS. The previous
+retained app (`develop` at `232417d8`) ran against the migrated schema with two
+workspaces, 14 users, 11 conversations (9 in the first workspace, 2 in the second)
+and 625 legacy messages.
+
+- Reads: participants list channels and open their conversations with 200. In the
+  earlier schema these reads returned 500. Non-participants get 404 for every
+  conversation, and no conversation appears in their channel list. Across 14 users
+  and 9 conversations there were no mismatches.
+- Writes: none of the blocked writes changes a conversation. A plain participant
+  gets 403 from the previous app's role check for rename, add member, remove member
+  and archive, and 500 for leave. Owners and admins get HTTP 500 for rename, topic,
+  organize, archive, add member, remove member and leave, because the database
+  rejects the write and the transaction rolls back. These responses are fail-closed
+  but not clean errors.
+- Posting messages and adding reactions in a conversation still work with the
+  previous app (201 and 200).
+- After the previous app has written, the fixed app lists, reads, posts, reacts,
+  creates and reopens conversations correctly, and outsiders still get 404.
+
+Restrictions while the previous app is running:
+
+- Participants see their conversations in its channel list as private text channels
+  named with the internal key (`direct:` or `group:` followed by IDs). It has no
+  conversation UI.
+- The blocked writes return HTTP 500, so expect those responses in its logs.
+- Messages and reactions are kept. Application rollback never downgrades the
+  database automatically.
+
+### Manual database downgrade
+
+A manual downgrade to `b79e0055c001` deletes every conversation with its
+participants, messages, thread replies and reactions, because the previous schema
+cannot represent them. On the synthetic dataset it removed 11 conversations, 33
+participant rows, 103 messages including replies, and 23 reactions. It kept 16
+channels, 155 channel memberships, 625 messages, 365 reactions and 17 workspace
+memberships. The previous app then read the downgraded schema with 200 on channel
+endpoints.
+
+Automated tests cover the guards (raw SQL writes to conversation rows are rejected),
+the member removal and workspace deletion cascades, the downgrade, and the model
+matching the migrations.
