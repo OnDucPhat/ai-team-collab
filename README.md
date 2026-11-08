@@ -75,6 +75,17 @@ idempotent desired states and safe retry after an uncertain response. Migration
 it. The production smoke now checks reactions through Caddy as well as WebSocket
 reconnect and revocation. See [the API, recovery and rollback guide](docs/guides/emoji-reactions.md).
 
+## Direct messages (SCRUM-87)
+
+Members can open **Direct messages** from the channels page to talk privately with
+one person or a group of up to nine. Starting a conversation with the same people
+reopens it. Conversations reuse channel storage and the message thread, so
+replies, reactions, search and typing work there too, but the channel API never
+lists or manages them. New messages arrive live, and conversations with unseen
+messages are marked **New** in the list and on the channels page. Migration `e87d0001c001` only widens the channel type
+check and adds a unique index. See
+[the design, API and rollback guide](docs/guides/direct-messages.md).
+
 ## Frontend
 
 The React frontend lives in `frontend/`. It needs Node.js 22.22.2 or later on the

@@ -1,5 +1,6 @@
 import { WorkspaceLoginRoute } from './WorkspaceLoginRoute'
 import { WorkspaceChannelsRoute } from './WorkspaceChannelsRoute'
+import { WorkspaceConversationsRoute } from './WorkspaceConversationsRoute'
 import { Route, Routes } from 'react-router'
 import { LoginPage } from '@/features/auth/LoginPage'
 import { PasswordResetPage } from '@/features/auth/PasswordResetPage'
@@ -47,6 +48,10 @@ export function App() {
             onToggleCategory={toggleCategory}
           />
         }
+      />
+      <Route
+        path="/app/workspaces/:workspaceId/messages/:conversationId?"
+        element={<WorkspaceConversationsRoute />}
       />
       <Route path="/accept-invitation" element={<AcceptInvitationPage />} />
       <Route
