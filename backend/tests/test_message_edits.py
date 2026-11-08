@@ -10,6 +10,7 @@ from test_messages import ORIGIN, act_as, make_channel, path, requires_database
 from test_reactions import react, summaries
 
 from app.core.database import get_engine
+from app.features.messages import service as messages_service
 
 channel_client = test_messages.channel_client
 
@@ -147,6 +148,21 @@ def test_former_admin_cannot_edit_announcement_but_can_delete(channel_client):
         )
     assert edit(client, base, message["id"]).status_code == 403
     assert remove(client, base, message["id"]).status_code == 204
+
+
+@requires_database
+def test_announcement_edit_uses_the_shared_manage_rule(channel_client, monkeypatch):
+    client, app, ids, workspace = channel_client
+    channel = announcement(client, workspace)
+    base = path(workspace, channel["id"])
+    join(client, workspace, channel["id"], ids["bob"])
+    act_as(app, ids["bob"])
+    admin_message = send(client, base).json()
+    monkeypatch.setattr(messages_service, "can_manage", lambda role: role == "owner")
+    assert edit(client, base, admin_message["id"]).status_code == 403
+    act_as(app, ids["alice"])
+    owner_message = send(client, base).json()
+    assert edit(client, base, owner_message["id"]).status_code == 200
 
 
 @requires_database

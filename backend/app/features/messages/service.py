@@ -418,7 +418,7 @@ def edit_message(
         )
         message = require_own_message(session, channel_id, user_id, message_id)
         # Editing publishes new text, so it follows the current posting rule.
-        if channel.type == "announcement" and role not in ("owner", "admin"):
+        if channel.type == "announcement" and not can_manage(role):
             raise HTTPException(
                 403,
                 "Only workspace admins and owners can post in announcement channels.",
