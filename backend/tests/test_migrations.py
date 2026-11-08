@@ -645,4 +645,3 @@ def test_message_edit_expansion_keeps_legacy_writes_and_scrubs_deletions(
     finally:
         engine.dispose()
         command.downgrade(config, "base")
-
