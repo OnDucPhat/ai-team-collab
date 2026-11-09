@@ -14,6 +14,7 @@ import { ChannelMembersDialog } from './components/ChannelMembersDialog'
 import { ChannelDialog } from './components/ChannelDialog'
 import { ChannelOrganizationDialog } from './components/ChannelOrganizationDialog'
 import { ChannelSidebar } from './components/ChannelSidebar'
+import { TaskBoard } from '@/features/tasks/TaskBoard'
 import {
   archiveChannel,
   ChannelRequestError,
@@ -661,18 +662,24 @@ export function ChannelsPage({
                       onJoin={() => void join(selected)}
                     />
                   ) : (
-                    Conversation && (
-                      <Conversation
-                        key={selected.id}
+                    <>
+                      <TaskBoard
                         workspaceId={workspaceId}
                         channelId={selected.id}
-                        canPost={selected.can_post}
-                        checkingPermissions={permissionPending}
-                        announcement={selected.type === 'announcement'}
-                        permissionRevision={permissionRevision}
-                        onPostingDenied={() => void refresh()}
                       />
-                    )
+                      {Conversation && (
+                        <Conversation
+                          key={selected.id}
+                          workspaceId={workspaceId}
+                          channelId={selected.id}
+                          canPost={selected.can_post}
+                          checkingPermissions={permissionPending}
+                          announcement={selected.type === 'announcement'}
+                          permissionRevision={permissionRevision}
+                          onPostingDenied={() => void refresh()}
+                        />
+                      )}
+                    </>
                   )}
                 </>
               ) : (
