@@ -731,3 +731,84 @@ it('retries an unavailable conversation from the refresh button', async () => {
   expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled()
   expect(screen.queryByRole('alert')).toBeNull()
 })
+
+it('sends a file-only message and reuses its request ID after a lost acknowledgement', async () => {
+  const file = {
+    id: 'file1',
+    filename: 'report.pdf',
+    size: 100,
+    content_type: 'application/pdf',
+    has_preview: false,
+  }
+  let loseAcknowledgement = true
+  const sends: Record<string, unknown>[] = []
+  fetchMock.mockImplementation(async (url: string, init: RequestInit = {}) => {
+    if (url.endsWith('/attachments'))
+      return Response.json(file, { status: 201 })
+    if (init.method === 'POST') {
+      const body = JSON.parse(String(init.body))
+      sends.push(body)
+      if (loseAcknowledgement) throw new Error('lost acknowledgement')
+      return Response.json(
+        { ...message, id: 'm2', content: '', attachments: [file] },
+        { status: 201 },
+      )
+    }
+    return page()
+  })
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  fireEvent.change(screen.getByLabelText('Message files'), {
+    target: { files: [new File(['test'], 'report.pdf')] },
+  })
+  const button = screen.getByRole('button', { name: 'Send message' })
+  await waitFor(() => expect(button).toBeEnabled())
+  fireEvent.click(button)
+  await screen.findByText(/could not confirm delivery/)
+  expect(screen.getByText('report.pdf')).toBeVisible()
+  loseAcknowledgement = false
+  fireEvent.click(button)
+  expect(
+    await screen.findByRole('link', { name: 'Download report.pdf' }),
+  ).toHaveAttribute(
+    'href',
+    '/workspaces/w1/channels/c1/messages/attachments/file1/download',
+  )
+  expect(sends).toHaveLength(2)
+  expect(sends[0]).toEqual(sends[1])
+  expect(sends[0].attachment_ids).toEqual(['file1'])
+  expect(
+    screen.queryByRole('button', { name: 'Remove report.pdf' }),
+  ).not.toBeInTheDocument()
+})
+
+it('discards an upload result when switching channels', async () => {
+  let finish: (value: Response) => void = () => {}
+  fetchMock.mockImplementation((url: string) =>
+    url.endsWith('/attachments')
+      ? new Promise<Response>((resolve) => {
+          finish = resolve
+        })
+      : Promise.resolve(page()),
+  )
+  const view = render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  fireEvent.change(screen.getByLabelText('Message files'), {
+    target: { files: [new File(['test'], 'stale.pdf')] },
+  })
+  await screen.findByText('stale.pdf')
+  view.rerender(<MessageThread canPost workspaceId="w1" channelId="c2" />)
+  await act(async () =>
+    finish(
+      Response.json({
+        id: 'stale',
+        filename: 'stale.pdf',
+        size: 4,
+        content_type: 'application/pdf',
+        has_preview: false,
+      }),
+    ),
+  )
+  expect(screen.queryByText('stale.pdf')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+})

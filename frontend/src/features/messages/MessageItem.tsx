@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { cn } from '@/lib/cn'
+import { MessageAttachments } from './MessageAttachments'
 import { MessageAuthor } from './MessageAuthor'
 import { MessageReactions } from './MessageReactions'
 import type { Message } from './messagesApi'
@@ -59,6 +60,7 @@ export function MessageItem({ message, onReply, selected }: MessageItemProps) {
       <p className="mt-2 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap">
         {renderContent(message.content, message.highlights)}
       </p>
+      <MessageAttachments attachments={message.attachments ?? []} />
       <MessageReactions messageId={message.id} />
       {onReply && (
         <button

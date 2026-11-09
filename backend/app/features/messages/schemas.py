@@ -2,25 +2,35 @@ from datetime import datetime
 from typing import Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from app.features.messages.attachment_schemas import AttachmentResponse
 
 
 class SendMessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    content: str = Field(min_length=1, max_length=5000)
+    content: str = Field(max_length=5000)
+    attachment_ids: list[UUID] = Field(default_factory=list, max_length=5)
     client_request_id: UUID
 
     @field_validator("content")
     @classmethod
     def valid_content(cls, value: str) -> str:
-        if not value.strip() or any(
-            ord(char) < 32 and char not in "\n\r\t" for char in value
-        ):
+        if any(ord(char) < 32 and char not in "\n\r\t" for char in value):
             raise ValueError("Use nonblank text without control characters.")
         return value
 
+    @model_validator(mode="after")
+    def valid_payload(self):
+        if not self.content.strip() and not self.attachment_ids:
+            raise ValueError("Choose text or at least one file.")
+        if len(set(self.attachment_ids)) != len(self.attachment_ids):
+            raise ValueError("Choose distinct attachments.")
+        return self
+
 
 class MessageResponse(BaseModel):
+    attachments: list[AttachmentResponse] = Field(default_factory=list)
     id: UUID
     channel_id: UUID
     author_id: UUID

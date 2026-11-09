@@ -1,7 +1,9 @@
 import type { RefObject } from 'react'
+import type { AttachmentsDraft } from './useAttachments'
 import { Button } from '@/components/Button'
 
 export type MessageComposerProps = {
+  attachments?: AttachmentsDraft
   kind: 'Message' | 'Reply'
   draft: string
   sending: boolean
@@ -14,6 +16,7 @@ export type MessageComposerProps = {
 }
 
 export function MessageComposer({
+  attachments,
   kind,
   draft,
   sending,
@@ -30,7 +33,7 @@ export function MessageComposer({
     <form
       onSubmit={(event) => {
         event.preventDefault()
-        if (canPost && !unavailable && !sending) onSend()
+        if (canPost && !unavailable && !sending && !attachments?.busy) onSend()
       }}
       className="mt-4"
     >
@@ -53,7 +56,8 @@ export function MessageComposer({
             !event.nativeEvent.isComposing
           ) {
             event.preventDefault()
-            if (canPost && !unavailable && !sending) onSend()
+            if (canPost && !unavailable && !sending && !attachments?.busy)
+              onSend()
           }
         }}
         className="mt-2 block w-full resize-y rounded-xl border border-muted bg-paper p-3 text-sm text-ink disabled:opacity-60"
@@ -76,7 +80,8 @@ export function MessageComposer({
             sending ||
             unavailable ||
             !canPost ||
-            !draft.trim() ||
+            attachments?.busy ||
+            (!draft.trim() && !attachments?.ids.length) ||
             [...draft].length > 5000
           }
         >

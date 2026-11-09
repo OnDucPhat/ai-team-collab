@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session
 
 from app.features.auth.models import User
 from app.features.channels.service import can_manage, require_channel, transaction
+from app.features.messages.attachment_service import attached_ids, claim, with_files
 from app.features.messages.models import Message
 from app.features.messages.schemas import (
     MessageMatch,
@@ -38,6 +39,7 @@ def response(
     )
 
 
+@with_files
 def send_message(
     session: Session,
     workspace_id: UUID,
@@ -70,6 +72,7 @@ def send_message(
         if message is not None and (
             message.content != body.content
             or message.parent_message_id != parent_message_id
+            or attached_ids(session, message.id) != body.attachment_ids
         ):
             raise HTTPException(409, "This request already sent different text.")
         if message is None:
@@ -82,6 +85,7 @@ def send_message(
             )
             session.add(message)
             session.flush()
+            claim(session, channel_id, user_id, message.id, body.attachment_ids)
         name = session.scalar(select(User.display_name).where(User.id == user_id))
         count = session.scalar(
             select(func.count()).where(Message.parent_message_id == message.id)
@@ -91,6 +95,7 @@ def send_message(
         ), created
 
 
+@with_files
 def list_messages(
     session: Session,
     workspace_id: UUID,
@@ -194,6 +199,7 @@ def require_parent(session: Session, channel_id: UUID, parent_id: UUID) -> Messa
     return parent
 
 
+@with_files
 def parent_snapshot(
     session: Session,
     workspace_id: UUID,
@@ -268,6 +274,7 @@ def find_highlights(content: str, q: str) -> list[tuple[int, int]]:
     return spans
 
 
+@with_files
 def search_messages(
     session: Session,
     workspace_id: UUID,
@@ -326,6 +333,7 @@ def search_messages(
         )
 
 
+@with_files
 def message_context(
     session: Session,
     workspace_id: UUID,

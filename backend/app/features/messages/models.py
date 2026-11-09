@@ -22,9 +22,7 @@ from app.core.database import Base
 class Message(Base):
     __tablename__ = "messages"
     __table_args__ = (
-        CheckConstraint(
-            "length(trim(content)) BETWEEN 1 AND 5000", name="content_length"
-        ),
+        CheckConstraint("length(content) BETWEEN 0 AND 5000", name="content_length"),
         UniqueConstraint(
             "channel_id", "author_id", "client_request_id", name="uq_messages_retry"
         ),
