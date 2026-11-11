@@ -53,10 +53,10 @@ Existing duplicate names are preserved. See the
 [backend contract](backend/README.md#channels-scrum-55) and
 [WebSocket guide](docs/guides/websocket.md#channel-list-updates-scrum-55).
 
-SCRUM-77 Release A adds `text`/`announcement` channel types, a server-derived
-`can_post` capability and announcement labels/read-only composers. Announcement
-creation stays disabled until the later rollout gate is met; root messages and
-replies already enforce current Owner/Admin posting authority. See
+SCRUM-77 adds `text`/`announcement` channel types, a server-derived `can_post`
+capability and announcement labels/read-only composers. Release B enables
+Owner/Admin announcement creation through the existing dialog and API; root
+messages and replies enforce current Owner/Admin posting authority. See
 [announcement channels](docs/guides/announcement-channels.md) for the HTTP
 contract, reaction dependency and two-release rollback requirements.
 
@@ -82,6 +82,17 @@ Workspace **Notifications** shows unread mentions, explicit mark-as-read control
 and links to the exact message or reply. Migration `b80e0045c001` adds optional
 message annotations and the backend-only inbox; rollback retains both. See the
 [API, live-delivery and migration guide](docs/guides/member-mentions.md).
+
+## Direct messages (SCRUM-87)
+
+Members can open **Direct messages** from the channels page to talk privately with
+one person or a group of up to nine. Starting a conversation with the same people
+reopens it. Conversations reuse channel storage and the message thread, so
+replies, reactions, search and typing work there too, but the channel API never
+lists or manages them. New messages arrive live, and conversations with unseen
+messages are marked **New** in the list and on the channels page. Migration `e87d0001c001` only widens the channel type
+check and adds a unique index. See
+[the design, API and rollback guide](docs/guides/direct-messages.md).
 
 ## Frontend
 

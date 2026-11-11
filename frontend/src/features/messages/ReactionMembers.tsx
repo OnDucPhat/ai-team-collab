@@ -17,7 +17,10 @@ export function ReactionMembers({
   revision,
   compact = false,
 }: ReactionMembersProps) {
-  const [page, setPage] = useState<ReactorPage>({ items: [], next_after: null })
+  const [page, setPage] = useState<ReactorPage>({
+    items: [],
+    next_cursor: null,
+  })
   const [error, setError] = useState('')
   const [loading, setLoading] = useState(true)
   const load = useRef<(after?: string) => void>(() => {})
@@ -45,7 +48,7 @@ export function ReactionMembers({
                   ).values(),
                 ]
               : result.items,
-            next_after: result.next_after,
+            next_cursor: result.next_cursor,
           }))
         })
         .catch(() => {
@@ -80,14 +83,21 @@ export function ReactionMembers({
           )}
         </>
       ) : (
-        <ul className="space-y-1 wrap-anywhere">
-          {page.items.map((person) => (
-            <li key={person.user_id}>{person.display_name}</li>
-          ))}
-        </ul>
+        <>
+          {page.items.some((person) => person.reacted_at === null) && (
+            <p className="mb-2 text-muted">
+              Reaction time unavailable for historical reactions.
+            </p>
+          )}
+          <ul className="space-y-1 wrap-anywhere">
+            {page.items.map((person) => (
+              <li key={person.user_id}>{person.display_name}</li>
+            ))}
+          </ul>
+        </>
       )}
       {!loading && !error && !page.items.length && <p>No reactions yet.</p>}
-      {page.next_after &&
+      {page.next_cursor &&
         (compact ? (
           <p>More people — open View reactions.</p>
         ) : (
@@ -95,7 +105,7 @@ export function ReactionMembers({
             type="button"
             disabled={loading}
             className="min-h-11 font-semibold text-accent-text disabled:opacity-60"
-            onClick={() => load.current(page.next_after ?? undefined)}
+            onClick={() => load.current(page.next_cursor ?? undefined)}
           >
             Load more people
           </button>

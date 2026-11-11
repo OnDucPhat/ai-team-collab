@@ -1,3 +1,4 @@
+import { MemoryRouter } from 'react-router'
 import { render, screen, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
@@ -32,7 +33,7 @@ it('shows metadata, filters Unicode names and sorts the visible directory', asyn
     ),
   )
   const user = userEvent.setup()
-  render(<WorkspacesPage />)
+  render(<WorkspacesPage />, { wrapper: MemoryRouter })
   await screen.findByRole('heading', { name: 'Zebra' })
   const table = screen.getByRole('table', { name: 'Workspace directory' })
   expect(

@@ -40,9 +40,17 @@ There is no category directory, empty private-only group, or global channel coun
 The selected channel's Channel actions menu opens Organize channel, which edits
 category and sort together alongside the existing topic and Members actions.
 Category headings are keyboard-operable disclosure buttons. Collapsing a group
-keeps the selected conversation open. Collapse state survives data refresh,
-reconnect and channel navigation for the mounted workspace, and resets on
-workspace change or page reload. It is not a stored user preference.
+keeps the selected channel visible in the sidebar and its conversation open;
+only its peers are hidden. Changing the selection shows the new channel even
+when its category is collapsed. Channels removed from the authoritative list
+remain hidden regardless of the selection or saved collapse state.
+
+Collapse state survives data refresh, reconnect and navigation, including leaving
+the channels page and switching away from a workspace and back. Each workspace
+has an independent state, including Uncategorized. This state lives in app memory
+and resets on page reload; it is not persisted to browser storage or the backend.
+Workspace links in the switcher and directory use client-side navigation so
+switching workspaces does not reload the app and discard this state.
 
 Successful writes reuse the server-owned `channel.list_changed` invalidation after
 commit. Every recipient's session and channel visibility are checked again. A

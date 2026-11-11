@@ -86,6 +86,8 @@ def test_unicode_sequences_are_valid_and_canonical(channel_client, value):
         {"emoji": " 👍", "active": True},
         {"emoji": "🏽", "active": True},
         {"emoji": "", "active": True},
+        {"emoji": "\x00", "active": True},
+        {"emoji": "👍\x00", "active": True},
         {"emoji": "👍", "active": "true"},
         {"emoji": "👍", "active": 1},
         {"emoji": "👍", "active": True, "user_id": str(uuid.uuid4())},
@@ -104,7 +106,10 @@ def test_reactions_reject_invalid_payload(channel_client, body):
 
 @requires_database
 @pytest.mark.parametrize("visibility", ["public", "private"])
-def test_access_membership_announcement_and_former_reactors(channel_client, visibility):
+@pytest.mark.parametrize("removal", ["channel", "workspace"])
+def test_access_membership_announcement_and_former_reactors(
+    channel_client, visibility, removal
+):
     client, app, ids, workspace, channel, base, message = setup_message(
         channel_client, visibility
     )
@@ -130,12 +135,12 @@ def test_access_membership_announcement_and_former_reactors(channel_client, visi
     assert react(client, base, message["id"]).status_code == 200
     assert summaries(client, base, message["id"]).status_code == 200
     act_as(app, ids["alice"])
-    assert (
-        client.delete(
-            channel_path + f"/members/{ids['carol']}", headers=ORIGIN
-        ).status_code
-        == 204
+    removal_path = (
+        channel_path + f"/members/{ids['carol']}"
+        if removal == "channel"
+        else f"/workspaces/{workspace}/members/{ids['carol']}"
     )
+    assert client.delete(removal_path, headers=ORIGIN).status_code == 204
     snapshot = summaries(client, base, message["id"]).json()["items"][0]
     assert snapshot["reactions"] == [
         {"emoji": "👍", "count": 1, "reacted_by_me": False}
@@ -143,7 +148,9 @@ def test_access_membership_announcement_and_former_reactors(channel_client, visi
     users = client.get(
         f"{base}/{message['id']}/reactions/users", params={"emoji": "👍"}
     )
-    assert users.json()["items"][0]["user_id"] == str(ids["carol"])
+    assert users.json()["items"] == [
+        {"user_id": str(ids["carol"]), "display_name": "Carol"}
+    ]
     for actor in ("carol", "bob", "dave"):
         act_as(app, ids[actor])
         assert react(client, base, message["id"]).status_code == 404
@@ -227,7 +234,7 @@ def test_concurrent_sets_never_duplicate_or_lose_reactions(channel_client):
     from app.features.messages.reactions_schemas import SetReactionRequest
     from app.features.messages.reactions_service import set_reaction
 
-    client, _, ids, workspace, channel, base, message = setup_message(channel_client)
+    client, app, ids, workspace, channel, base, message = setup_message(channel_client)
     for actor in ("bob", "carol"):
         client.post(
             f"/workspaces/{workspace}/channels/{channel['id']}/members",
@@ -247,6 +254,7 @@ def test_concurrent_sets_never_duplicate_or_lose_reactions(channel_client):
                 ids[actor],
                 uuid.UUID(message["id"]),
                 SetReactionRequest(emoji="👍", active=True),
+                app.state.reaction_limiter,
             )
 
     with ThreadPoolExecutor(max_workers=len(actors)) as pool:

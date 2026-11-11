@@ -1,6 +1,6 @@
 import logging
 from datetime import datetime
-from typing import Annotated
+from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query, Request
@@ -94,6 +94,7 @@ async def set_reaction(
         user.id,
         message_id,
         body,
+        request.app.state.reaction_limiter,
     )
     if changed:
         try:
@@ -105,7 +106,11 @@ async def set_reaction(
     return result
 
 
-@router.get("/{message_id}/reactions/users", response_model=ReactorPage)
+@router.get(
+    "/{message_id}/reactions/users",
+    response_model=ReactorPage,
+    response_model_exclude_unset=True,
+)
 def list_reactors(
     workspace_id: UUID,
     channel_id: UUID,
@@ -115,9 +120,20 @@ def list_reactors(
     emoji: ReactionEmoji,
     after: UUID | None = None,
     limit: Annotated[int, Query(ge=1, le=100)] = 50,
+    order: Literal["user", "time"] = "user",
+    cursor: Annotated[str | None, Query(max_length=2048)] = None,
 ) -> ReactorPage:
     return reactions_service.list_reactors(
-        session, workspace_id, channel_id, user.id, message_id, emoji, after, limit
+        session,
+        workspace_id,
+        channel_id,
+        user.id,
+        message_id,
+        emoji,
+        after,
+        limit,
+        order,
+        cursor,
     )
 
 
