@@ -17,6 +17,14 @@ export type TaskInput = Pick<
   'title' | 'description' | 'status' | 'assignee_id'
 >
 
+export type TaskChanges = Partial<TaskInput>
+
+const failureMessages: Record<number, string> = {
+  401: 'Your session ended. Sign in again.',
+  404: 'This task or channel is no longer available.',
+  422: 'Check the task details and try again.',
+}
+
 async function request<T>(
   workspaceId: string,
   channelId: string,
@@ -34,7 +42,11 @@ async function request<T>(
         : init?.headers,
     },
   )
-  if (!response.ok) throw new Error('Task request failed. Please try again.')
+  if (!response.ok)
+    throw new Error(
+      failureMessages[response.status] ??
+        'Task request failed. Please try again.',
+    )
   if (response.status === 204) return undefined as T
   return response.json() as Promise<T>
 }
@@ -62,13 +74,13 @@ export function updateTask(
   workspaceId: string,
   channelId: string,
   taskId: string,
-  input: TaskInput,
+  changes: TaskChanges,
 ) {
   return request<TaskItem>(
     workspaceId,
     channelId,
     `/${encodeURIComponent(taskId)}`,
-    { method: 'PATCH', body: JSON.stringify(input) },
+    { method: 'PATCH', body: JSON.stringify(changes) },
   )
 }
 

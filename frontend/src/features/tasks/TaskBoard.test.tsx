@@ -32,6 +32,7 @@ const task = {
 }
 
 beforeEach(() => {
+  vi.clearAllMocks()
   vi.mocked(listTasks).mockResolvedValue([task])
   vi.mocked(createTask).mockResolvedValue({
     ...task,
@@ -43,6 +44,10 @@ beforeEach(() => {
   )
   vi.mocked(deleteTask).mockResolvedValue(undefined)
 })
+
+function card(title: string) {
+  return screen.getByText(title).closest('article') as HTMLElement
+}
 
 test('creates, edits, moves with the status control, and deletes channel tasks', async () => {
   const user = userEvent.setup()
@@ -60,16 +65,15 @@ test('creates, edits, moves with the status control, and deletes channel tasks',
       'workspace-1',
       'channel-1',
       'task-1',
-      expect.objectContaining({ status: 'in_progress' }),
+      { status: 'in_progress' },
     ),
   )
   await user.type(screen.getByLabelText('Task title'), 'New task')
   await user.click(screen.getByRole('button', { name: 'Add task' }))
   await waitFor(() => expect(createTask).toHaveBeenCalled())
 
-  const originalTask = screen.getByText('Draft proposal').closest('article')
   await user.click(
-    within(originalTask as HTMLElement).getByRole('button', { name: 'Edit' }),
+    within(card('Draft proposal')).getByRole('button', { name: 'Edit' }),
   )
   await user.clear(screen.getByLabelText('Edit Draft proposal'))
   await user.type(
@@ -77,7 +81,14 @@ test('creates, edits, moves with the status control, and deletes channel tasks',
     'Revised proposal',
   )
   await user.click(screen.getByRole('button', { name: 'Save' }))
-  await waitFor(() => expect(updateTask).toHaveBeenCalled())
+  await waitFor(() =>
+    expect(updateTask).toHaveBeenLastCalledWith(
+      'workspace-1',
+      'channel-1',
+      'task-1',
+      { title: 'Revised proposal', description: 'First pass' },
+    ),
+  )
 
   await user.selectOptions(
     screen.getByRole('combobox', { name: 'Move Revised proposal' }),
@@ -88,10 +99,15 @@ test('creates, edits, moves with the status control, and deletes channel tasks',
       'workspace-1',
       'channel-1',
       'task-1',
-      expect.objectContaining({ status: 'done' }),
+      { status: 'done' },
     ),
   )
-  fireEvent.click(screen.getAllByRole('button', { name: 'Delete' })[0])
+  await user.click(
+    within(card('New task')).getByRole('button', { name: 'Delete' }),
+  )
+  await user.click(
+    within(card('New task')).getByRole('button', { name: 'Confirm delete' }),
+  )
   await waitFor(() =>
     expect(deleteTask).toHaveBeenCalledWith(
       'workspace-1',
@@ -99,4 +115,50 @@ test('creates, edits, moves with the status control, and deletes channel tasks',
       'task-2',
     ),
   )
+  await waitFor(() =>
+    expect(screen.queryByText('New task')).not.toBeInTheDocument(),
+  )
+})
+
+test('asks for confirmation before deleting and keeps the task on cancel', async () => {
+  const user = userEvent.setup()
+  render(<TaskBoard workspaceId="workspace-1" channelId="channel-1" />)
+
+  await user.click(
+    within(await waitFor(() => card('Draft proposal'))).getByRole('button', {
+      name: 'Delete',
+    }),
+  )
+  expect(
+    within(card('Draft proposal')).getByText('Delete this task?'),
+  ).toBeVisible()
+  await user.click(
+    within(card('Draft proposal')).getByRole('button', { name: 'Keep task' }),
+  )
+  expect(deleteTask).not.toHaveBeenCalled()
+  const trigger = within(card('Draft proposal')).getByRole('button', {
+    name: 'Delete',
+  })
+  expect(trigger).toHaveFocus()
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByText('Delete this task?')).not.toBeInTheDocument()
+})
+
+test('shows the server reason when a task change fails', async () => {
+  const user = userEvent.setup()
+  vi.mocked(updateTask).mockRejectedValue(
+    new Error('This task or channel is no longer available.'),
+  )
+  render(<TaskBoard workspaceId="workspace-1" channelId="channel-1" />)
+
+  await user.selectOptions(
+    await screen.findByRole('combobox', { name: 'Move Draft proposal' }),
+    'done',
+  )
+  expect(
+    await screen.findByText('This task or channel is no longer available.'),
+  ).toBeVisible()
+  expect(
+    screen.getByRole('combobox', { name: 'Move Draft proposal' }),
+  ).toHaveValue('todo')
 })

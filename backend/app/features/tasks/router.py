@@ -8,7 +8,7 @@ from app.core.csrf import require_same_origin
 from app.core.database import get_session
 from app.core.identity import AuthenticatedUser, get_current_user
 from app.features.tasks import service
-from app.features.tasks.schemas import TaskResponse, TaskWrite
+from app.features.tasks.schemas import TaskCreate, TaskResponse, TaskUpdate
 
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/channels/{channel_id}/tasks", tags=["tasks"]
@@ -29,7 +29,7 @@ def list_tasks(workspace_id: UUID, channel_id: UUID, user: User, session: Db):
     dependencies=[Depends(require_same_origin)],
 )
 def create_task(
-    workspace_id: UUID, channel_id: UUID, body: TaskWrite, user: User, session: Db
+    workspace_id: UUID, channel_id: UUID, body: TaskCreate, user: User, session: Db
 ):
     return service.create_task(session, workspace_id, channel_id, user.id, body)
 
@@ -43,7 +43,7 @@ def update_task(
     workspace_id: UUID,
     channel_id: UUID,
     task_id: UUID,
-    body: TaskWrite,
+    body: TaskUpdate,
     user: User,
     session: Db,
 ):

@@ -49,6 +49,7 @@ def upgrade() -> None:
         sa.ForeignKeyConstraint(["created_by"], ["users.id"]),
         sa.PrimaryKeyConstraint("id"),
     )
+    op.execute("ALTER TABLE tasks ENABLE ROW LEVEL SECURITY")
     op.create_index(
         "ix_tasks_channel_status_created",
         "tasks",

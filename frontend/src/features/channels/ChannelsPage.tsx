@@ -14,7 +14,6 @@ import { ChannelMembersDialog } from './components/ChannelMembersDialog'
 import { ChannelDialog } from './components/ChannelDialog'
 import { ChannelOrganizationDialog } from './components/ChannelOrganizationDialog'
 import { ChannelSidebar } from './components/ChannelSidebar'
-import { TaskBoard } from '@/features/tasks/TaskBoard'
 import {
   archiveChannel,
   ChannelRequestError,
@@ -49,6 +48,7 @@ export type ChannelsPageProps = {
     permissionRevision: number
     onPostingDenied: () => void
   }>
+  Tasks?: ComponentType<{ workspaceId: string; channelId: string }>
   Switcher: ComponentType<{
     workspace: { id: string; name: string }
     onUnauthorized: () => void
@@ -69,6 +69,7 @@ export function ChannelsPage({
   loadWorkspace,
   Switcher,
   Conversation,
+  Tasks,
 }: ChannelsPageProps) {
   const navigate = useNavigate()
   const [workspace, setWorkspace] = useState<ChannelWorkspace | null>(null)
@@ -663,10 +664,13 @@ export function ChannelsPage({
                     />
                   ) : (
                     <>
-                      <TaskBoard
-                        workspaceId={workspaceId}
-                        channelId={selected.id}
-                      />
+                      {Tasks && (
+                        <Tasks
+                          key={`tasks:${selected.id}`}
+                          workspaceId={workspaceId}
+                          channelId={selected.id}
+                        />
+                      )}
                       {Conversation && (
                         <Conversation
                           key={selected.id}

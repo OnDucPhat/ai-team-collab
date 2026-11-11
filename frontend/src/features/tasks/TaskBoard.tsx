@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Button } from '@/components/Button'
 import {
   createTask,
@@ -24,6 +24,10 @@ export function TaskBoard({ workspaceId, channelId }: TaskBoardProps) {
   const [editingId, setEditingId] = useState<string | null>(null)
   const [editingTitle, setEditingTitle] = useState('')
   const [editingDescription, setEditingDescription] = useState('')
+  const [confirmingDeleteId, setConfirmingDeleteId] = useState<string | null>(
+    null,
+  )
+  const deleteTrigger = useRef<HTMLButtonElement>(null)
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
 
@@ -73,10 +77,7 @@ export function TaskBoard({ workspaceId, channelId }: TaskBoardProps) {
     )
     try {
       const saved = await updateTask(workspaceId, channelId, task.id, {
-        title: task.title,
-        description: task.description,
         status,
-        assignee_id: task.assignee_id,
       })
       setTasks((current) =>
         current.map((item) => (item.id === task.id ? saved : item)),
@@ -95,6 +96,7 @@ export function TaskBoard({ workspaceId, channelId }: TaskBoardProps) {
   }
 
   async function removeTask(task: TaskItem) {
+    setConfirmingDeleteId(null)
     try {
       await deleteTask(workspaceId, channelId, task.id)
       setTasks((current) => current.filter((item) => item.id !== task.id))
@@ -111,8 +113,6 @@ export function TaskBoard({ workspaceId, channelId }: TaskBoardProps) {
       const saved = await updateTask(workspaceId, channelId, task.id, {
         title: editingTitle.trim(),
         description: editingDescription.trim() || null,
-        status: task.status,
-        assignee_id: task.assignee_id,
       })
       setTasks((current) =>
         current.map((item) => (item.id === task.id ? saved : item)),
@@ -303,12 +303,48 @@ export function TaskBoard({ workspaceId, channelId }: TaskBoardProps) {
                       </button>
                       <button
                         type="button"
-                        onClick={() => void removeTask(task)}
+                        ref={
+                          confirmingDeleteId === task.id
+                            ? deleteTrigger
+                            : undefined
+                        }
+                        aria-expanded={confirmingDeleteId === task.id}
+                        aria-controls={`delete-task-${task.id}`}
+                        onClick={() =>
+                          setConfirmingDeleteId((current) =>
+                            current === task.id ? null : task.id,
+                          )
+                        }
                         className="min-h-10 px-2 text-sm text-muted underline"
                       >
                         Delete
                       </button>
                     </div>
+                    {confirmingDeleteId === task.id && (
+                      <div
+                        id={`delete-task-${task.id}`}
+                        className="mt-2 flex flex-wrap items-center gap-2 text-sm"
+                      >
+                        <p>Delete this task?</p>
+                        <button
+                          type="button"
+                          onClick={() => void removeTask(task)}
+                          className="min-h-10 px-2 font-semibold text-accent-text underline"
+                        >
+                          Confirm delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            deleteTrigger.current?.focus()
+                            setConfirmingDeleteId(null)
+                          }}
+                          className="min-h-10 px-2 text-muted underline"
+                        >
+                          Keep task
+                        </button>
+                      </div>
+                    )}
                   </article>
                 ))}
             </div>

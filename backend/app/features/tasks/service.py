@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session
 from app.features.auth.models import User as UserModel
 from app.features.channels.models import Channel, ChannelMember
 from app.features.tasks.models import Task
-from app.features.tasks.schemas import TaskWrite
+from app.features.tasks.schemas import TaskCreate, TaskUpdate
 from app.features.workspaces.models import WorkspaceMember
 
 
@@ -51,13 +51,19 @@ def _response(session: Session, task: Task) -> dict:
     }
 
 
-def _validate(session: Session, workspace_id: UUID, body: TaskWrite) -> None:
-    if not body.title.strip():
+def _title(title: str) -> str:
+    if not title.strip():
         raise HTTPException(422, "Title must not be blank.")
-    if body.assignee_id and not session.get(
-        WorkspaceMember, (workspace_id, body.assignee_id)
+    return title.strip()
+
+
+def _check_assignee(
+    session: Session, workspace_id: UUID, channel_id: UUID, assignee_id: UUID | None
+) -> None:
+    if assignee_id and not session.get(
+        ChannelMember, (channel_id, workspace_id, assignee_id)
     ):
-        raise HTTPException(422, "Assignee must be a workspace member.")
+        raise HTTPException(422, "Assignee must be a channel member.")
 
 
 def list_tasks(session: Session, workspace_id: UUID, channel_id: UUID, user_id: UUID):
@@ -75,14 +81,15 @@ def create_task(
     workspace_id: UUID,
     channel_id: UUID,
     user_id: UUID,
-    body: TaskWrite,
+    body: TaskCreate,
 ):
     _access(session, workspace_id, channel_id, user_id)
-    _validate(session, workspace_id, body)
+    title = _title(body.title)
+    _check_assignee(session, workspace_id, channel_id, body.assignee_id)
     task = Task(
         workspace_id=workspace_id,
         channel_id=channel_id,
-        title=body.title.strip(),
+        title=title,
         description=body.description,
         status=body.status,
         assignee_id=body.assignee_id,
@@ -100,7 +107,7 @@ def update_task(
     channel_id: UUID,
     task_id: UUID,
     user_id: UUID,
-    body: TaskWrite,
+    body: TaskUpdate,
 ):
     _access(session, workspace_id, channel_id, user_id)
     task = session.scalar(
@@ -114,13 +121,13 @@ def update_task(
     )
     if task is None:
         raise HTTPException(404, "Task not found.")
-    _validate(session, workspace_id, body)
-    task.title, task.description, task.status, task.assignee_id = (
-        body.title.strip(),
-        body.description,
-        body.status,
-        body.assignee_id,
-    )
+    changes = body.model_dump(exclude_unset=True)
+    if "title" in changes:
+        changes["title"] = _title(changes["title"])
+    if "assignee_id" in changes:
+        _check_assignee(session, workspace_id, channel_id, changes["assignee_id"])
+    for name, value in changes.items():
+        setattr(task, name, value)
     session.commit()
     session.refresh(task)
     return _response(session, task)
