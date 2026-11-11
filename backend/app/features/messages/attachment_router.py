@@ -18,6 +18,7 @@ from app.features.messages.attachment_schemas import AttachmentResponse
 
 slots = BoundedSemaphore(1)
 BODY_TIMEOUT_SECONDS = 30
+SEND_TIMEOUT_SECONDS = 60
 router = APIRouter(
     prefix="/workspaces/{workspace_id}/channels/{channel_id}/messages/attachments",
     route_class=ChannelRoute,
@@ -107,6 +108,17 @@ def remove(
     return Response(status_code=204)
 
 
+class SlotResponse(Response):
+    """Release the slot only after sending, so slow readers cannot stack buffers."""
+
+    async def __call__(self, scope, receive, send):
+        try:
+            async with asyncio.timeout(SEND_TIMEOUT_SECONDS):
+                await super().__call__(scope, receive, send)
+        finally:
+            slots.release()
+
+
 def deliver(session, workspace_id, channel_id, user_id, attachment_id, preview):
     if not slots.acquire(blocking=False):
         raise HTTPException(429, "File service is busy. Please retry.")
@@ -114,7 +126,7 @@ def deliver(session, workspace_id, channel_id, user_id, attachment_id, preview):
         data, name, content_type = service.download_attachment(
             session, workspace_id, channel_id, user_id, attachment_id, preview
         )
-        return Response(
+        return SlotResponse(
             data,
             media_type=content_type,
             headers={
@@ -126,8 +138,9 @@ def deliver(session, workspace_id, channel_id, user_id, attachment_id, preview):
                 "Content-Security-Policy": "default-src 'none'; sandbox",
             },
         )
-    finally:
+    except BaseException:
         slots.release()
+        raise
 
 
 @router.get("/{attachment_id}/download")

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import PurePosixPath
 
 from fastapi import HTTPException
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 MAX_BYTES = 10_000_000
 MAX_FILES = 5
@@ -41,8 +41,11 @@ def validate_attachment(filename: str, data: bytes) -> ValidatedAttachment:
     if len(data) > MAX_BYTES:
         raise HTTPException(413, "Files must be at most 10 MB.")
     name = PurePosixPath(filename.replace("\\", "/")).name
-    name = "".join(c for c in name if c.isprintable() and c not in '"<>')[:180]
-    suffix = PurePosixPath(name).suffix.lower()
+    name = "".join(c for c in name if c.isprintable() and c not in '"<>')
+    extension = PurePosixPath(name).suffix
+    if len(name) > 180:
+        name = name[: 180 - len(extension)] + name[len(name) - len(extension) :]
+    suffix = extension.lower()
     if not data or suffix not in TYPES or not name:
         raise HTTPException(422, "Choose a supported nonempty file.")
     preview = None
@@ -51,20 +54,21 @@ def validate_attachment(filename: str, data: bytes) -> ValidatedAttachment:
             with warnings.catch_warnings():
                 warnings.simplefilter("error", Image.DecompressionBombWarning)
                 with Image.open(io.BytesIO(data)) as image:
+                    # Phones save multi-picture JPEGs, which Pillow reports as MPO.
                     expected = {
-                        ".jpg": "JPEG",
-                        ".jpeg": "JPEG",
-                        ".png": "PNG",
-                        ".webp": "WEBP",
+                        ".jpg": {"JPEG", "MPO"},
+                        ".jpeg": {"JPEG", "MPO"},
+                        ".png": {"PNG"},
+                        ".webp": {"WEBP"},
                     }[suffix]
                     if (
-                        image.format != expected
+                        image.format not in expected
                         or image.width * image.height > 16_000_000
                     ):
                         raise ValueError("Invalid image")
                     image.load()
                     image.thumbnail((960, 960))
-                    normalized = image.convert("RGB")
+                    normalized = ImageOps.exif_transpose(image).convert("RGB")
                     output = io.BytesIO()
                     normalized.save(output, "WEBP", quality=80)
                     preview = output.getvalue()

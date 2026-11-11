@@ -65,3 +65,29 @@ def test_zip_traversal_is_rejected_without_extracting():
         archive.writestr("../evil", "x")
     with pytest.raises(HTTPException):
         validate("a.zip", data.getvalue())
+
+
+def test_multi_picture_phone_jpeg_is_accepted():
+    data = io.BytesIO()
+    Image.new("RGB", (40, 30), "red").save(
+        data, "MPO", save_all=True, append_images=[Image.new("RGB", (40, 30))]
+    )
+    assert Image.open(io.BytesIO(data.getvalue())).format == "MPO"
+    result = validate("photo.jpg", data.getvalue())
+    assert result.content_type == "image/jpeg"
+    assert result.preview.startswith(b"RIFF")
+
+
+def test_preview_follows_exif_orientation():
+    exif = Image.Exif()
+    exif[0x0112] = 6
+    data = io.BytesIO()
+    Image.new("RGB", (400, 300), "red").save(data, "JPEG", exif=exif)
+    preview = Image.open(io.BytesIO(validate("photo.jpg", data.getvalue()).preview))
+    assert preview.size == (300, 400)
+
+
+def test_long_filename_keeps_its_extension():
+    result = validate("a" * 300 + ".PDF", b"%PDF-1.7\n%%EOF")
+    assert result.filename == "a" * 176 + ".PDF"
+    assert result.content_type == "application/pdf"

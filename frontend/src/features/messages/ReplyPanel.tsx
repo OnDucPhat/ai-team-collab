@@ -1,4 +1,5 @@
 import { AttachmentPicker } from './AttachmentPicker'
+import { unavailableFile } from './attachmentsApi'
 import { useAttachments } from './useAttachments'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { MessageComposer } from './MessageComposer'
@@ -200,6 +201,12 @@ export function ReplyPanel({
       if (signal.aborted) return
       if (reason instanceof MessageRequestError && reason.status === 403) {
         onPostingDenied()
+      } else if (
+        reason instanceof MessageRequestError &&
+        reason.status === 409 &&
+        attempt.files !== '[]'
+      ) {
+        setError(unavailableFile)
       } else if (
         reason instanceof MessageRequestError &&
         [401, 404].includes(reason.status)

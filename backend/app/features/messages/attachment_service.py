@@ -24,7 +24,10 @@ def metadata(asset: Attachment) -> AttachmentResponse:
 
 
 def expired(asset: Attachment) -> bool:
-    return asset.expires_at.replace(tzinfo=UTC) <= datetime.now(UTC)
+    expires_at = asset.expires_at
+    if expires_at.tzinfo is None:
+        expires_at = expires_at.replace(tzinfo=UTC)
+    return expires_at <= datetime.now(UTC)
 
 
 def authorize(session, workspace_id, channel_id, user_id, *, posting=False):
@@ -39,6 +42,7 @@ def upload_attachment(
     session, workspace_id, channel_id, user_id, token: UUID, file: ValidatedAttachment
 ):
     digest = hashlib.sha256(file.data).hexdigest()
+    store = AttachmentStore()
     with transaction(session):
         authorize(session, workspace_id, channel_id, user_id, posting=True)
         previous = session.scalar(
@@ -65,7 +69,11 @@ def upload_attachment(
         count = session.scalar(
             select(func.count())
             .select_from(Attachment)
-            .where(Attachment.owner_id == user_id, Attachment.state != "attached")
+            .where(
+                Attachment.owner_id == user_id,
+                Attachment.state.in_(["uploading", "ready"]),
+                Attachment.expires_at > datetime.now(UTC),
+            )
         )
         if count >= 20:
             raise HTTPException(
@@ -94,7 +102,6 @@ def upload_attachment(
         session.add(asset)
         original_id = asset.public_id
     # The durable uploading row is also the cleanup record after a timeout/crash.
-    store = AttachmentStore()
     file_format = store.upload(original_id, file.data, resource_type, file.content_type)
     if file.preview:
         store.upload(original_id + "_preview", file.preview, "image", "image/webp")
@@ -122,7 +129,12 @@ def claim(session, channel_id, user_id, message_id, attachment_ids):
             or asset.state != "ready"
             or expired(asset)
         ):
-            raise HTTPException(404, "Attachment not found.")
+            # One answer for every case, so a client cannot probe other drafts and
+            # can tell a stale file apart from a lost channel (404).
+            raise HTTPException(
+                409,
+                "A file is no longer available. Remove it and attach it again.",
+            )
         asset.message_id = message_id
         asset.position = position
         asset.state = "attached"

@@ -34,7 +34,7 @@ def candidates():
     )
 
 
-def cleanup(session, *, apply=False, limit=100):
+def cleanup(session, *, apply=False, limit=100, deferred=None):
     with transaction(session):
         rows = list(
             session.scalars(
@@ -67,9 +67,15 @@ def cleanup(session, *, apply=False, limit=100):
                 if asset:
                     session.delete(asset)
             completed += 1
-        except Exception:
+        except Exception as error:
             session.rollback()
-            logger.warning("Attachment cleanup deferred: id=%s", asset_id)
+            logger.warning(
+                "Attachment cleanup deferred: id=%s type=%s",
+                asset_id,
+                type(error).__name__,
+            )
+            if deferred is not None:
+                deferred.append(asset_id)
     return completed
 
 
@@ -84,9 +90,13 @@ def main():
     args = parser.parse_args()
     if not 1 <= args.limit <= 1000:
         parser.error("limit must be between 1 and 1000")
+    deferred = []
     with Session(get_engine()) as session:
-        count = cleanup(session, apply=args.apply, limit=args.limit)
+        count = cleanup(session, apply=args.apply, limit=args.limit, deferred=deferred)
     print(f"Attachments {'cleaned' if args.apply else 'eligible'}: {count}")
+    if deferred:
+        print(f"Attachments deferred: {len(deferred)}")
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

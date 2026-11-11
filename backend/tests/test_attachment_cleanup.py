@@ -66,3 +66,25 @@ def test_channel_deletion_preserves_cleanup_references(setup):
         assert row.public_id in data
         assert cleanup(s, apply=True) == 1
     assert not data
+
+
+def test_cleanup_command_fails_when_a_deletion_is_deferred(setup, monkeypatch):
+    import pytest
+
+    from app.features.messages import attachment_cleanup
+
+    client, engine, _, ids, _ = setup
+    upload(client, ids)
+    with Session(engine) as s:
+        s.scalar(select(Attachment)).expires_at = datetime.now(UTC) - timedelta(days=1)
+        s.commit()
+
+    def fail(*args):
+        raise RuntimeError("offline")
+
+    monkeypatch.setattr(AttachmentStore, "destroy", fail)
+    monkeypatch.setattr(attachment_cleanup, "get_engine", lambda: engine)
+    monkeypatch.setattr("sys.argv", ["cleanup", "--apply"])
+    with pytest.raises(SystemExit) as exit_:
+        attachment_cleanup.main()
+    assert exit_.value.code == 1

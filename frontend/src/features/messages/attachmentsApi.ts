@@ -9,6 +9,8 @@ export type Attachment = {
 }
 export const maxFileSize = 10_000_000
 export const maxAttachments = 5
+export const unavailableFile =
+  'A file in this draft is no longer available. Remove it and attach it again.'
 export const acceptedFiles =
   '.jpg,.jpeg,.png,.webp,.pdf,.doc,.docx,.xls,.xlsx,.zip'
 
@@ -62,11 +64,12 @@ export async function removeAttachment(
   workspaceId: string,
   channelId: string,
   id: string,
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ) {
   const response = await fetch(attachmentPath(workspaceId, channelId, id), {
     method: 'DELETE',
     signal,
+    keepalive: !signal,
     credentials: 'same-origin',
     cache: 'no-store',
   })

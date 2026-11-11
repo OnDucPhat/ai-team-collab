@@ -1,5 +1,6 @@
 import { AttachmentsContext } from './attachmentsContext'
 import { AttachmentPicker } from './AttachmentPicker'
+import { unavailableFile } from './attachmentsApi'
 import { useAttachments } from './useAttachments'
 import {
   useCallback,
@@ -446,6 +447,12 @@ function MessageConversation({
       if (signal.aborted) return
       if (reason instanceof MessageRequestError && reason.status === 403) {
         postingDenied()
+      } else if (
+        reason instanceof MessageRequestError &&
+        reason.status === 409 &&
+        attempt.files !== '[]'
+      ) {
+        setError(unavailableFile)
       } else if (
         reason instanceof MessageRequestError &&
         [401, 404].includes(reason.status)

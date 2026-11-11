@@ -79,3 +79,18 @@ def test_provider_error_does_not_expose_url_or_secret(credentials):
             "id", "raw", "", 3
         )
     assert "test-secret" not in error.value.detail
+
+
+@pytest.mark.parametrize("action", ["upload", "download", "destroy"])
+def test_provider_failure_is_logged_without_secrets(credentials, caplog, action):
+    failing = store(lambda r: httpx.Response(500, text="test-secret"))
+    call = {
+        "upload": lambda: failing.upload("id", b"pdf", "raw", "application/pdf"),
+        "download": lambda: failing.download("id", "raw", "", 3),
+        "destroy": lambda: failing.destroy("id", "raw"),
+    }[action]
+    with caplog.at_level("WARNING"), pytest.raises(HTTPException):
+        call()
+    assert f"Attachment storage {action} failed" in caplog.text
+    assert "status=500" in caplog.text
+    assert "test-secret" not in caplog.text

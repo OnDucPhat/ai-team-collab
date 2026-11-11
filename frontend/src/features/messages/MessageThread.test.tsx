@@ -812,3 +812,84 @@ it('discards an upload result when switching channels', async () => {
   expect(screen.queryByText('stale.pdf')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
 })
+
+const draftFile = {
+  id: 'file1',
+  filename: 'report.pdf',
+  size: 100,
+  content_type: 'application/pdf',
+  has_preview: false,
+}
+
+it('keeps the draft and history when a draft file is no longer available', async () => {
+  const user = userEvent.setup()
+  fetchMock.mockImplementation(async (url: string, init: RequestInit = {}) => {
+    if (url.endsWith('/attachments'))
+      return Response.json(draftFile, { status: 201 })
+    if (init.method === 'POST') return Response.json({}, { status: 409 })
+    return page()
+  })
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  await user.type(screen.getByRole('textbox', { name: 'Message' }), 'See file')
+  fireEvent.change(screen.getByLabelText('Message files'), {
+    target: { files: [new File(['test'], 'report.pdf')] },
+  })
+  const button = screen.getByRole('button', { name: 'Send message' })
+  await waitFor(() => expect(button).toBeEnabled())
+  await user.click(button)
+  expect(
+    await screen.findByText(
+      'A file in this draft is no longer available. Remove it and attach it again.',
+    ),
+  ).toBeVisible()
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
+    'See file',
+  )
+  expect(screen.getByText('Hello team')).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Remove report.pdf' }),
+  ).toBeVisible()
+})
+
+it('sends reply files with the reply and keeps the main composer empty', async () => {
+  const user = userEvent.setup()
+  const posts: { url: string; body: Record<string, unknown> }[] = []
+  fetchMock.mockImplementation(async (url: string, init: RequestInit = {}) => {
+    if (url.endsWith('/attachments'))
+      return Response.json(draftFile, { status: 201 })
+    if (init.method === 'POST') {
+      const body = JSON.parse(String(init.body))
+      posts.push({ url, body })
+      return Response.json(
+        {
+          ...message,
+          id: 'r1',
+          content: '',
+          parent_message_id: 'm1',
+          attachments: [draftFile],
+        },
+        { status: 201 },
+      )
+    }
+    return page(url.includes('/replies') ? [] : [message])
+  })
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  await user.click(screen.getByRole('button', { name: 'Reply' }))
+  fireEvent.change(await screen.findByLabelText('Reply files'), {
+    target: { files: [new File(['test'], 'report.pdf')] },
+  })
+  const send = screen.getByRole('button', { name: 'Send reply' })
+  await waitFor(() => expect(send).toBeEnabled())
+  expect(
+    screen.getByRole('list', { name: 'Reply files selected' }),
+  ).toBeVisible()
+  expect(
+    screen.queryByRole('list', { name: 'Message files selected' }),
+  ).not.toBeInTheDocument()
+  await user.click(send)
+  await waitFor(() => expect(posts).toHaveLength(1))
+  expect(posts[0].url).toContain('/messages/m1/replies')
+  expect(posts[0].body.attachment_ids).toEqual(['file1'])
+})

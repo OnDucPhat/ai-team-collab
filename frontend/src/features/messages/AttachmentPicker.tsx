@@ -1,4 +1,6 @@
-import { acceptedFiles } from './attachmentsApi'
+import { useRef } from 'react'
+import { flushSync } from 'react-dom'
+import { acceptedFiles, maxAttachments } from './attachmentsApi'
 import type { AttachmentsDraft } from './useAttachments'
 
 export type AttachmentPickerProps = {
@@ -11,16 +13,19 @@ export function AttachmentPicker({
   disabled,
   label,
 }: AttachmentPickerProps) {
+  const input = useRef<HTMLInputElement>(null)
+  const list = useRef<HTMLUListElement>(null)
   return (
     <div className="mt-3 min-w-0">
       <label className="block text-sm font-semibold">
         {label}
         <input
+          ref={input}
           type="file"
           multiple
           accept={acceptedFiles}
           aria-label={label}
-          disabled={disabled || attachments.items.length >= 5}
+          disabled={disabled || attachments.items.length >= maxAttachments}
           onChange={(event) => {
             attachments.select(Array.from(event.currentTarget.files ?? []))
             event.currentTarget.value = ''
@@ -37,10 +42,16 @@ export function AttachmentPicker({
         </p>
       )}
       {attachments.items.length > 0 && (
-        <ul className="mt-3 space-y-2" aria-label={`${label} selected`}>
+        <ul
+          ref={list}
+          className="mt-3 space-y-2"
+          aria-label={`${label} selected`}
+        >
           {attachments.items.map((item) => (
             <li
               key={item.key}
+              data-key={item.key}
+              tabIndex={-1}
               className="flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-line p-3"
             >
               <span className="min-w-0 flex-1 text-sm wrap-anywhere">
@@ -49,11 +60,16 @@ export function AttachmentPicker({
               <span role="status" className="text-xs text-muted">
                 {(item.file.size / 1_000_000).toFixed(2)} MB · {item.status}
               </span>
-              {item.status === 'failed' && (
+              {item.status === 'failed' && item.retryable && (
                 <button
                   type="button"
                   disabled={disabled}
-                  onClick={() => attachments.retry(item.key)}
+                  onClick={() => {
+                    flushSync(() => attachments.retry(item.key))
+                    list.current
+                      ?.querySelector<HTMLElement>(`[data-key="${item.key}"]`)
+                      ?.focus()
+                  }}
                   aria-label={`Retry ${item.file.name}`}
                   className="min-h-11 px-2 text-sm font-semibold text-accent-text"
                 >
@@ -63,7 +79,10 @@ export function AttachmentPicker({
               <button
                 type="button"
                 disabled={disabled || item.status === 'uploading'}
-                onClick={() => void attachments.remove(item.key)}
+                onClick={() => {
+                  flushSync(() => void attachments.remove(item.key))
+                  input.current?.focus()
+                }}
                 aria-label={`Remove ${item.file.name}`}
                 className="min-h-11 px-2 text-sm font-semibold text-accent-text"
               >

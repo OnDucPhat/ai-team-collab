@@ -1,17 +1,23 @@
 # File attachments (SCRUM-86)
 
 In a channel or reply composer, select up to five files, wait for `ready`, and send
-with optional text. A failed upload stays selected with Retry/Remove controls.
+with optional text. A failed upload stays selected with a Remove control. Retry
+appears only when a new attempt can succeed: the client hides it after 409, 413,
+422 and 502, and retries a busy 429 three times by itself before it shows Retry.
 Retrying an uncertain message send retains its client_request_id and attachment
 order, preventing duplicate messages. Changing the payload starts a new send.
 Switching channel/thread abandons the old local draft and ignores late responses.
+The client also sends a best-effort DELETE for each ready draft file when the
+composer closes, so abandoned files do not hold the pending quota.
 
 ## Limits and file handling
 
 - 10,000,000 bytes per file (decimal 10 MB), five distinct attachments per send.
 - JPG/JPEG, PNG, WebP: actual decoded image format must match, at most 16 million
-  pixels. Original bytes remain intact; static preview is normalized to WebP,
-  at most 960×960. Preview does not preserve animation or source metadata.
+  pixels. JPG/JPEG also accepts multi-picture JPEG (MPO), which phones save.
+  Original bytes remain intact; static preview is normalized to WebP, at most
+  960×960, and turned upright from the EXIF orientation. Preview does not preserve
+  animation or other source metadata.
 - PDF: signature and EOF marker checked; download only.
 - DOC/XLS: OLE compound-file signature checked; download only. This identifies the
   container family and does not prove the document is safe to open.
@@ -21,8 +27,11 @@ Switching channel/thread abandons the old local draft and ignores late responses
   expanded size; no parent/absolute paths. Archives are never extracted server-side.
 - No HTML, SVG, executables, audio/video, content search, or antivirus scanning.
   Signature checks are NOT a malware scan; open downloads only in trusted software.
-- At most 20 unclaimed uploads per user. One concurrent file provider operation per
-  backend process bounds memory; 429 means wait and retry. Keep one API worker.
+- At most 20 live unclaimed uploads per user: `uploading` or `ready` rows that
+  have not expired. Expired and `deleting` rows do not count.
+- One concurrent file operation per backend process bounds memory; 429 means wait
+  and retry. A download or preview keeps the slot until its body is sent, with a
+  60-second send deadline. Keep one API worker.
 
 ## HTTP contract
 
@@ -46,8 +55,11 @@ a changed text/thread/attachment order is 409. Claimed uploads cannot be reused.
 
 Upload/download require current membership even for public channels. Upload/claim
 also require posting authority. Archived channels are unavailable. Drafts are
-visible only to the uploader; committed files inherit message visibility. Missing
-or inaccessible attachment IDs are 404. Mutations require the normal Origin header.
+visible only to the uploader; committed files inherit message visibility. A missing
+or inaccessible attachment ID is 404 on download, preview and DELETE. On a send,
+any attachment ID that is missing, foreign, claimed or expired is 409 with one
+message for every case, so a client can tell a stale file from a lost channel
+(404) and cannot probe other drafts. Mutations require the normal Origin header.
 Upload validates actual streamed request size as well as file size; no reliance on
 Content-Length. The endpoint bounds multipart input to 10 MB plus 64 KiB overhead.
 Provider requests have fixed HTTPS destinations, timeouts and bounded downloads;
@@ -78,7 +90,9 @@ server. Candidates are expired unclaimed uploads, interrupted deletions and
 attached rows whose channel/message/owner no longer exists. The database marks
 candidates deleting before provider calls, so they cannot be claimed concurrently.
 Failures retain the cleanup reference and retry next run; logs contain only asset
-UUIDs. Uncertain delete commits are safe to repeat because provider deletion is
+UUIDs and the error type. The command exits 1 when it defers a deletion, so the
+scheduler can alert. Provider upload, download and delete failures log the action,
+the error type and the provider HTTP status, never the response body. Uncertain delete commits are safe to repeat because provider deletion is
 idempotent. Never delete rows manually before provider cleanup succeeds.
 
 No provider-wide scanning is needed for the normal crash path: precommitting the

@@ -159,7 +159,7 @@ def test_file_only_message_retry_history_download(setup):
     assert result.json()["attachments"] == [file]
     assert send(client, ids, [file["id"]], request).json() == result.json()
     assert send(client, ids, [file["id"]], request, text="changed").status_code == 409
-    assert send(client, ids, [file["id"]]).status_code == 404
+    assert send(client, ids, [file["id"]]).status_code == 409
     assert client.get(base(ids)).json()["items"] == [result.json()]
     response = client.get(base(ids) + f"/attachments/{file['id']}/download")
     assert response.content == PDF
@@ -193,13 +193,20 @@ def test_reply_and_revoked_membership(setup):
 
 
 def test_other_user_draft_access_and_claim_denied(setup):
-    client, _, who, ids, _ = setup
+    client, engine, who, ids, _ = setup
     file = upload(client, ids).json()
     who[0] = ids[1]
     assert (
         client.get(base(ids) + f"/attachments/{file['id']}/download").status_code == 404
     )
     assert send(client, ids, [file["id"]], text="steal").status_code == 404
+    with Session(engine) as s:
+        s.add(ChannelMember(channel_id=ids[3], workspace_id=ids[2], user_id=ids[1]))
+        s.commit()
+    assert (
+        client.get(base(ids) + f"/attachments/{file['id']}/download").status_code == 404
+    )
+    assert send(client, ids, [file["id"]], text="steal").status_code == 409
 
 
 def test_limits_and_csrf(setup):
@@ -302,7 +309,12 @@ def test_expired_draft_cannot_be_claimed(setup):
             UTC
         ) - timedelta(seconds=1)
         s.commit()
-    assert send(client, ids, [file["id"]]).status_code == 404
+    assert send(client, ids, [file["id"]]).status_code == 409
+    with Session(engine) as s:
+        s.delete(s.get(Attachment, uuid.UUID(file["id"])))
+        s.commit()
+    assert send(client, ids, [file["id"]]).status_code == 409
+    assert send(client, ids, [str(uuid.uuid4())]).status_code == 409
 
 
 def test_non_posting_announcement_member_cannot_upload(setup):
@@ -345,3 +357,101 @@ def test_slow_upload_body_times_out_and_releases_slot(setup, monkeypatch):
     assert asyncio.run(run()).status_code == 408
     assert attachment_router.slots.acquire(blocking=False)
     attachment_router.slots.release()
+
+
+def test_pending_quota_ignores_expired_and_deleting_drafts(setup):
+    from app.features.messages.attachment_models import Attachment
+
+    client, engine, _, ids, _ = setup
+    for _ in range(20):
+        assert upload(client, ids).status_code == 201
+    assert upload(client, ids).status_code == 429
+    with Session(engine) as s:
+        rows = list(s.scalars(select(Attachment)))
+        for row in rows[:10]:
+            row.expires_at = datetime.now(UTC) - timedelta(seconds=1)
+        for row in rows[10:11]:
+            row.state = "deleting"
+        s.commit()
+    assert upload(client, ids).status_code == 201
+
+
+def test_missing_storage_configuration_creates_no_draft(setup, monkeypatch):
+    from fastapi import HTTPException
+
+    from app.features.messages.attachment_models import Attachment
+    from app.features.messages.attachment_store import AttachmentStore
+
+    client, engine, _, ids, _ = setup
+
+    def unconfigured(self):
+        raise HTTPException(503, "File storage is not configured.")
+
+    monkeypatch.setattr(AttachmentStore, "__init__", unconfigured)
+    assert upload(client, ids).status_code == 503
+    with Session(engine) as s:
+        assert s.scalar(select(Attachment)) is None
+
+
+def test_expiry_compares_aware_times_in_any_zone():
+    from datetime import timezone
+
+    from app.features.messages.attachment_models import Attachment
+    from app.features.messages.attachment_service import expired
+
+    new_york = timezone(timedelta(hours=-5))
+    soon = datetime.now(UTC) + timedelta(hours=1)
+    assert not expired(Attachment(expires_at=soon.astimezone(new_york)))
+    assert expired(
+        Attachment(expires_at=soon.astimezone(new_york) - timedelta(hours=2))
+    )
+    assert not expired(Attachment(expires_at=soon.replace(tzinfo=None)))
+
+
+def slot_is_free():
+    from app.features.messages import attachment_router
+
+    if not attachment_router.slots.acquire(blocking=False):
+        return False
+    attachment_router.slots.release()
+    return True
+
+
+def test_download_holds_the_file_slot_until_the_body_is_sent(setup, monkeypatch):
+    import asyncio
+
+    from app.features.messages import attachment_router, attachment_service
+
+    monkeypatch.setattr(
+        attachment_service,
+        "download_attachment",
+        lambda *args: (PDF, "report.pdf", "application/pdf"),
+    )
+    response = attachment_router.deliver(None, None, None, None, None, False)
+    free_before_send = slot_is_free()
+    free_during_send = []
+
+    async def send(message):
+        if message["type"] == "http.response.body":
+            free_during_send.append(slot_is_free())
+
+    async def receive():
+        return {"type": "http.disconnect"}
+
+    asyncio.run(response({"type": "http", "method": "GET"}, receive, send))
+    assert (free_before_send, free_during_send) == (False, [False])
+    assert slot_is_free()
+
+
+def test_failed_download_releases_the_file_slot(setup, monkeypatch):
+    from fastapi import HTTPException
+
+    from app.features.messages import attachment_router, attachment_service
+
+    def missing(*args):
+        raise HTTPException(404, "Attachment not found.")
+
+    monkeypatch.setattr(attachment_service, "download_attachment", missing)
+    with pytest.raises(HTTPException):
+        attachment_router.deliver(None, None, None, None, None, False)
+    assert slot_is_free()

@@ -7,6 +7,7 @@ import {
   uploadAttachment,
   type Attachment,
 } from './attachmentsApi'
+import { retryWhenBusy } from './busyRetry'
 import { MessageRequestError } from './messagesApi'
 
 type PendingAttachment = {
@@ -16,6 +17,36 @@ type PendingAttachment = {
   status: 'queued' | 'uploading' | 'ready' | 'failed'
   attachment?: Attachment
   error?: string
+  retryable?: boolean
+}
+
+function uploadFailure(reason: unknown) {
+  const status = reason instanceof MessageRequestError ? reason.status : 0
+  if (status === 409 || status === 502)
+    return {
+      error: 'Upload outcome is pending. Remove this file and choose it again.',
+      retryable: false,
+    }
+  if (status === 413 || status === 422)
+    return {
+      error:
+        'The server cannot accept this file. Remove it and choose a supported file.',
+      retryable: false,
+    }
+  if ([401, 403, 404].includes(status))
+    return {
+      error: 'File access is unavailable. Refresh your channel permissions.',
+      retryable: true,
+    }
+  if (status === 429)
+    return {
+      error: 'The file service is busy. Retry in a moment.',
+      retryable: true,
+    }
+  return {
+    error: 'Upload was not confirmed. Retry or remove this file.',
+    retryable: true,
+  }
 }
 
 export function useAttachments(workspaceId: string, channelId: string) {
@@ -26,8 +57,19 @@ export function useAttachments(workspaceId: string, channelId: string) {
   const working = useRef(false)
   useEffect(() => {
     lifecycle.current = new AbortController()
-    return () => lifecycle.current.abort()
-  }, [])
+    // Read the rows at unmount: they are the abandoned drafts that still use quota.
+    const drafts = rows
+    return () => {
+      lifecycle.current.abort()
+      for (const row of drafts.current)
+        if (row.attachment)
+          void removeAttachment(
+            workspaceId,
+            channelId,
+            row.attachment.id,
+          ).catch(() => {})
+    }
+  }, [workspaceId, channelId])
   function update(next: PendingAttachment[]) {
     rows.current = next
     setItems(next)
@@ -49,25 +91,27 @@ export function useAttachments(workspaceId: string, channelId: string) {
         if (!row) break
         replace(row.key, { status: 'uploading' })
         try {
-          const attachment = await uploadAttachment(
-            workspaceId,
-            channelId,
-            row.file,
-            row.token,
+          const attachment = await retryWhenBusy(
+            () =>
+              uploadAttachment(
+                workspaceId,
+                channelId,
+                row.file,
+                row.token,
+                signal,
+              ),
             signal,
           )
           if (!signal.aborted)
-            replace(row.key, { status: 'ready', attachment, error: undefined })
+            replace(row.key, {
+              status: 'ready',
+              attachment,
+              error: undefined,
+              retryable: undefined,
+            })
         } catch (reason) {
           if (signal.aborted) break
-          const message =
-            reason instanceof MessageRequestError && reason.status === 409
-              ? 'Upload outcome is pending. Remove this file and choose it again.'
-              : reason instanceof MessageRequestError &&
-                  [401, 403, 404].includes(reason.status)
-                ? 'File access is unavailable. Refresh your channel permissions.'
-                : 'Upload was not confirmed. Retry or remove this file.'
-          replace(row.key, { status: 'failed', error: message })
+          replace(row.key, { status: 'failed', ...uploadFailure(reason) })
         }
       }
     } finally {
@@ -77,7 +121,7 @@ export function useAttachments(workspaceId: string, channelId: string) {
   function select(files: File[]) {
     setError('')
     if (files.length + rows.current.length > maxAttachments) {
-      setError('Choose at most 5 files per message.')
+      setError(`Choose at most ${maxAttachments} files per message.`)
       return
     }
     if (
@@ -125,7 +169,7 @@ export function useAttachments(workspaceId: string, channelId: string) {
     }
   }
   function retry(key: string) {
-    replace(key, { status: 'queued', error: undefined })
+    replace(key, { status: 'queued', error: undefined, retryable: undefined })
     void pump()
   }
   const clear = useCallback(() => {

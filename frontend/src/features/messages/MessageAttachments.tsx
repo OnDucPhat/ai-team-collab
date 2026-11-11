@@ -28,6 +28,7 @@ export function MessageAttachments({ attachments }: MessageAttachmentsProps) {
             )}
             <a
               href={`${path}/download`}
+              download
               className="block min-h-11 py-2 text-sm font-semibold wrap-anywhere text-accent-text"
             >
               Download {file.filename}

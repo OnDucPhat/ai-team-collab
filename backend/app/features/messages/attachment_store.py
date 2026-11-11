@@ -12,6 +12,18 @@ from fastapi import HTTPException
 logger = logging.getLogger(__name__)
 
 
+def failed(action, error):
+    status = (
+        error.response.status_code if isinstance(error, httpx.HTTPStatusError) else None
+    )
+    logger.warning(
+        "Attachment storage %s failed: type=%s status=%s",
+        action,
+        type(error).__name__,
+        status,
+    )
+
+
 class AttachmentStore:
     def __init__(self, *, transport=None):
         self.cloud = os.environ.get("CLOUDINARY_CLOUD_NAME", "").strip()
@@ -65,7 +77,8 @@ class AttachmentStore:
             ):
                 raise ValueError("Unexpected asset")
             return value.get("format", "")
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, ValueError) as error:
+            failed("upload", error)
             raise HTTPException(
                 502, "File storage is unavailable. Please retry."
             ) from None
@@ -96,7 +109,8 @@ class AttachmentStore:
                         raise ValueError("Oversized asset")
                     chunks.append(chunk)
             return b"".join(chunks)
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, ValueError) as error:
+            failed("download", error)
             raise HTTPException(
                 502, "File download is unavailable. Please retry."
             ) from None
@@ -121,5 +135,6 @@ class AttachmentStore:
                 "not found",
             }:
                 raise ValueError("Cleanup not confirmed")
-        except (httpx.HTTPError, ValueError):
+        except (httpx.HTTPError, ValueError) as error:
+            failed("destroy", error)
             raise HTTPException(502, "File cleanup is unavailable.") from None

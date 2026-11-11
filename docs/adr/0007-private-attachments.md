@@ -30,7 +30,9 @@ Public avatar URLs and signed browser URLs were considered. Public delivery does
 not meet channel privacy; signed browser links remain shareable. Backend delivery
 costs server bandwidth and memory but lets the existing permission model govern
 file access. The one-operation limit bounds memory on the 384 MiB API container;
-concurrent file requests return 429 and can be retried. No CDN URL is exposed.
+concurrent file requests return 429 and can be retried. A download holds the
+operation slot until its body is sent, so slow readers cannot stack buffers.
+No CDN URL is exposed.
 
 Cloudinary PDF/ZIP delivery must be enabled. The owner supplied a screenshot of
 the enabled setting. Live authenticated image/document delivery still requires a
