@@ -4,6 +4,7 @@ import { NotificationsButton } from '@/features/notifications/NotificationsButto
 import { MessageThread } from '@/features/messages/MessageThread'
 import { ChannelsPage } from '@/features/channels/ChannelsPage'
 import { ChannelRequestError } from '@/features/channels/channelsApi'
+import { TaskBoard } from '@/features/tasks/TaskBoard'
 import { WorkspaceSwitcher } from '@/features/workspaces/WorkspaceSwitcher'
 import {
   listWorkspaces,
@@ -90,6 +91,7 @@ export function WorkspaceChannelsRoute({
       Switcher={ChannelWorkspaceSwitcher}
       Conversation={ChannelConversation}
       Notifications={NotificationsButton}
+      Tasks={TaskBoard}
     />
   )
 }

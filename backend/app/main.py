@@ -26,6 +26,7 @@ from app.features.messages.router import router as messages_router
 from app.features.notifications.router import router as notifications_router
 from app.features.profile.router import router as profile_router
 from app.features.realtime.router import router as realtime_router
+from app.features.tasks.router import router as tasks_router
 from app.features.workspaces.invitations_router import router as invitations_router
 from app.features.workspaces.members_router import router as members_router
 from app.features.workspaces.router import router as workspaces_router
@@ -65,6 +66,7 @@ def create_app(*, channel_access: ChannelAccess = can_access_channel) -> FastAPI
     application.include_router(messages_router)
     application.include_router(notifications_router)
     application.include_router(conversations_router)
+    application.include_router(tasks_router)
     return application
 
 
