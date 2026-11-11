@@ -10,12 +10,21 @@ switching channels or losing access. Editing uncertain text starts a new request
 
 ## HTTP contract
 
+Announcement posting restrictions and the two-release creation gate are described
+in [announcement channels](announcement-channels.md). Both root and reply sends
+use the same enforcement; reading and reactions retain their access checks.
+
 Both routes use `/workspaces/{workspace_id}/channels/{channel_id}/messages`, the
 existing session cookie and no-store responses. Reading history, posting and room
 joins require current workspace AND channel membership for public and private
 channels alike. Public metadata/discovery remains visible to workspace members;
 that visibility does not grant messaging access. Leaving or being removed from a
 public channel revokes messaging just as it does for a private channel.
+Channel responses carry `is_member`; for a listed public channel the caller has
+not joined, the Channels page shows a Join channel prompt instead of loading the
+conversation. Joining (the SCRUM-61 endpoint) refreshes the list and mounts the
+conversation live. An unavailable conversation keeps Refresh messages enabled,
+which restarts the conversation and rechecks access.
 Archived/inaccessible channels return 404. POST requires the public same-origin
 Origin header. No frontend database keys or direct DB access.
 

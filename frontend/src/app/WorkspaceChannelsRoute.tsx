@@ -4,6 +4,7 @@ import { MessageThread } from '@/features/messages/MessageThread'
 import { ChannelsPage } from '@/features/channels/ChannelsPage'
 import { ChannelRequestError } from '@/features/channels/channelsApi'
 import { NotificationBell } from '@/features/notifications/NotificationBell'
+import { TaskBoard } from '@/features/tasks/TaskBoard'
 import { WorkspaceSwitcher } from '@/features/workspaces/WorkspaceSwitcher'
 import {
   listWorkspaces,
@@ -25,7 +26,15 @@ function ChannelWorkspaceSwitcher({
   )
 }
 
-export function WorkspaceChannelsRoute() {
+type WorkspaceChannelsRouteProps = {
+  collapsedByWorkspace: ReadonlyMap<string, ReadonlySet<string | null>>
+  onToggleCategory: (workspaceId: string, category: string | null) => void
+}
+
+export function WorkspaceChannelsRoute({
+  collapsedByWorkspace,
+  onToggleCategory,
+}: WorkspaceChannelsRouteProps) {
   const { workspaceId = '', channelId } = useParams()
   const loadWorkspace = useCallback(
     async (signal: AbortSignal) => {
@@ -52,10 +61,13 @@ export function WorkspaceChannelsRoute() {
       key={workspaceId}
       workspaceId={workspaceId}
       channelId={channelId}
+      collapsed={collapsedByWorkspace.get(workspaceId) ?? new Set()}
+      onToggleCategory={(category) => onToggleCategory(workspaceId, category)}
       loadWorkspace={loadWorkspace}
       Switcher={ChannelWorkspaceSwitcher}
       Conversation={MessageThread}
       headerAccessory={<NotificationBell />}
+      Tasks={TaskBoard}
     />
   )
 }

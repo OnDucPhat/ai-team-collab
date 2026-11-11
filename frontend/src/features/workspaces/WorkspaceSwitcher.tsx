@@ -1,4 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { Link } from 'react-router'
 import { Icon } from '@/components/Icon'
 import { getDefaultWorkspace, workspacePath } from './workspacePreferences'
 import {
@@ -187,8 +188,8 @@ export function WorkspaceSwitcher({
               <ul className="mt-3 max-h-64 overflow-y-auto">
                 {visible.map((workspace) => (
                   <li key={workspace.id}>
-                    <a
-                      href={workspacePath(workspace.id)}
+                    <Link
+                      to={workspacePath(workspace.id)}
                       aria-current={
                         workspace.id === currentWorkspace?.id
                           ? 'page'
@@ -204,18 +205,18 @@ export function WorkspaceSwitcher({
                         {workspace.id === currentWorkspace?.id ? 'Current' : ''}
                         {workspace.id === defaultId ? ' · Default' : ''}
                       </span>
-                    </a>
+                    </Link>
                   </li>
                 ))}
               </ul>
             ))}
-          <a
-            href="/app/workspaces"
+          <Link
+            to="/app/workspaces"
             onClick={close}
             className="mt-3 flex min-h-11 items-center border-t border-line pt-3 text-sm font-semibold text-accent-text"
           >
             Workspace directory
-          </a>
+          </Link>
         </div>
       )}
     </div>

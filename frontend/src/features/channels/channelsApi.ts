@@ -3,11 +3,16 @@ export type Channel = {
   workspace_id: string
   name: string
   topic: string | null
+  category: string | null
+  sort: number
   visibility: 'public' | 'private'
   created_by: string
   created_at: string
   archived_at: string | null
   can_manage: boolean
+  type: 'text' | 'announcement'
+  can_post: boolean
+  is_member: boolean
 }
 
 export class ChannelRequestError extends Error {
@@ -34,6 +39,14 @@ function isChannel(value: unknown): value is Channel {
     (item.visibility === 'public' || item.visibility === 'private') &&
     (item.archived_at === null || typeof item.archived_at === 'string') &&
     typeof item.can_manage === 'boolean' &&
+    (item.type === 'text' || item.type === 'announcement') &&
+    typeof item.can_post === 'boolean' &&
+    typeof item.is_member === 'boolean' &&
+    (item.category === null || typeof item.category === 'string') &&
+    typeof item.sort === 'number' &&
+    Number.isInteger(item.sort) &&
+    item.sort >= 0 &&
+    item.sort <= 2147483647 &&
     (item.topic === null || typeof item.topic === 'string')
   )
 }
@@ -115,12 +128,13 @@ export function createChannel(
   workspaceId: string,
   name: string,
   visibility: Channel['visibility'],
+  type: Channel['type'],
   signal: AbortSignal,
 ) {
   return channelRequest(workspaceId, '', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, visibility }),
+    body: JSON.stringify({ name, visibility, type }),
     signal,
   })
 }
@@ -151,6 +165,37 @@ export function archiveChannel(
     workspaceId,
     `/${encodeURIComponent(channelId)}/archive`,
     { method: 'POST', signal },
+    channelId,
+  )
+}
+
+export async function joinChannel(
+  workspaceId: string,
+  channelId: string,
+  signal: AbortSignal,
+) {
+  await request(workspaceId, `/${encodeURIComponent(channelId)}/join`, {
+    method: 'POST',
+    signal,
+  })
+}
+
+export function organizeChannel(
+  workspaceId: string,
+  channelId: string,
+  category: string | null,
+  sort: number,
+  signal: AbortSignal,
+) {
+  return channelRequest(
+    workspaceId,
+    `/${encodeURIComponent(channelId)}/organization`,
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ category, sort }),
+      signal,
+    },
     channelId,
   )
 }

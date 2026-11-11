@@ -5,6 +5,11 @@ import type { RealtimeOptions } from '@/lib/realtime'
 import { MessageThread } from './MessageThread'
 
 let realtime: RealtimeOptions
+vi.mock('./reactionsApi', async (importOriginal) => ({
+  ...(await importOriginal<typeof import('./reactionsApi')>()),
+  listReactions: async (_workspace: string, _channel: string, ids: string[]) =>
+    ids.map((message_id) => ({ message_id, reactions: [] })),
+}))
 const stop = vi.fn()
 vi.mock('@/lib/realtime', () => ({
   RealtimeClient: class {
@@ -14,6 +19,7 @@ vi.mock('@/lib/realtime', () => ({
     start() {}
     stop = stop
     setChannel() {}
+    setTyping() {}
   },
 }))
 const message = {
@@ -36,9 +42,66 @@ afterEach(() => {
   fetchMock.mockReset()
 })
 
+it('keeps announcement history and both composers read-only for a member', async () => {
+  const user = userEvent.setup()
+  render(
+    <MessageThread
+      workspaceId="w1"
+      channelId="c1"
+      canPost={false}
+      announcement
+    />,
+  )
+  await screen.findByText('Hello team')
+  const composer = screen.getByRole('textbox', { name: 'Message' })
+  expect(composer).toBeDisabled()
+  expect(
+    screen.getByText(/Only workspace admins and owners can post/),
+  ).toBeVisible()
+  fireEvent.keyDown(composer, { key: 'Enter' })
+  fetchMock.mockResolvedValueOnce(page([]))
+  await user.click(screen.getByRole('button', { name: 'Reply' }))
+  expect(await screen.findByRole('textbox', { name: 'Reply' })).toBeDisabled()
+  expect(fetchMock.mock.calls.some(([, init]) => init.method === 'POST')).toBe(
+    false,
+  )
+})
+
+it('preserves history and draft on posting denial and refreshes the capability', async () => {
+  const user = userEvent.setup()
+  const onPostingDenied = vi.fn()
+  render(
+    <MessageThread
+      workspaceId="w1"
+      channelId="c1"
+      canPost
+      announcement
+      onPostingDenied={onPostingDenied}
+    />,
+  )
+  await screen.findByText('Hello team')
+  const composer = screen.getByRole('textbox', { name: 'Message' })
+  await user.type(composer, 'Keep my draft')
+  fetchMock.mockResolvedValueOnce(
+    Response.json(
+      { detail: 'Insufficient workspace permissions.' },
+      { status: 403 },
+    ),
+  )
+  await user.click(screen.getByRole('button', { name: 'Send message' }))
+  await waitFor(() => expect(onPostingDenied).toHaveBeenCalledOnce())
+  expect(screen.getByText('Hello team')).toBeVisible()
+  expect(composer).toHaveValue('Keep my draft')
+  expect(composer).toBeDisabled()
+  fireEvent.keyDown(composer, { key: 'Enter' })
+  expect(
+    fetchMock.mock.calls.filter(([, init]) => init.method === 'POST'),
+  ).toHaveLength(1)
+})
+
 it('loads text history and sends plain multiline text once', async () => {
   const user = userEvent.setup()
-  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
   expect(await screen.findByText('Hello team')).toBeVisible()
   const composer = screen.getByRole('textbox', { name: 'Message' })
   await user.type(composer, 'Hi{Shift>}{Enter}{/Shift}team')
@@ -58,9 +121,94 @@ it('loads text history and sends plain multiline text once', async () => {
   })
 })
 
+it('retains both drafts across demotion and restores posting after canonical promotion', async () => {
+  const user = userEvent.setup()
+  const view = render(
+    <MessageThread
+      canPost
+      announcement
+      workspaceId="w1"
+      channelId="c1"
+      permissionRevision={1}
+    />,
+  )
+  await screen.findByText('Hello team')
+  await user.type(
+    screen.getByRole('textbox', { name: 'Message' }),
+    'Root draft',
+  )
+  fetchMock.mockResolvedValueOnce(page([]))
+  await user.click(screen.getByRole('button', { name: 'Reply' }))
+  await user.type(screen.getByRole('textbox', { name: 'Reply' }), 'Reply draft')
+  view.rerender(
+    <MessageThread
+      canPost={false}
+      announcement
+      workspaceId="w1"
+      channelId="c1"
+      permissionRevision={2}
+    />,
+  )
+  for (const name of ['Message', 'Reply']) {
+    const input = screen.getByRole('textbox', { name })
+    expect(input).toBeDisabled()
+    fireEvent.keyDown(input, { key: 'Enter' })
+  }
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
+    'Root draft',
+  )
+  expect(screen.getByRole('textbox', { name: 'Reply' })).toHaveValue(
+    'Reply draft',
+  )
+  expect(fetchMock.mock.calls.some(([, init]) => init.method === 'POST')).toBe(
+    false,
+  )
+  view.rerender(
+    <MessageThread
+      canPost
+      announcement
+      workspaceId="w1"
+      channelId="c1"
+      permissionRevision={3}
+    />,
+  )
+  expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled()
+  expect(screen.getByRole('textbox', { name: 'Reply' })).toBeEnabled()
+})
+
+it('a denied reply keeps the open thread and disables root and reply retry', async () => {
+  const user = userEvent.setup()
+  const onPostingDenied = vi.fn()
+  render(
+    <MessageThread
+      canPost
+      announcement
+      workspaceId="w1"
+      channelId="c1"
+      onPostingDenied={onPostingDenied}
+    />,
+  )
+  await screen.findByText('Hello team')
+  fetchMock.mockResolvedValueOnce(page([]))
+  await user.click(screen.getByRole('button', { name: 'Reply' }))
+  const input = screen.getByRole('textbox', { name: 'Reply' })
+  await user.type(input, 'Preserved reply')
+  fetchMock.mockResolvedValueOnce(Response.json({}, { status: 403 }))
+  await user.keyboard('{Enter}')
+  await waitFor(() => expect(onPostingDenied).toHaveBeenCalledOnce())
+  expect(screen.getByRole('dialog', { name: 'Thread replies' })).toBeVisible()
+  expect(input).toHaveValue('Preserved reply')
+  expect(input).toBeDisabled()
+  expect(screen.getByRole('textbox', { name: 'Message' })).toBeDisabled()
+  fireEvent.keyDown(input, { key: 'Enter' })
+  expect(
+    fetchMock.mock.calls.filter(([, init]) => init.method === 'POST'),
+  ).toHaveLength(1)
+})
+
 it('keeps failed text and retries with the same request identity', async () => {
   const user = userEvent.setup()
-  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
   await screen.findByText('Hello team')
   await user.type(screen.getByRole('textbox', { name: 'Message' }), 'Retry me')
   fetchMock.mockRejectedValueOnce(new Error('offline'))
@@ -85,7 +233,7 @@ it('keeps failed text and retries with the same request identity', async () => {
 })
 
 it('reconciles duplicate live messages and reloads on room join', async () => {
-  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
   await screen.findByText('Hello team')
   act(() => {
     realtime.onEvent?.({ type: 'message.created', payload: message })
@@ -107,7 +255,7 @@ it('reconciles duplicate live messages and reloads on room join', async () => {
 })
 
 it('clears protected content when access is revoked', async () => {
-  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
   await screen.findByText('Hello team')
   act(() =>
     realtime.onEvent?.({ type: 'channel.left', payload: { channel_id: 'c1' } }),
@@ -124,7 +272,7 @@ it('keeps live messages that arrive during a history refresh', async () => {
         finish = resolve
       }),
   )
-  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
   act(() =>
     realtime.onEvent?.({
       type: 'message.created',
@@ -145,10 +293,12 @@ it('ignores a delayed history response after switching conversations', async () 
       }),
   )
   const view = render(
-    <MessageThread key="c1" workspaceId="w1" channelId="c1" />,
+    <MessageThread canPost key="c1" workspaceId="w1" channelId="c1" />,
   )
   fetchMock.mockResolvedValueOnce(page([]))
-  view.rerender(<MessageThread key="c2" workspaceId="w1" channelId="c2" />)
+  view.rerender(
+    <MessageThread canPost key="c2" workspaceId="w1" channelId="c2" />,
+  )
   await screen.findByText('No messages yet. Start the conversation.')
   await act(async () => finish(page()))
   expect(screen.queryByText('Hello team')).not.toBeInTheDocument()
@@ -157,7 +307,7 @@ it('ignores a delayed history response after switching conversations', async () 
 
 it('blocks blank and oversized messages and sends with Enter', async () => {
   const user = userEvent.setup()
-  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
   await screen.findByText('Hello team')
   const input = screen.getByRole('textbox', { name: 'Message' })
   expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
@@ -178,7 +328,7 @@ it('loads older history without duplicating messages', async () => {
     Response.json({ items: [message], next_before: message.id }),
   )
   const user = userEvent.setup()
-  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
   await screen.findByText('Hello team')
   fetchMock.mockResolvedValueOnce(
     page([
@@ -200,7 +350,7 @@ it.each(['x', '👋'])(
   'sends exactly 5,000 code points (%s)',
   async (character) => {
     const user = userEvent.setup()
-    render(<MessageThread workspaceId="w1" channelId="c1" />)
+    render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
     await screen.findByText('Hello team')
     const input = screen.getByRole('textbox', { name: 'Message' })
     await user.click(input)
@@ -231,7 +381,7 @@ it('loads near the top once, retains the visible anchor across live appends, and
         finish = resolve
       }),
   )
-  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
   await screen.findByText('Hello team')
   const log = screen.getByRole('log', { name: 'Messages' })
   Object.defineProperties(log, {
@@ -314,7 +464,7 @@ it('retries the same older cursor after failure using the keyboard fallback', as
     Response.json({ items: [message], next_before: message.id }),
   )
   const user = userEvent.setup()
-  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
   await screen.findByText('Hello team')
   fetchMock.mockRejectedValueOnce(new Error('offline'))
   fireEvent.scroll(screen.getByRole('log', { name: 'Messages' }))
@@ -333,7 +483,7 @@ it('retries the same older cursor after failure using the keyboard fallback', as
 
 it('opens replies and closes with focus returned', async () => {
   const user = userEvent.setup()
-  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
   await screen.findByText('Hello team')
   fetchMock.mockResolvedValueOnce(page([]))
   const trigger = screen.getByRole('button', { name: 'Reply' })
@@ -357,7 +507,7 @@ it('opens replies and closes with focus returned', async () => {
 })
 
 it('never renders live replies as root messages and keeps newest thread count', async () => {
-  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
   await screen.findByText('Hello team')
   act(() => {
     realtime.onEvent?.({
@@ -384,7 +534,7 @@ it('never renders live replies as root messages and keeps newest thread count', 
 
 it('retries a reply with the same identity and clears the thread on channel change', async () => {
   const user = userEvent.setup()
-  const view = render(<MessageThread workspaceId="w1" channelId="c1" />)
+  const view = render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
   await screen.findByText('Hello team')
   fetchMock.mockResolvedValueOnce(page([]))
   await user.click(screen.getByRole('button', { name: 'Reply' }))
@@ -415,7 +565,7 @@ it('retries a reply with the same identity and clears the thread on channel chan
   fetchMock.mockResolvedValueOnce(
     Response.json({ items: [], next_before: null }),
   )
-  view.rerender(<MessageThread workspaceId="w1" channelId="c2" />)
+  view.rerender(<MessageThread canPost workspaceId="w1" channelId="c2" />)
   await waitFor(() =>
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument(),
   )
@@ -423,7 +573,7 @@ it('retries a reply with the same identity and clears the thread on channel chan
 
 it('aborts reply history and removes private thread data on revocation', async () => {
   const user = userEvent.setup()
-  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
   await screen.findByText('Hello team')
   fetchMock.mockImplementationOnce(() => new Promise(() => {}))
   await user.click(screen.getByRole('button', { name: 'Reply' }))
@@ -440,7 +590,7 @@ it('reconciles older parent count from reply history without discarding loaded r
   fetchMock.mockResolvedValueOnce(
     Response.json({ items: [message], next_before: 'm1' }),
   )
-  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
   await screen.findByText('Hello team')
   const old = {
     ...message,
@@ -467,7 +617,7 @@ it('reconciles older parent count from reply history without discarding loaded r
 })
 
 it('keeps a live parent count that arrives during a stale root refresh', async () => {
-  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
   await screen.findByText('Hello team')
   let resolve!: (value: Response) => void
   fetchMock.mockImplementationOnce(
@@ -516,7 +666,7 @@ it.each([false, true])(
       if (url.endsWith('/context')) return page([oldRoot])
       return page()
     })
-    render(<MessageThread workspaceId="w1" channelId="c1" />)
+    render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
     await screen.findByText('Hello team')
     fireEvent.change(screen.getByRole('searchbox'), {
       target: { value: 'launch' },
@@ -566,7 +716,7 @@ it.each([false, true])(
 
 it('loads mention candidates when @ is typed in a reply composer', async () => {
   const user = userEvent.setup()
-  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
   await screen.findByText('Hello team')
   await user.click(screen.getByRole('button', { name: 'Reply' }))
   const members = () =>
@@ -576,4 +726,23 @@ it('loads mention candidates when @ is typed in a reply composer', async () => {
   await user.type(screen.getByRole('textbox', { name: 'Reply' }), '@')
   await waitFor(() => expect(members().length).toBeGreaterThan(0))
   expect(String(members()[0][0])).toBe('/workspaces/w1/channels/c1/members')
+})
+
+it('retries an unavailable conversation from the refresh button', async () => {
+  const user = userEvent.setup()
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  act(() =>
+    realtime.onEvent?.({ type: 'channel.left', payload: { channel_id: 'c1' } }),
+  )
+  expect(screen.getByRole('alert')).toHaveTextContent(
+    'Refresh messages to try again',
+  )
+  const calls = fetchMock.mock.calls.length
+  fetchMock.mockResolvedValueOnce(page())
+  await user.click(screen.getByRole('button', { name: 'Refresh messages' }))
+  expect(await screen.findByText('Hello team')).toBeVisible()
+  expect(fetchMock.mock.calls.length).toBeGreaterThan(calls)
+  expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled()
+  expect(screen.queryByRole('alert')).toBeNull()
 })

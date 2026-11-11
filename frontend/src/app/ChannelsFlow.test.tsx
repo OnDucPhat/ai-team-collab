@@ -91,6 +91,75 @@ function api(
   return fetch
 }
 
+it('uses current announcement capabilities and ignores a stale permissive refresh', async () => {
+  let canPost = true
+  let delay = false
+  let finish!: (response: Response) => void
+  api((path) => {
+    if (path === base) {
+      if (delay) {
+        delay = false
+        return new Promise<Response>((resolve) => {
+          finish = resolve
+        })
+      }
+      return reply([
+        { ...channelFixtures[0], type: 'announcement', can_post: canPost },
+      ])
+    }
+  })
+  mount()
+  const composer = await screen.findByRole('textbox', { name: 'Message' })
+  expect(composer).toBeEnabled()
+  expect(
+    screen.getByRole('link', { name: 'General Announcement' }),
+  ).toBeVisible()
+  const channelSocket = sockets.options.find((options) => options.onReady)!
+  delay = true
+  act(() => channelSocket.onReady?.())
+  await waitFor(() => expect(finish).toBeDefined())
+  canPost = false
+  act(() =>
+    channelSocket.onEvent?.({
+      type: 'channel.list_changed',
+      payload: { workspace_id: 'team' },
+    }),
+  )
+  await waitFor(() => expect(composer).toBeDisabled())
+  await act(async () =>
+    finish(
+      reply([{ ...channelFixtures[0], type: 'announcement', can_post: true }]),
+    ),
+  )
+  expect(composer).toBeDisabled()
+  canPost = true
+  act(() => channelSocket.onReady?.())
+  await waitFor(() => expect(composer).toBeEnabled())
+})
+
+it.each([{ type: 'voice' }, { can_post: 'true' }, { can_post: undefined }])(
+  'fails closed on a malformed posting contract %j',
+  async (invalid) => {
+    api((path) =>
+      path === base
+        ? reply([{ ...channelFixtures[0], ...invalid }])
+        : undefined,
+    )
+    mount()
+    expect(await screen.findByRole('alert')).toHaveTextContent('could not load')
+    expect(
+      screen.queryByRole('textbox', { name: 'Message' }),
+    ).not.toBeInTheDocument()
+  },
+)
+
+async function organizationAction(user: ReturnType<typeof userEvent.setup>) {
+  await user.click(
+    await screen.findByRole('button', { name: 'Channel actions' }),
+  )
+  return screen.getByRole('menuitem', { name: 'Organize channel' })
+}
+
 it('opens the channel sidebar and keeps the Members link separate', async () => {
   api()
   mount()
@@ -101,6 +170,479 @@ it('opens the channel sidebar and keeps the Members link separate', async () => 
     '/app/workspaces/team/members',
   )
   expect(screen.getByRole('button', { name: 'Create channel' })).toBeEnabled()
+})
+
+it('refreshes privacy labels and private-only categories from the authoritative channel list', async () => {
+  let visibility: 'public' | 'private' = 'public'
+  let visible = true
+  api((path) =>
+    path === base
+      ? reply(
+          visible
+            ? [{ ...channelFixtures[0], category: 'Projects', visibility }]
+            : [],
+        )
+      : undefined,
+  )
+  const user = userEvent.setup()
+  mount()
+  const sidebar = await screen.findByRole('navigation', { name: 'Channels' })
+  expect(within(sidebar).getByRole('link', { name: 'General' })).toBeVisible()
+  visibility = 'private'
+  await user.click(screen.getByRole('button', { name: 'Refresh channels' }))
+  expect(
+    await within(sidebar).findByRole('link', {
+      name: 'General Private',
+    }),
+  ).toBeVisible()
+  await user.click(within(sidebar).getByRole('button', { name: 'Projects' }))
+  visibility = 'public'
+  act(() =>
+    sockets.options
+      .filter((options) => options.onReady)
+      .at(-1)
+      ?.onEvent?.({
+        type: 'channel.list_changed',
+        payload: { workspace_id: 'team' },
+      }),
+  )
+  await waitFor(() =>
+    expect(within(sidebar).queryByText('Private')).not.toBeInTheDocument(),
+  )
+  expect(
+    within(sidebar).getByRole('button', { name: 'Projects' }),
+  ).toHaveAttribute('aria-expanded', 'false')
+  await user.click(within(sidebar).getByRole('button', { name: 'Projects' }))
+  expect(
+    within(sidebar).getByRole('link', { name: 'General' }),
+  ).toHaveAttribute('aria-current', 'page')
+  visibility = 'private'
+  act(() =>
+    sockets.options
+      .filter((options) => options.onReady)
+      .at(-1)
+      ?.onReady?.(),
+  )
+  expect(
+    await within(sidebar).findByRole('link', {
+      name: 'General Private',
+    }),
+  ).toBeVisible()
+  visible = false
+  act(() =>
+    sockets.options
+      .filter((options) => options.onReady)
+      .at(-1)
+      ?.onEvent?.({
+        type: 'channel.list_changed',
+        payload: { workspace_id: 'team' },
+      }),
+  )
+  expect(await within(sidebar).findByText('No channels yet.')).toBeVisible()
+  expect(
+    within(sidebar).queryByRole('button', { name: 'Projects' }),
+  ).not.toBeInTheDocument()
+  expect(within(sidebar).queryByText('Private')).not.toBeInTheDocument()
+  expect(
+    screen.getByRole('heading', { name: 'Channel unavailable' }),
+  ).toBeVisible()
+  visible = true
+  act(() =>
+    sockets.options
+      .filter((options) => options.onReady)
+      .at(-1)
+      ?.onReady?.(),
+  )
+  expect(
+    await within(sidebar).findByRole('link', {
+      name: 'General Private',
+    }),
+  ).toBeVisible()
+  visible = false
+  await user.click(screen.getByRole('button', { name: 'Refresh channels' }))
+  expect(await within(sidebar).findByText('No channels yet.')).toBeVisible()
+  expect(within(sidebar).queryByRole('link')).not.toBeInTheDocument()
+  expect(
+    within(sidebar).queryByRole('button', { name: 'Projects' }),
+  ).not.toBeInTheDocument()
+})
+
+it('groups visible channels and collapses by mouse and keyboard while retaining selection and refresh state', async () => {
+  const channel = { ...channelFixtures[0], category: 'Projects', sort: 2 }
+  api((path) =>
+    path === base
+      ? reply([channel, { ...channel, id: 'other', name: 'Other' }])
+      : undefined,
+  )
+  const user = userEvent.setup()
+  const view = mount()
+  const toggle = await screen.findByRole('button', {
+    name: 'Projects',
+    expanded: true,
+  })
+  expect(toggle).toHaveAttribute('aria-controls')
+  await user.click(toggle)
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.getByRole('link', { name: 'General' })).toBeVisible()
+  expect(screen.queryByRole('link', { name: 'Other' })).not.toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'General' })).toBeVisible()
+  act(() =>
+    sockets.options
+      .filter((options) => options.onReady)
+      .at(-1)
+      ?.onReady?.(),
+  )
+  await user.click(screen.getByRole('button', { name: 'Refresh channels' }))
+  expect(screen.getByRole('button', { name: 'Projects' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  )
+  toggle.focus()
+  await user.keyboard('{Enter}')
+  expect(screen.getByRole('link', { name: 'General' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
+  await user.keyboard(' ')
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  await user.click(screen.getByRole('button', { name: 'Open another channel' }))
+  expect(screen.getByRole('link', { name: 'Other' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  )
+  expect(
+    screen.queryByRole('link', { name: 'General' }),
+  ).not.toBeInTheDocument()
+  view.unmount()
+  mount()
+  expect(
+    await screen.findByRole('button', { name: 'Projects', expanded: true }),
+  ).toBeVisible()
+})
+
+it('remembers category disclosures separately for each workspace across navigation', async () => {
+  api((path) => {
+    if (path === '/workspaces')
+      return reply([
+        channelWorkspaceFixture,
+        { ...channelWorkspaceFixture, id: 'other', name: 'Other team' },
+      ])
+    const workspaceId =
+      path === base
+        ? 'team'
+        : path === '/workspaces/other/channels'
+          ? 'other'
+          : null
+    if (workspaceId)
+      return reply([
+        {
+          ...channelFixtures[0],
+          workspace_id: workspaceId,
+          category: 'Projects',
+        },
+        {
+          ...channelFixtures[0],
+          workspace_id: workspaceId,
+          id: 'peer',
+          name: 'Peer',
+          category: 'Projects',
+        },
+        {
+          ...channelFixtures[0],
+          workspace_id: workspaceId,
+          id: 'loose',
+          name: 'Loose',
+        },
+      ])
+  })
+  const user = userEvent.setup()
+  async function switchWorkspace(name: string) {
+    await user.click(screen.getByRole('button', { name: /^Switch workspace:/ }))
+    const dialog = screen.getByRole('dialog', { name: 'Switch workspace' })
+    await user.click(
+      await within(dialog).findByRole('link', { name: new RegExp('^' + name) }),
+    )
+  }
+  mount()
+  await user.click(await screen.findByRole('button', { name: 'Projects' }))
+  await user.click(screen.getByRole('button', { name: 'Uncategorized' }))
+  await switchWorkspace('Other team')
+  expect(
+    await screen.findByRole('button', { name: 'Projects', expanded: true }),
+  ).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Uncategorized', expanded: true }),
+  ).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Uncategorized' }))
+  await switchWorkspace('Project team')
+  expect(
+    await screen.findByRole('button', { name: 'Projects', expanded: false }),
+  ).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Uncategorized', expanded: false }),
+  ).toBeVisible()
+  expect(screen.queryByRole('link', { name: 'Peer' })).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Uncategorized' }))
+  await switchWorkspace('Other team')
+  expect(
+    await screen.findByRole('button', { name: 'Projects', expanded: true }),
+  ).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Uncategorized', expanded: false }),
+  ).toBeVisible()
+  await user.click(screen.getByRole('link', { name: 'All workspaces' }))
+  await screen.findByRole('heading', { name: 'Your workspaces' })
+  await user.click(screen.getByRole('link', { name: /^Project team/ }))
+  expect(
+    await screen.findByRole('button', { name: 'Projects', expanded: false }),
+  ).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Uncategorized', expanded: true }),
+  ).toBeVisible()
+})
+
+it('organizes a channel atomically and refreshes its category without navigating away', async () => {
+  let channel = {
+    ...channelFixtures[0],
+    category: null as string | null,
+    sort: 0,
+  }
+  const fetch = api((path, init) => {
+    if (path === `${base}/general/organization` && init?.method === 'PATCH') {
+      channel = { ...channel, ...JSON.parse(String(init.body)) }
+      return reply(channel)
+    }
+    if (path === base) return reply([channel])
+  })
+  const user = userEvent.setup()
+  mount()
+  await user.click(await organizationAction(user))
+  const dialog = screen.getByRole('dialog', { name: 'Organize channel' })
+  await user.type(within(dialog).getByLabelText('Category'), '  Projects  ')
+  await user.clear(within(dialog).getByLabelText('Sort order'))
+  await user.type(within(dialog).getByLabelText('Sort order'), '7')
+  await user.click(
+    within(dialog).getByRole('button', { name: 'Save organization' }),
+  )
+  expect(
+    await screen.findByRole('button', { name: 'Projects', expanded: true }),
+  ).toBeVisible()
+  expect(fetch).toHaveBeenCalledWith(
+    `${base}/general/organization`,
+    expect.objectContaining({
+      method: 'PATCH',
+      body: JSON.stringify({ category: 'Projects', sort: 7 }),
+    }),
+  )
+  expect(screen.getByLabelText('Current route')).toHaveTextContent(
+    '/channels/general',
+  )
+  expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+})
+
+it('closes organization controls after permission loss and keeps rejected data unchanged', async () => {
+  let rejected = false
+  api((path, init) => {
+    if (path.endsWith('/organization') && init?.method === 'PATCH') {
+      rejected = true
+      return reply({}, 403)
+    }
+    if (path === base)
+      return reply([
+        {
+          ...channelFixtures[0],
+          category: 'Original',
+          sort: 0,
+          can_manage: !rejected,
+        },
+      ])
+  })
+  const user = userEvent.setup()
+  mount()
+  await user.click(await organizationAction(user))
+  await user.clear(screen.getByLabelText('Category'))
+  await user.type(screen.getByLabelText('Category'), 'Changed')
+  await user.click(screen.getByRole('button', { name: 'Save organization' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'permissions changed',
+  )
+  expect(screen.getByRole('button', { name: 'Original' })).toBeVisible()
+  expect(
+    screen.queryByRole('button', { name: 'Changed' }),
+  ).not.toBeInTheDocument()
+  expect(
+    screen.queryByRole('button', { name: 'Organize channel' }),
+  ).not.toBeInTheDocument()
+})
+
+it.each(['workspace', 'channel', 'session'])(
+  'ignores a late organization response after changing %s',
+  async (change) => {
+    let finish!: (response: Response) => void
+    let expired = false
+    const delayed = new Promise<Response>((resolve) => {
+      finish = resolve
+    })
+    const other = {
+      ...channelFixtures[0],
+      id: 'other-channel',
+      name: 'Other channel',
+      category: 'Projects',
+      sort: 1,
+    }
+    let writeSignal: AbortSignal | undefined
+    api((path, init) => {
+      if (path.endsWith('/organization')) {
+        writeSignal = init?.signal as AbortSignal
+        return delayed
+      }
+      if (path === '/workspaces')
+        return reply([
+          channelWorkspaceFixture,
+          { ...channelWorkspaceFixture, id: 'other', name: 'Other team' },
+        ])
+      if (path === '/workspaces/other/channels') return reply([])
+      if (path === base)
+        return expired ? reply({}, 401) : reply([...channelFixtures, other])
+    })
+    const user = userEvent.setup()
+    mount()
+    await user.click(await organizationAction(user))
+    await user.type(screen.getByLabelText('Category'), 'Late category')
+    await user.click(screen.getByRole('button', { name: 'Save organization' }))
+    if (change === 'workspace')
+      await user.click(
+        screen.getByRole('button', { name: 'Open another workspace' }),
+      )
+    else if (change === 'channel') {
+      await user.click(screen.getByRole('link', { name: 'Other channel' }))
+      await user.click(await organizationAction(user))
+    } else {
+      expired = true
+      act(() =>
+        sockets.options
+          .filter((options) => options.onReady)
+          .at(-1)
+          ?.onState?.('closed'),
+      )
+      await screen.findByRole('link', { name: 'Sign in' })
+    }
+    await waitFor(() => expect(writeSignal?.aborted).toBe(true))
+    await act(async () =>
+      finish(
+        reply({ ...channelFixtures[0], category: 'Late category', sort: 0 }),
+      ),
+    )
+    expect(
+      screen.queryByRole('button', { name: 'Late category' }),
+    ).not.toBeInTheDocument()
+    if (change === 'channel') {
+      expect(
+        screen.getByRole('dialog', { name: 'Organize channel' }),
+      ).toBeVisible()
+      expect(screen.getByLabelText('Category')).toHaveValue('Projects')
+    } else expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+  },
+)
+
+it('retains organization input on validation failure and reconciles an uncertain write before retry', async () => {
+  let uncertain = false
+  let invalid = true
+  const fetch = api((path, init) => {
+    if (path.endsWith('/organization') && init?.method === 'PATCH') {
+      if (invalid) return reply({}, 422)
+      uncertain = true
+      return Promise.reject(new Error('Lost response'))
+    }
+    if (path === base && uncertain)
+      return reply([
+        { ...channelFixtures[0], category: 'Saved elsewhere', sort: 2 },
+      ])
+  })
+  const user = userEvent.setup()
+  mount()
+  await user.click(await organizationAction(user))
+  await user.type(screen.getByLabelText('Category'), 'Saved elsewhere')
+  await user.click(screen.getByRole('button', { name: 'Save organization' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('whole sort order')
+  expect(screen.getByLabelText('Category')).toHaveValue('Saved elsewhere')
+  invalid = false
+  await user.click(screen.getByRole('button', { name: 'Save organization' }))
+  expect(
+    await screen.findByRole('button', { name: 'Saved elsewhere' }),
+  ).toBeVisible()
+  expect(screen.getByRole('alert')).toHaveTextContent('could not confirm')
+  expect(
+    fetch.mock.calls.filter(([, init]) => init?.method === 'PATCH'),
+  ).toHaveLength(2)
+})
+
+it('refreshes category changes and archived groups without reopening collapsed groups, and resets in another workspace', async () => {
+  let category = 'Projects'
+  let archived = false
+  api((path) => {
+    if (path === '/workspaces')
+      return reply([
+        channelWorkspaceFixture,
+        { ...channelWorkspaceFixture, id: 'other', name: 'Other team' },
+      ])
+    if (path === base)
+      return reply(
+        archived ? [] : [{ ...channelFixtures[0], category, sort: 0 }],
+      )
+    if (path === '/workspaces/other/channels')
+      return reply([
+        {
+          ...channelFixtures[0],
+          workspace_id: 'other',
+          category: 'Projects',
+          sort: 0,
+        },
+      ])
+  })
+  const user = userEvent.setup()
+  mount()
+  await user.click(await screen.findByRole('button', { name: 'Projects' }))
+  act(() =>
+    sockets.options
+      .filter((options) => options.onReady)
+      .at(-1)
+      ?.onEvent?.({
+        type: 'channel.list_changed',
+        payload: { workspace_id: 'team' },
+      }),
+  )
+  expect(screen.getByRole('button', { name: 'Projects' })).toHaveAttribute(
+    'aria-expanded',
+    'false',
+  )
+  category = 'Updated'
+  act(() =>
+    sockets.options
+      .filter((options) => options.onReady)
+      .at(-1)
+      ?.onReady?.(),
+  )
+  expect(
+    await screen.findByRole('button', { name: 'Updated', expanded: true }),
+  ).toBeVisible()
+  archived = true
+  act(() =>
+    sockets.options
+      .filter((options) => options.onReady)
+      .at(-1)
+      ?.onReady?.(),
+  )
+  expect(await screen.findByText('No channels yet.')).toBeVisible()
+  expect(
+    screen.queryByRole('button', { name: 'Updated' }),
+  ).not.toBeInTheDocument()
+  await user.click(
+    screen.getByRole('button', { name: 'Open another workspace' }),
+  )
+  expect(
+    await screen.findByRole('button', { name: 'Projects', expanded: true }),
+  ).toBeVisible()
 })
 
 it('shows and edits a topic through the channel header menu', async () => {
@@ -177,6 +719,42 @@ it('ignores a late topic response after switching channels', async () => {
   expect(screen.queryByText('Late topic')).not.toBeInTheDocument()
   expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Channel actions' })).toBeEnabled()
+})
+
+it('shows only the selected channel tasks after switching channels', async () => {
+  const user = userEvent.setup()
+  api((path) => {
+    if (path === base)
+      return reply([
+        channelFixtures[0],
+        { ...channelFixtures[0], id: 'other', name: 'Other' },
+      ])
+    if (path === `${base}/general/tasks`)
+      return reply([
+        {
+          id: 'task-1',
+          workspace_id: 'team',
+          channel_id: 'general',
+          title: 'General launch checklist',
+          description: 'Only for General',
+          status: 'todo',
+          assignee_id: null,
+          assignee_name: null,
+          created_by: 'user-1',
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:00Z',
+        },
+      ])
+    if (path === `${base}/other/tasks`) return reply({}, 500)
+  })
+  mount()
+  expect(await screen.findByText('General launch checklist')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Open another channel' }))
+  expect(
+    await screen.findByText('Task request failed. Please try again.'),
+  ).toBeVisible()
+  expect(screen.queryByText('General launch checklist')).not.toBeInTheDocument()
+  expect(screen.queryByText('Only for General')).not.toBeInTheDocument()
 })
 
 it.each([401, 403, 404])(
@@ -257,12 +835,87 @@ it('creates a channel with public default, trims its name and selects it', async
     base,
     expect.objectContaining({
       method: 'POST',
-      body: JSON.stringify({ name: 'Planning', visibility: 'public' }),
+      body: JSON.stringify({
+        name: 'Planning',
+        visibility: 'public',
+        type: 'text',
+      }),
     }),
   )
   expect(screen.getByLabelText('Current route')).toHaveTextContent(
     '/app/workspaces/team/channels/planning',
   )
+})
+
+it.each(['owner', 'admin'])(
+  'creates an announcement through the existing dialog and API as %s',
+  async (role) => {
+    let created = false
+    const channel = {
+      ...channelFixtures[0],
+      id: 'news',
+      name: 'Team news',
+      type: 'announcement',
+    }
+    const fetch = api((path, init) => {
+      if (path === '/workspaces')
+        return reply([{ ...channelWorkspaceFixture, role }])
+      if (path === base && init?.method === 'POST') {
+        created = true
+        return reply(channel, 201)
+      }
+      if (path === base) return reply(created ? [channel] : [])
+    })
+    const user = userEvent.setup()
+    mount('/app/workspaces/team/channels')
+    await user.click(
+      await screen.findByRole('button', { name: 'Create channel' }),
+    )
+    const dialog = screen.getByRole('dialog', { name: 'Create channel' })
+    await user.type(
+      within(dialog).getByRole('textbox', { name: 'Channel name' }),
+      'Team news',
+    )
+    await user.click(
+      within(dialog).getByRole('radio', { name: 'Announcement' }),
+    )
+    await user.click(within(dialog).getByRole('button', { name: 'Create' }))
+    expect(
+      await screen.findByRole('heading', { name: 'Team news' }),
+    ).toBeVisible()
+    expect(fetch).toHaveBeenCalledWith(
+      base,
+      expect.objectContaining({
+        method: 'POST',
+        body: JSON.stringify({
+          name: 'Team news',
+          visibility: 'public',
+          type: 'announcement',
+        }),
+      }),
+    )
+    expect(
+      screen.getByRole('link', { name: 'Team news Announcement' }),
+    ).toBeVisible()
+    await waitFor(() =>
+      expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled(),
+    )
+  },
+)
+
+it('does not offer announcement creation to a workspace member', async () => {
+  api((path) =>
+    path === '/workspaces'
+      ? reply([{ ...channelWorkspaceFixture, role: 'member' }])
+      : undefined,
+  )
+  const user = userEvent.setup()
+  mount()
+  await user.click(
+    await screen.findByRole('button', { name: 'Create channel' }),
+  )
+  expect(screen.getByRole('radio', { name: 'Announcement' })).toBeDisabled()
+  expect(screen.getByRole('radio', { name: 'Text' })).toBeChecked()
 })
 
 it('renames a channel and receives sidebar updates from another session', async () => {
@@ -659,6 +1312,7 @@ it.each(['member', 'admin', 'owner'])(
         body: JSON.stringify({
           name: 'General',
           visibility: canManage ? 'private' : 'public',
+          type: 'text',
         }),
       }),
     )
@@ -957,4 +1611,76 @@ it('rechecks access when the socket closes and ignores a late write after sessio
   expect(screen.getByLabelText('Current route')).toHaveTextContent(
     '/channels/general',
   )
+})
+
+it('lets a workspace member join a public channel before reading or sending', async () => {
+  const user = userEvent.setup()
+  let joined = false
+  const fetch = api((path, init) => {
+    if (path === base)
+      return reply([
+        { ...channelFixtures[0], is_member: joined, can_post: joined },
+      ])
+    if (path === `${base}/general/join` && init?.method === 'POST') {
+      joined = true
+      return reply(
+        {
+          user_id: 'grace',
+          display_name: 'Grace',
+          joined_at: '2026-11-02T00:00:00Z',
+        },
+        201,
+      )
+    }
+  })
+  mount()
+  expect(
+    await screen.findByText('Join #General to read and send messages.'),
+  ).toBeVisible()
+  expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull()
+  expect(
+    fetch.mock.calls.some(([path]) => String(path).endsWith('/messages')),
+  ).toBe(false)
+  await user.click(screen.getByRole('button', { name: 'Join channel' }))
+  expect(await screen.findByRole('textbox', { name: 'Message' })).toBeEnabled()
+  expect(screen.queryByRole('button', { name: 'Join channel' })).toBeNull()
+  expect(
+    fetch.mock.calls.filter(([path]) => path === `${base}/general/join`),
+  ).toHaveLength(1)
+})
+
+it('keeps the join prompt with feedback when joining fails', async () => {
+  const user = userEvent.setup()
+  api((path, init) => {
+    if (path === base)
+      return reply([
+        { ...channelFixtures[0], is_member: false, can_post: false },
+      ])
+    if (path === `${base}/general/join` && init?.method === 'POST')
+      return reply({ detail: 'offline' }, 503)
+  })
+  mount()
+  await user.click(await screen.findByRole('button', { name: 'Join channel' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'We could not join this channel. Please try again.',
+  )
+  expect(screen.getByRole('button', { name: 'Join channel' })).toBeEnabled()
+})
+
+it('treats an already joined channel as joined and refreshes the list', async () => {
+  const user = userEvent.setup()
+  let joined = false
+  api((path, init) => {
+    if (path === base)
+      return reply([
+        { ...channelFixtures[0], is_member: joined, can_post: joined },
+      ])
+    if (path === `${base}/general/join` && init?.method === 'POST') {
+      joined = true
+      return reply({ detail: 'You are already a channel member.' }, 409)
+    }
+  })
+  mount()
+  await user.click(await screen.findByRole('button', { name: 'Join channel' }))
+  expect(await screen.findByRole('textbox', { name: 'Message' })).toBeEnabled()
 })

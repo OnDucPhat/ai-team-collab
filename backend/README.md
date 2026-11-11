@@ -1,5 +1,15 @@
 # Backend
 
+## Emoji reactions (SCRUM-79)
+
+Run `alembic upgrade head` to add revision `a79e0044c001` after `4b5e89fafe4a`.
+The new RLS-protected table stores one `(message_id, user_id, emoji)` row per
+reaction. Batch snapshots, idempotent PUT state changes and paginated people lists
+use current channel membership independently of announcement posting authority.
+Native Unicode emoji are validated/canonicalized on the server. Changed commits
+publish only a message-ID invalidation through the existing authorized rooms.
+See [the reaction contract and rollback requirements](../docs/guides/emoji-reactions.md).
+
 ## WebSocket transport
 
 `/ws` provides authenticated, same-origin native WebSockets using the existing
@@ -576,7 +586,11 @@ current channel membership, including for admins and owners.
 
 Responses for channel metadata preserve `id`, `workspace_id`, `name`,
 `visibility`, `created_by`, `created_at`, `archived_at` and add the
-caller-specific boolean `can_manage` and nullable `topic`; discovery rows also add `is_member`.
+caller-specific booleans `can_manage` and `is_member` and nullable `topic`.
+`is_member` is true when the caller belongs to the channel. Public channels are
+listed to every workspace member, but reading and sending messages require
+membership, so the web app shows a Join channel prompt (`POST /{channel_id}/join`)
+in place of the conversation until `is_member` is true.
 Member routes return `{user_id, display_name, joined_at}`.
 The shared `channels.service.can_manage(role)` helper evaluates the current
 workspace role for private creation, management checks and response capabilities.
@@ -610,7 +624,20 @@ This builds on PR #31 with member public creation, default visibility, uniquenes
 detail, rename, archive and management capabilities (SCRUM-55), plus channel-member
 management (SCRUM-57) and public-channel discovery and self-join (SCRUM-61). Existing duplicate names are retained
 unchanged, while new collisions are rejected. The composite membership foreign keys
-and RLS remain. Changing visibility, restore, category and messaging belong to
+and RLS remain. [Channel categories](../docs/guides/channel-categories.md) add shared
+category/sort metadata through a separate authorized organization endpoint.
+
+[Announcement channels](../docs/guides/announcement-channels.md) add `type`
+(`text` by default, or `announcement`) and a membership/role-derived `can_post`
+to full channel responses. Release B enables announcement creation (201 for an
+eligible Owner/Admin, 403 for a Member); the creator joins the new channel in
+the same transaction. Omitting `type` still creates a text channel.
+Root and reply sends in existing announcement channels require current
+Owner/Admin authority through the shared `can_manage` policy after the normal
+membership checks. FE and BE must be rolled back together to an
+enforcement-capable release.
+
+Changing visibility and restore belong to
 separate stories.
 
 SCRUM-58 adds optional topic metadata, separate from the channel name and any

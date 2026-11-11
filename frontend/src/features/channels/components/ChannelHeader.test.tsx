@@ -4,6 +4,34 @@ import { expect, it, vi } from 'vitest'
 import { channelFixtures } from '../channelFixtures'
 import { ChannelHeader } from './ChannelHeader'
 
+it('opens organization from the shared header and hides it from non-managers', async () => {
+  const user = userEvent.setup()
+  const onAction = vi.fn()
+  const view = render(
+    <ChannelHeader
+      channel={channelFixtures[0]}
+      pending={false}
+      onAction={onAction}
+    />,
+  )
+  const trigger = screen.getByRole('button', { name: 'Channel actions' })
+  await user.click(trigger)
+  await user.click(screen.getByRole('menuitem', { name: 'Organize channel' }))
+  expect(onAction).toHaveBeenCalledWith('organize', trigger)
+  view.rerender(
+    <ChannelHeader
+      channel={{ ...channelFixtures[0], can_manage: false }}
+      pending={false}
+      onAction={onAction}
+    />,
+  )
+  await user.click(trigger)
+  expect(
+    screen.queryByRole('menuitem', { name: 'Organize channel' }),
+  ).not.toBeInTheDocument()
+  expect(screen.getByRole('menuitem', { name: 'Members' })).toBeVisible()
+})
+
 it('navigates the channel menu by keyboard and restores focus on Escape', async () => {
   const user = userEvent.setup()
   render(

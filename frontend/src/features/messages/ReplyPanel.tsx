@@ -22,6 +22,9 @@ export type ReplyPanelProps = {
   onRevoke: () => void
   onParent: (parent: Message) => void
   onMentionIntent?: (value: string) => void
+  canPost: boolean
+  postingReason: string
+  onPostingDenied: () => void
 }
 
 export function ReplyPanel({
@@ -35,6 +38,9 @@ export function ReplyPanel({
   onRevoke,
   onParent,
   onMentionIntent,
+  canPost,
+  postingReason,
+  onPostingDenied,
 }: ReplyPanelProps) {
   const [items, setItems] = useState<Message[]>([])
   const [before, setBefore] = useState<string | null>(null)
@@ -59,7 +65,7 @@ export function ReplyPanel({
   }, [onRevoke, onParent])
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') onClose()
+      if (event.key === 'Escape' && !event.defaultPrevented) onClose()
     }
     window.addEventListener('keydown', close)
     return () => window.removeEventListener('keydown', close)
@@ -153,6 +159,7 @@ export function ReplyPanel({
       !signal ||
       signal.aborted ||
       pending.current ||
+      !canPost ||
       !draft.trim() ||
       [...draft].length > 5000
     )
@@ -185,9 +192,11 @@ export function ReplyPanel({
       textarea.current?.focus()
     } catch (reason) {
       if (signal.aborted) return
-      if (
+      if (reason instanceof MessageRequestError && reason.status === 403) {
+        onPostingDenied()
+      } else if (
         reason instanceof MessageRequestError &&
-        [401, 403, 404].includes(reason.status)
+        [401, 404].includes(reason.status)
       )
         revoke.current()
       else
@@ -269,6 +278,8 @@ export function ReplyPanel({
         </p>
       )}
       <MessageComposer
+        canPost={canPost}
+        postingReason={postingReason}
         kind="Reply"
         draft={draft}
         sending={sending}

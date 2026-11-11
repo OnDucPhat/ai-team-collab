@@ -15,8 +15,17 @@ from app.features.auth.session import verify_session_token
 
 ChannelAccess = Callable[[UUID, UUID], bool]
 ChannelListAccess = Callable[[UUID, UUID, UUID], bool]
+MemberName = Callable[[UUID], str | None]
+# Returns (workspace_id, participant IDs) for a conversation, or None otherwise.
+ConversationMembers = Callable[[UUID], tuple[UUID, set[UUID]] | None]
 MESSAGE_EVENTS = frozenset(
-    {"message.created", "message.updated", "message.deleted", "message.thread_updated"}
+    {
+        "message.created",
+        "message.updated",
+        "message.deleted",
+        "message.thread_updated",
+        "message.reactions_updated",
+    }
 )
 MAX_CONNECTIONS = 200
 MAX_USER_CONNECTIONS = 5
@@ -35,6 +44,10 @@ def deny_channel_list_access(
     return False
 
 
+def unknown_member_name(user_id: UUID) -> str | None:
+    return None
+
+
 @dataclass(eq=False)
 class Connection:
     socket: WebSocket
@@ -45,13 +58,18 @@ class Connection:
 
 
 class ConnectionManager:
+    # Set by the application; without it no conversation activity is announced.
+    conversation_members: ConversationMembers | None = None
+
     def __init__(
         self,
         channel_access: ChannelAccess = deny_channel_access,
         channel_list_access: ChannelListAccess = deny_channel_list_access,
+        member_name: MemberName = unknown_member_name,
     ):
         self.channel_access = channel_access
         self.channel_list_access = channel_list_access
+        self.member_name = member_name
         self.connections: set[Connection] = set()
         self.rooms: dict[UUID, set[Connection]] = {}
 
@@ -143,6 +161,32 @@ class ConnectionManager:
         self.rooms.setdefault(channel_id, set()).add(connection)
         return True
 
+    async def typing(
+        self, connection: Connection, channel_id: UUID, active: bool
+    ) -> None:
+        """Relay a typing state built from the session; the client names only a room."""
+        if channel_id not in connection.rooms:
+            return
+        if not await self.authorized(connection, channel_id):
+            await self.revoke_room(connection, channel_id)
+            return
+        payload = {"channel_id": str(channel_id), "user_id": str(connection.user_id)}
+        if active:
+            try:
+                name = await run_in_threadpool(self.member_name, connection.user_id)
+            except (RuntimeError, SQLAlchemyError):
+                await self.close(connection, 1011)
+                return
+            if name is None:
+                return
+            payload["display_name"] = name
+        event = {
+            "type": "typing.started" if active else "typing.stopped",
+            "payload": payload,
+        }
+        # Every tab of the typing user is excluded, not just this socket.
+        await self.deliver_to_room(channel_id, event, skip_user=connection.user_id)
+
     async def broadcast(self, channel_id: UUID, event_type: str, payload: dict) -> None:
         """Call after a committed message write, on the application's event loop."""
         if event_type not in MESSAGE_EVENTS:
@@ -153,25 +197,73 @@ class ConnectionManager:
         }
         if len(json.dumps(event).encode()) > 65536:
             raise ValueError("Server event exceeds 64 KiB")
+        await self.deliver_to_room(channel_id, event)
+        if event_type == "message.created":
+            await self.notify_conversation(channel_id, payload.get("author_id"))
+
+    async def notify_conversation(
+        self, conversation_id: UUID, author_id: object = None
+    ) -> None:
+        """Tell every participant, in any room or none, that a conversation changed.
+
+        The event names the conversation only; clients fetch content over REST.
+        """
+        lookup = self.conversation_members
+        if lookup is None:
+            return
+        try:
+            found = await run_in_threadpool(lookup, conversation_id)
+        except (RuntimeError, SQLAlchemyError):
+            # Room delivery already happened; the list catches up on refresh.
+            return
+        if found is None:
+            return
+        workspace_id, participants = found
 
         async def deliver(connection: Connection) -> None:
             if not await self.authenticated(connection):
                 return
-            if not await self.authorized(connection, channel_id):
-                self.leave(connection, channel_id)
-                await self.send(
-                    connection,
-                    {
-                        "type": "channel.left",
-                        "payload": {"channel_id": str(channel_id)},
+            await self.send(
+                connection,
+                {
+                    "type": "conversation.activity",
+                    "payload": {
+                        "workspace_id": str(workspace_id),
+                        "conversation_id": str(conversation_id),
+                        "from_me": str(connection.user_id) == author_id,
                     },
-                )
+                },
+            )
+
+        await asyncio.gather(
+            *(deliver(c) for c in tuple(self.connections) if c.user_id in participants)
+        )
+
+    async def deliver_to_room(
+        self, channel_id: UUID, event: dict, skip_user: UUID | None = None
+    ) -> None:
+        async def deliver(connection: Connection) -> None:
+            if not await self.authenticated(connection):
+                return
+            if not await self.authorized(connection, channel_id):
+                await self.revoke_room(connection, channel_id)
                 return
             if channel_id in connection.rooms:
                 await self.send(connection, event)
 
         await asyncio.gather(
-            *(deliver(c) for c in tuple(self.rooms.get(channel_id, ())))
+            *(
+                deliver(c)
+                for c in tuple(self.rooms.get(channel_id, ()))
+                if c.user_id != skip_user
+            )
+        )
+
+    async def revoke_room(self, connection: Connection, channel_id: UUID) -> None:
+        self.leave(connection, channel_id)
+        await self.send(
+            connection,
+            {"type": "channel.left", "payload": {"channel_id": str(channel_id)}},
         )
 
     async def broadcast_channel_list(
@@ -219,6 +311,25 @@ class ConnectionManager:
                 for connection in tuple(self.connections)
                 if connection.user_id == user_id
             )
+        )
+
+    async def invalidate_channel_permissions(
+        self, workspace_id: UUID, user_id: UUID
+    ) -> None:
+        """Notify only the affected user's sessions after a role change commits."""
+
+        async def deliver(connection: Connection) -> None:
+            if await self.authenticated(connection):
+                await self.send(
+                    connection,
+                    {
+                        "type": "channel.list_changed",
+                        "payload": {"workspace_id": str(workspace_id)},
+                    },
+                )
+
+        await asyncio.gather(
+            *(deliver(c) for c in tuple(self.connections) if c.user_id == user_id)
         )
 
     async def shutdown(self) -> None:

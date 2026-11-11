@@ -40,3 +40,14 @@ class MessagePage(BaseModel):
 
 class ReplyPage(MessagePage):
     parent: MessageResponse
+
+
+class MessageMatch(MessageResponse):
+    # Character offsets [start, end) of each case-insensitive match of the query
+    # in content, so the client highlights without re-implementing the match.
+    highlights: list[tuple[int, int]]
+
+
+class MessageSearchPage(BaseModel):
+    items: list[MessageMatch]
+    next_before: UUID | None

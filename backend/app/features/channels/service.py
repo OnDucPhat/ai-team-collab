@@ -35,6 +35,16 @@ def transaction(session: Session):
         raise
 
 
+# Direct and group conversations reuse channel storage and messaging, but they
+# are never listed, discovered, joined or managed through channel endpoints.
+def is_channel():
+    return Channel.conversation_type.is_(None)
+
+
+def is_conversation():
+    return Channel.conversation_type.is_not(None)
+
+
 def member_of_channel(user_id: uuid.UUID):
     return (
         select(ChannelMember.channel_id)
@@ -56,17 +66,26 @@ def can_manage(role: str) -> bool:
     return role in ("admin", "owner")
 
 
-def channel_response(channel: Channel, role: str) -> ChannelResponse:
+def channel_response(channel: Channel, role: str, is_member: bool) -> ChannelResponse:
     return ChannelResponse(
         id=channel.id,
         workspace_id=channel.workspace_id,
         name=channel.name,
         topic=channel.topic,
+        category=channel.category,
+        sort=channel.sort,
         visibility=channel.visibility,
         created_by=channel.created_by,
         created_at=channel.created_at,
         archived_at=channel.archived_at,
         can_manage=can_manage(role),
+        type=channel.type,
+        can_post=(
+            is_member
+            and channel.archived_at is None
+            and (channel.type == "text" or can_manage(role))
+        ),
+        is_member=is_member,
     )
 
 
@@ -86,7 +105,10 @@ def require_channel(
         .where(
             Channel.id == channel_id,
             Channel.workspace_id == workspace_id,
-            member_of_channel(user_id) if require_membership else visible_to(user_id),
+            # Message endpoints require membership and serve conversations too.
+            member_of_channel(user_id)
+            if require_membership
+            else (visible_to(user_id) & is_channel()),
         )
         .with_for_update()
     )
@@ -106,7 +128,9 @@ def require_available_name(
     # All channel writers hold the workspace lock. This also protects Unicode
     # casefold comparisons without changing the deployed schema or legacy names.
     names = session.execute(
-        select(Channel.id, Channel.name).where(Channel.workspace_id == workspace_id)
+        select(Channel.id, Channel.name).where(
+            Channel.workspace_id == workspace_id, is_channel()
+        )
     )
     if any(
         existing_id != channel_id and existing.strip().casefold() == name.casefold()
@@ -121,9 +145,12 @@ def create_channel(
     user_id: uuid.UUID,
     name: str,
     visibility: str,
+    channel_type: str = "text",
 ) -> ChannelResponse:
     with transaction(session):
         _, role = require_workspace_role(session, workspace_id, user_id, "member")
+        if channel_type == "announcement" and not can_manage(role):
+            raise WorkspaceForbidden
         if visibility == "private" and not can_manage(role):
             raise WorkspaceForbidden
         require_available_name(session, workspace_id, name)
@@ -131,6 +158,7 @@ def create_channel(
             workspace_id=workspace_id,
             name=name,
             visibility=visibility,
+            type=channel_type,
             created_by=user_id,
         )
         session.add(channel)
@@ -141,7 +169,7 @@ def create_channel(
             )
         )
         session.flush()
-        return channel_response(channel, role)
+        return channel_response(channel, role, True)
 
 
 def list_channels(
@@ -155,10 +183,49 @@ def list_channels(
                 Channel.workspace_id == workspace_id,
                 Channel.archived_at.is_(None),
                 visible_to(user_id),
+                is_channel(),
             )
-            .order_by(Channel.created_at.desc(), Channel.id.desc())
+            .order_by(Channel.sort, Channel.created_at.desc(), Channel.id.desc())
+        ).all()
+        # Sort only the visible projection. Category names and relative positions
+        # must never be derived from channels this viewer cannot access.
+        ordered = sorted(
+            channels,
+            key=lambda channel: (
+                channel.category is None,
+                (channel.category or "").casefold(),
+                channel.category or "",
+            ),
         )
-        return [channel_response(channel, role) for channel in channels]
+        member_ids = channel_memberships(session, workspace_id, user_id)
+        return [
+            channel_response(channel, role, channel.id in member_ids)
+            for channel in ordered
+        ]
+
+
+def channel_memberships(
+    session: Session, workspace_id: uuid.UUID, user_id: uuid.UUID
+) -> set[uuid.UUID]:
+    return set(
+        session.scalars(
+            select(ChannelMember.channel_id).where(
+                ChannelMember.workspace_id == workspace_id,
+                ChannelMember.user_id == user_id,
+            )
+        )
+    )
+
+
+def viewer_response(
+    session: Session, channel: Channel, role: str, user_id: uuid.UUID
+) -> ChannelResponse:
+    return channel_response(
+        channel,
+        role,
+        session.get(ChannelMember, (channel.id, channel.workspace_id, user_id))
+        is not None,
+    )
 
 
 def get_channel(
@@ -166,7 +233,7 @@ def get_channel(
 ) -> ChannelResponse:
     with transaction(session):
         channel, role = require_channel(session, workspace_id, channel_id, user_id)
-        return channel_response(channel, role)
+        return viewer_response(session, channel, role, user_id)
 
 
 def rename_channel(
@@ -191,7 +258,32 @@ def rename_channel(
             require_available_name(session, workspace_id, name, channel.id)
             channel.name = name
             session.flush()
-        return channel_response(channel, role)
+        return viewer_response(session, channel, role, user_id)
+
+
+def organize_channel(
+    session: Session,
+    workspace_id: uuid.UUID,
+    channel_id: uuid.UUID,
+    user_id: uuid.UUID,
+    category: str | None,
+    sort: int,
+) -> ChannelResponse:
+    with transaction(session):
+        channel, role = require_channel(
+            session,
+            workspace_id,
+            channel_id,
+            user_id,
+            include_archived=True,
+            manage=True,
+        )
+        if channel.archived_at:
+            raise HTTPException(409, "Channel is archived.")
+        channel.category = category
+        channel.sort = sort
+        session.flush()
+        return viewer_response(session, channel, role, user_id)
 
 
 def update_topic(
@@ -214,7 +306,7 @@ def update_topic(
             raise HTTPException(409, "Channel is archived.")
         channel.topic = topic
         session.flush()
-        return channel_response(channel, role)
+        return viewer_response(session, channel, role, user_id)
 
 
 def archive_channel(
@@ -232,7 +324,7 @@ def archive_channel(
         if channel.archived_at is None:
             channel.archived_at = datetime.now(UTC)
             session.flush()
-        return channel_response(channel, role)
+        return viewer_response(session, channel, role, user_id)
 
 
 def can_receive_channel_update(
@@ -277,6 +369,11 @@ def can_access_channel(user_id: uuid.UUID, channel_id: uuid.UUID) -> bool:
             )
             is not None
         )
+
+
+def member_display_name(user_id: uuid.UUID) -> str | None:
+    with Session(get_engine()) as session:
+        return session.scalar(select(User.display_name).where(User.id == user_id))
 
 
 def member_response(member: ChannelMember, display_name: str) -> ChannelMemberResponse:
@@ -417,14 +514,7 @@ def discover_channels(
 ) -> list[ChannelDiscoveryResponse]:
     with transaction(session):
         _, role = require_workspace_role(session, workspace_id, user_id, "member")
-        member_ids = set(
-            session.scalars(
-                select(ChannelMember.channel_id).where(
-                    ChannelMember.workspace_id == workspace_id,
-                    ChannelMember.user_id == user_id,
-                )
-            )
-        )
+        member_ids = channel_memberships(session, workspace_id, user_id)
         statement = select(Channel).where(
             Channel.workspace_id == workspace_id,
             Channel.visibility == "public",
@@ -440,16 +530,7 @@ def discover_channels(
         )
         return [
             ChannelDiscoveryResponse(
-                id=channel.id,
-                workspace_id=channel.workspace_id,
-                name=channel.name,
-                topic=channel.topic,
-                visibility=channel.visibility,
-                created_by=channel.created_by,
-                created_at=channel.created_at,
-                archived_at=channel.archived_at,
-                can_manage=can_manage(role),
-                is_member=channel.id in member_ids,
+                **channel_response(channel, role, channel.id in member_ids).model_dump()
             )
             for channel in channels
         ]

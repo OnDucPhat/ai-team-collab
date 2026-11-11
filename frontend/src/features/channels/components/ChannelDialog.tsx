@@ -6,17 +6,23 @@ export type ChannelDialogProps = {
   mode: 'create' | 'rename' | 'archive' | 'topic'
   channel?: Channel
   canCreatePrivate: boolean
+  canCreateAnnouncement: boolean
   pending: boolean
   error: string
   returnFocus: HTMLElement | null
   onCancel: () => void
-  onSubmit: (name: string, visibility: Channel['visibility']) => void
+  onSubmit: (
+    name: string,
+    visibility: Channel['visibility'],
+    type: Channel['type'],
+  ) => void
 }
 
 export function ChannelDialog({
   mode,
   channel,
   canCreatePrivate,
+  canCreateAnnouncement,
   pending,
   error,
   returnFocus,
@@ -31,6 +37,7 @@ export function ChannelDialog({
     mode === 'topic' ? (channel?.topic ?? '') : (channel?.name ?? ''),
   )
   const [visibility, setVisibility] = useState<Channel['visibility']>('public')
+  const [type, setType] = useState<Channel['type']>('text')
   const [validation, setValidation] = useState('')
   const title =
     mode === 'create'
@@ -59,6 +66,16 @@ export function ChannelDialog({
   function submit(event: React.FormEvent) {
     event.preventDefault()
     if (pending) return
+    if (
+      mode === 'create' &&
+      type === 'announcement' &&
+      !canCreateAnnouncement
+    ) {
+      setValidation(
+        'Only workspace admins and owners can create announcement channels.',
+      )
+      return
+    }
     if (mode === 'create' && visibility === 'private' && !canCreatePrivate) {
       setValidation(
         'Only workspace admins and owners can create private channels.',
@@ -88,7 +105,7 @@ export function ChannelDialog({
       return
     }
     setValidation('')
-    onSubmit(trimmed, visibility)
+    onSubmit(trimmed, visibility, type)
   }
   const feedback = validation || error
   return (
@@ -143,6 +160,49 @@ export function ChannelDialog({
               ? 'Up to 250 characters. Leave blank to remove the topic.'
               : '1–100 characters. Names must be unique in this workspace.'}
           </p>
+        )}
+        {mode === 'create' && (
+          <fieldset disabled={pending} className="mt-6 space-y-3">
+            <legend className="mb-2 text-sm font-semibold">Channel type</legend>
+            <label
+              htmlFor={`${id}-text`}
+              className="flex min-h-11 items-start gap-3 rounded-xl border border-line p-3"
+            >
+              <input
+                type="radio"
+                id={`${id}-text`}
+                name={`${id}-type`}
+                checked={type === 'text'}
+                onChange={() => setType('text')}
+                className="mt-1 accent-cobalt"
+              />
+              Text
+            </label>
+            <p className="text-sm text-muted">
+              Channel members can post messages and replies.
+            </p>
+            <label
+              htmlFor={`${id}-announcement`}
+              className="flex min-h-11 items-start gap-3 rounded-xl border border-line p-3"
+            >
+              <input
+                type="radio"
+                id={`${id}-announcement`}
+                name={`${id}-type`}
+                checked={type === 'announcement'}
+                disabled={!canCreateAnnouncement}
+                aria-describedby={`${id}-announcement-hint`}
+                onChange={() => setType('announcement')}
+                className="mt-1 accent-cobalt"
+              />
+              Announcement
+            </label>
+            <p id={`${id}-announcement-hint`} className="text-sm text-muted">
+              {canCreateAnnouncement
+                ? 'Only workspace admins and owners can post messages and replies.'
+                : 'Only workspace admins and owners can create announcement channels.'}
+            </p>
+          </fieldset>
         )}
         {mode === 'create' && (
           <fieldset disabled={pending} className="mt-6 space-y-3">

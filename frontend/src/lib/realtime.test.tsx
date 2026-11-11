@@ -153,3 +153,21 @@ it('ignores malformed events and forwards valid events only after ready', () => 
   })
   client.stop()
 })
+
+it('signals typing only for the joined channel while connected', () => {
+  const client = new RealtimeClient()
+  client.start()
+  const socket = FakeSocket.instances[0]
+  client.setTyping(true)
+  socket.ready()
+  client.setTyping(true)
+  expect(socket.sent).toEqual([])
+  client.setChannel('team-channel')
+  client.setTyping(true)
+  client.setTyping(false)
+  expect(socket.sent.slice(-2)).toEqual([
+    { type: 'typing.start', payload: { channel_id: 'team-channel' } },
+    { type: 'typing.stop', payload: { channel_id: 'team-channel' } },
+  ])
+  client.stop()
+})

@@ -25,6 +25,7 @@ function Harness({
       kind="Message"
       draft={draft}
       sending={false}
+      canPost
       inputRef={ref}
       mentionCandidates={candidates}
       onDraft={setDraft}

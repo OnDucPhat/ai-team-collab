@@ -1,14 +1,14 @@
 """Add per-user notifications without changing any existing table or contract.
 
 Revision ID: 0011
-Revises: 0010
+Revises: f19a77d2c401
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "0011"
-down_revision = "0010"
+down_revision = "f19a77d2c401"
 branch_labels = None
 depends_on = None
 

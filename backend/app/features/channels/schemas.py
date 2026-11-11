@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Literal
 
-from pydantic import BaseModel, ConfigDict, StringConstraints, field_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator
 
 
 class RenameChannelRequest(BaseModel):
@@ -28,6 +28,23 @@ class RenameChannelRequest(BaseModel):
 
 class CreateChannelRequest(RenameChannelRequest):
     visibility: Literal["public", "private"] = "public"
+    type: Literal["text", "announcement"] = "text"
+
+
+class OrganizeChannelRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: Annotated[str, StringConstraints(max_length=100)] | None
+    sort: Annotated[int, Field(strict=True, ge=0, le=2147483647)]
+
+    @field_validator("category", mode="before")
+    @classmethod
+    def normalize_category(cls, value: object) -> object:
+        if isinstance(value, str):
+            if any(unicodedata.category(character) == "Cc" for character in value):
+                raise ValueError("Categories must not contain control characters")
+            return value.strip() or None
+        return value
 
 
 class UpdateChannelTopicRequest(BaseModel):
@@ -61,12 +78,20 @@ class ChannelResponse(BaseModel):
     id: uuid.UUID
     workspace_id: uuid.UUID
     name: str
+    category: str | None
+    sort: int
+
     topic: str | None
     visibility: Literal["public", "private"]
     created_by: uuid.UUID
     created_at: datetime
     archived_at: datetime | None
     can_manage: bool
+    type: Literal["text", "announcement"]
+    can_post: bool
+    # Public channels are listed to every workspace member, but reading and
+    # posting still require joining; clients use this to offer the join step.
+    is_member: bool
 
 
 class AddChannelMemberRequest(BaseModel):
@@ -94,4 +119,4 @@ class ChannelMembersResponse(BaseModel):
 
 
 class ChannelDiscoveryResponse(ChannelResponse):
-    is_member: bool
+    pass

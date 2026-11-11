@@ -53,9 +53,38 @@ Existing duplicate names are preserved. See the
 [backend contract](backend/README.md#channels-scrum-55) and
 [WebSocket guide](docs/guides/websocket.md#channel-list-updates-scrum-55).
 
+SCRUM-77 adds `text`/`announcement` channel types, a server-derived `can_post`
+capability and announcement labels/read-only composers. Release B enables
+Owner/Admin announcement creation through the existing dialog and API; root
+messages and replies enforce current Owner/Admin posting authority. See
+[announcement channels](docs/guides/announcement-channels.md) for the HTTP
+contract, reaction dependency and two-release rollback requirements.
+
 Read [AGENTS.md](AGENTS.md) before you change the frontend. It lists the frontend
 rules for structure, styling, tests, and Git workflow, for people and for AI coding
 agents.
+
+## Emoji reactions (SCRUM-79)
+
+Root messages, replies and search results share live emoji counts and the viewer's
+selected reactions. Open **Add reaction** for the full searchable picker, select
+an emoji again to remove it, or use **View reactions** to inspect who reacted.
+Announcement readers retain reaction access when posting is disabled. Writes use
+idempotent desired states and safe retry after an uncertain response. Migration
+`a79e0044c001` adds the backend-only reactions table; application rollback retains
+it. The production smoke now checks reactions through Caddy as well as WebSocket
+reconnect and revocation. See [the API, recovery and rollback guide](docs/guides/emoji-reactions.md).
+
+## Direct messages (SCRUM-87)
+
+Members can open **Direct messages** from the channels page to talk privately with
+one person or a group of up to nine. Starting a conversation with the same people
+reopens it. Conversations reuse channel storage and the message thread, so
+replies, reactions, search and typing work there too, but the channel API never
+lists or manages them. New messages arrive live, and conversations with unseen
+messages are marked **New** in the list and on the channels page. Migration `e87d0001c001` only widens the channel type
+check and adds a unique index. See
+[the design, API and rollback guide](docs/guides/direct-messages.md).
 
 ## Frontend
 

@@ -1,4 +1,6 @@
 import { useState, type ReactNode } from 'react'
+import { Link } from 'react-router'
+import { cn } from '@/lib/cn'
 import { Icon } from '@/components/Icon'
 import { workspacePath } from './workspacePreferences'
 import type { Workspace } from './workspacesApi'
@@ -122,14 +124,17 @@ export function WorkspaceDirectory({
             {visible.map((workspace) => (
               <tr
                 key={workspace.id}
-                className="grid grid-cols-[minmax(0,1fr)_2.75rem] gap-y-1 border-b border-line py-4 sm:table-row sm:py-0"
+                className={cn(
+                  'grid grid-cols-[minmax(0,1fr)_2.75rem] gap-y-1 border-b border-line py-4 sm:table-row sm:py-0',
+                  workspace.id === defaultId && 'bg-periwinkle/20',
+                )}
               >
                 <th
                   scope="row"
                   className="min-w-0 text-left font-normal sm:w-[42%] sm:px-3 sm:py-3"
                 >
-                  <a
-                    href={workspacePath(workspace.id)}
+                  <Link
+                    to={workspacePath(workspace.id)}
                     className="flex min-h-11 items-center gap-3 rounded-lg hover:bg-periwinkle/20"
                   >
                     <span
@@ -142,13 +147,18 @@ export function WorkspaceDirectory({
                       <h3 className="text-sm font-semibold wrap-anywhere">
                         {workspace.name}
                       </h3>
-                      <span className="mt-1 block text-xs text-muted">
-                        {workspace.id === defaultId
-                          ? 'Default workspace'
-                          : `${roleLabels[workspace.role]} workspace`}
-                      </span>
+                      {workspace.id === defaultId ? (
+                        <span className="mt-1 inline-flex items-center gap-1 rounded-full border border-accent-text px-2 py-0.5 text-xs font-semibold text-accent-text">
+                          <Icon name="check" />
+                          Default workspace
+                        </span>
+                      ) : (
+                        <span className="mt-1 block text-xs text-muted">
+                          {roleLabels[workspace.role]} workspace
+                        </span>
+                      )}
                     </span>
-                  </a>
+                  </Link>
                 </th>
                 <td className="col-start-1 row-start-2 pl-12 text-xs text-muted sm:px-3 sm:py-3 sm:text-sm sm:text-ink">
                   {roleLabels[workspace.role]}
