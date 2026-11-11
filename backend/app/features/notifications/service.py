@@ -2,7 +2,7 @@ from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, tuple_, update
+from sqlalchemy import and_, func, or_, select, tuple_, update
 from sqlalchemy.orm import Session
 
 from app.features.auth.models import User
@@ -23,7 +23,42 @@ def preview_of(content: str) -> str:
     return content[:PREVIEW_LENGTH]
 
 
-def record_mentions(
+def _accessible(user_id: UUID):
+    """Restrict notifications to channels the recipient can currently read.
+
+    Access can be revoked after a mention is stored, so the feed re-checks it on
+    every read instead of trusting the row: the recipient must still be a member
+    of the workspace, and of the channel when it is private. This keeps the feed
+    and unread count from leaking a preview the messages API would now deny.
+    """
+    workspace_member = (
+        select(WorkspaceMember.user_id)
+        .where(
+            WorkspaceMember.workspace_id == Notification.workspace_id,
+            WorkspaceMember.user_id == user_id,
+        )
+        .exists()
+    )
+    channel_member = (
+        select(ChannelMember.user_id)
+        .where(
+            ChannelMember.channel_id == Notification.channel_id,
+            ChannelMember.user_id == user_id,
+        )
+        .exists()
+    )
+    public_channel = (
+        select(Channel.id)
+        .where(
+            Channel.id == Notification.channel_id,
+            Channel.visibility != "private",
+        )
+        .exists()
+    )
+    return and_(workspace_member, or_(public_channel, channel_member))
+
+
+def persist_mentions(
     session: Session,
     workspace_id: UUID,
     channel_id: UUID,
@@ -31,78 +66,78 @@ def record_mentions(
     message_id: UUID,
     mentions: list[UUID],
 ) -> list[tuple[UUID, dict]]:
-    """Persist mention notifications and return (recipient, realtime payload) pairs.
+    """Store mention notifications in the caller's transaction and return the
+    (recipient, realtime payload) pairs to deliver after commit.
 
+    The caller must already hold a transaction so the notifications commit with
+    the message; realtime delivery is best effort and never loses a stored row.
     Mentions that are not workspace members, or not members of a private channel,
     are ignored so a mention cannot notify someone who cannot open the message.
     """
     recipients = [uid for uid in dict.fromkeys(mentions) if uid != actor_id]
     if not recipients:
         return []
-    with transaction(session):
-        channel = session.get(Channel, channel_id)
-        if channel is None:
-            return []
-        allowed = set(
+    channel = session.get(Channel, channel_id)
+    if channel is None:
+        return []
+    allowed = set(
+        session.scalars(
+            select(WorkspaceMember.user_id).where(
+                WorkspaceMember.workspace_id == workspace_id,
+                WorkspaceMember.user_id.in_(recipients),
+            )
+        )
+    )
+    if channel.visibility == "private":
+        members = set(
             session.scalars(
-                select(WorkspaceMember.user_id).where(
-                    WorkspaceMember.workspace_id == workspace_id,
-                    WorkspaceMember.user_id.in_(recipients),
+                select(ChannelMember.user_id).where(
+                    ChannelMember.channel_id == channel_id,
+                    ChannelMember.user_id.in_(recipients),
                 )
             )
         )
-        if channel.visibility == "private":
-            members = set(
-                session.scalars(
-                    select(ChannelMember.user_id).where(
-                        ChannelMember.channel_id == channel_id,
-                        ChannelMember.user_id.in_(recipients),
-                    )
-                )
-            )
-            allowed &= members
-        ordered = [uid for uid in recipients if uid in allowed]
-        if not ordered:
-            return []
-        rows = [
-            Notification(
-                user_id=uid,
-                actor_id=actor_id,
+        allowed &= members
+    ordered = [uid for uid in recipients if uid in allowed]
+    if not ordered:
+        return []
+    rows = [
+        Notification(
+            user_id=uid,
+            actor_id=actor_id,
+            workspace_id=workspace_id,
+            channel_id=channel_id,
+            message_id=message_id,
+            type="mention",
+        )
+        for uid in ordered
+    ]
+    session.add_all(rows)
+    session.flush()
+    for row in rows:
+        session.refresh(row)
+    actor_name = session.scalar(select(User.display_name).where(User.id == actor_id))
+    message = session.get(Message, message_id)
+    preview = preview_of(message.content if message else "")
+    return [
+        (
+            row.user_id,
+            NotificationResponse(
+                id=row.id,
+                type="mention",
                 workspace_id=workspace_id,
                 channel_id=channel_id,
                 message_id=message_id,
-                type="mention",
-            )
-            for uid in ordered
-        ]
-        session.add_all(rows)
-        session.flush()
-        for row in rows:
-            session.refresh(row)
-        actor_name = session.scalar(
-            select(User.display_name).where(User.id == actor_id)
+                actor_id=actor_id,
+                actor_name=actor_name,
+                channel_name=channel.name,
+                preview=preview,
+                created_at=row.created_at,
+                read_at=None,
+            ).model_dump(mode="json"),
         )
-        message = session.get(Message, message_id)
-        preview = preview_of(message.content if message else "")
-        return [
-            (
-                row.user_id,
-                NotificationResponse(
-                    id=row.id,
-                    type="mention",
-                    workspace_id=workspace_id,
-                    channel_id=channel_id,
-                    message_id=message_id,
-                    actor_id=actor_id,
-                    actor_name=actor_name,
-                    channel_name=channel.name,
-                    preview=preview,
-                    created_at=row.created_at,
-                    read_at=None,
-                ).model_dump(mode="json"),
-            )
-            for row in rows
-        ]
+        for row in rows
+    ]
 
 
 def list_notifications(
@@ -114,7 +149,7 @@ def list_notifications(
             .join(User, User.id == Notification.actor_id)
             .join(Channel, Channel.id == Notification.channel_id)
             .join(Message, Message.id == Notification.message_id)
-            .where(Notification.user_id == user_id)
+            .where(Notification.user_id == user_id, _accessible(user_id))
         )
         if before is not None:
             cursor = session.get(Notification, before)
@@ -157,7 +192,11 @@ def count_unread(session: Session, user_id: UUID) -> int:
     return session.scalar(
         select(func.count())
         .select_from(Notification)
-        .where(Notification.user_id == user_id, Notification.read_at.is_(None))
+        .where(
+            Notification.user_id == user_id,
+            Notification.read_at.is_(None),
+            _accessible(user_id),
+        )
     )
 
 

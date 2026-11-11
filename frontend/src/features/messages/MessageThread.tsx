@@ -296,8 +296,7 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
       timeline.current.scrollTop = timeline.current.scrollHeight
   }, [messages])
 
-  function handleDraft(value: string) {
-    setDraft(value)
+  function ensureCandidates(value: string) {
     if (!candidatesLoaded.current && value.includes('@')) {
       candidatesLoaded.current = true
       const signal = lifecycle.current?.signal
@@ -308,6 +307,11 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
           })
           .catch(() => {})
     }
+  }
+
+  function handleDraft(value: string) {
+    setDraft(value)
+    ensureCandidates(value)
   }
 
   async function send() {
@@ -473,6 +477,7 @@ function MessageConversation({ workspaceId, channelId }: MessageThreadProps) {
           parent={parent}
           revision={threadRevision}
           mentionCandidates={candidates.length > 0 ? candidates : undefined}
+          onMentionIntent={ensureCandidates}
           targetId={
             selected?.parent_message_id === parent.id ? selected.id : undefined
           }

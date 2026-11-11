@@ -99,7 +99,8 @@ def caddy_config(domain, release, port):
     header Referrer-Policy strict-origin-when-cross-origin
     @backend {{
         path /health /auth /auth/* /users /users/* /workspaces /workspaces/*
-        path /channels /channels/* /ws /ws/* /docs /docs/* /redoc /openapi.json
+        path /channels /channels/* /notifications /notifications/* /ws /ws/*
+        path /docs /docs/* /redoc /openapi.json
     }}
     handle @backend {{
         reverse_proxy 127.0.0.1:{port}

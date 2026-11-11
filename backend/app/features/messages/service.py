@@ -13,6 +13,7 @@ from app.features.messages.schemas import (
     ReplyPage,
     SendMessageRequest,
 )
+from app.features.notifications import service as notifications_service
 from app.features.workspaces.models import WorkspaceMember
 
 
@@ -42,7 +43,7 @@ def send_message(
     user_id: UUID,
     body: SendMessageRequest,
     parent_message_id: UUID | None = None,
-) -> tuple[MessageResponse, bool]:
+) -> tuple[MessageResponse, bool, list[tuple[UUID, dict]]]:
     with transaction(session):
         # The shared workspace/channel locks serialize sends with permission and
         # archive changes, and make a retried request safe under concurrency.
@@ -64,6 +65,7 @@ def send_message(
             or message.parent_message_id != parent_message_id
         ):
             raise HTTPException(409, "This request already sent different text.")
+        mentions: list[tuple[UUID, dict]] = []
         if message is None:
             message = Message(
                 channel_id=channel_id,
@@ -74,13 +76,21 @@ def send_message(
             )
             session.add(message)
             session.flush()
+            # Persist mention notifications in this transaction so a later realtime
+            # broadcast failure cannot leave a committed message without its inbox
+            # rows; a retry returns created=False and must not duplicate them.
+            mentions = notifications_service.persist_mentions(
+                session, workspace_id, channel_id, user_id, message.id, body.mentions
+            )
         name = session.scalar(select(User.display_name).where(User.id == user_id))
         count = session.scalar(
             select(func.count()).where(Message.parent_message_id == message.id)
         )
-        return response(
-            message, name, count, author_role(session, workspace_id, user_id)
-        ), created
+        return (
+            response(message, name, count, author_role(session, workspace_id, user_id)),
+            created,
+            mentions,
+        )
 
 
 def list_messages(

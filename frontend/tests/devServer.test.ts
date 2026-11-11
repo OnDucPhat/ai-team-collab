@@ -11,6 +11,10 @@ describe('devServer', () => {
     expect(devServer().proxy).toEqual({
       '/auth': { target: 'http://127.0.0.1:8000', changeOrigin: false },
       '/workspaces': { target: 'http://127.0.0.1:8000', changeOrigin: false },
+      '/notifications': {
+        target: 'http://127.0.0.1:8000',
+        changeOrigin: false,
+      },
       '/users': { target: 'http://127.0.0.1:8000', changeOrigin: false },
       '/ws': { target: 'http://127.0.0.1:8000', changeOrigin: false, ws: true },
     })
@@ -22,6 +26,7 @@ describe('devServer', () => {
     expect(devServer().proxy).toEqual({
       '/auth': { target: 'http://backend:8000', changeOrigin: false },
       '/workspaces': { target: 'http://backend:8000', changeOrigin: false },
+      '/notifications': { target: 'http://backend:8000', changeOrigin: false },
       '/users': { target: 'http://backend:8000', changeOrigin: false },
       '/ws': { target: 'http://backend:8000', changeOrigin: false, ws: true },
     })

@@ -127,6 +127,51 @@ def test_mark_read_requires_trusted_origin(channel_client):
     assert client.post("/notifications/read_all").status_code == 403
 
 
+@requires_database
+def test_mention_persists_even_when_broadcast_fails(channel_client):
+    from unittest.mock import AsyncMock
+
+    client, app, ids, workspace = channel_client
+    base = path(workspace, make_channel(client, workspace)["id"])
+    # The notification is committed with the message, so a realtime failure after
+    # the commit must not empty the recipient's feed.
+    app.state.realtime.broadcast = AsyncMock(side_effect=RuntimeError("offline"))
+    sent = send_mentioning(client, base, "ping @bob", [ids["bob"]])
+    assert sent.status_code == 201
+
+    act_as(app, ids["bob"])
+    assert client.get("/notifications/unread_count").json()["unread_count"] == 1
+    assert (
+        client.get("/notifications").json()["items"][0]["message_id"]
+        == sent.json()["id"]
+    )
+
+
+@requires_database
+def test_feed_drops_notifications_after_channel_access_revoked(channel_client):
+    client, app, ids, workspace = channel_client
+    base = path(workspace, make_channel(client, workspace, visibility="private")["id"])
+    add_member(client, base, ids["bob"])
+    send_mentioning(client, base, "@bob", [ids["bob"]])
+
+    act_as(app, ids["bob"])
+    assert client.get("/notifications/unread_count").json()["unread_count"] == 1
+
+    # Remove Bob from the private channel. The preview reads live message content,
+    # so the feed and the count must now hide it like the messages API does.
+    act_as(app, ids["alice"])
+    removed = client.delete(
+        base.removesuffix("/messages") + f"/members/{ids['bob']}", headers=ORIGIN
+    )
+    assert removed.status_code == 204
+
+    act_as(app, ids["bob"])
+    page = client.get("/notifications").json()
+    assert page["items"] == []
+    assert page["unread_count"] == 0
+    assert client.get("/notifications/unread_count").json()["unread_count"] == 0
+
+
 def test_notifications_require_authentication():
     app = create_app()
 

@@ -15,7 +15,6 @@ from app.features.messages.schemas import (
     ReplyPage,
     SendMessageRequest,
 )
-from app.features.notifications import service as notifications_service
 
 logger = logging.getLogger(__name__)
 router = APIRouter(
@@ -27,23 +26,10 @@ router = APIRouter(
 
 
 async def deliver_mentions(
-    request: Request,
-    session: DatabaseSession,
-    workspace_id: UUID,
-    channel_id: UUID,
-    author_id: UUID,
-    message_id: UUID,
-    mentions: list[UUID],
+    request: Request, recipients: list[tuple[UUID, dict]]
 ) -> None:
-    recipients = await run_in_threadpool(
-        notifications_service.record_mentions,
-        session,
-        workspace_id,
-        channel_id,
-        author_id,
-        message_id,
-        mentions,
-    )
+    # Notifications are already committed with the message; this realtime push is
+    # best effort, and a missed one still surfaces on the recipient's next fetch.
     for user_id, payload in recipients:
         await request.app.state.realtime.broadcast_to_user(user_id, payload)
 
@@ -76,7 +62,7 @@ async def send_message(
     session: DatabaseSession,
     request: Request,
 ) -> MessageResponse:
-    result, created = await run_in_threadpool(
+    result, created, mentions = await run_in_threadpool(
         service.send_message, session, workspace_id, channel_id, user.id, body
     )
     if created:
@@ -84,15 +70,7 @@ async def send_message(
             await request.app.state.realtime.broadcast(
                 channel_id, "message.created", result.model_dump(mode="json")
             )
-            await deliver_mentions(
-                request,
-                session,
-                workspace_id,
-                channel_id,
-                user.id,
-                result.id,
-                body.mentions,
-            )
+            await deliver_mentions(request, mentions)
         except Exception:
             # Delivery is best effort; retrying a committed write must not duplicate it.
             logger.exception("Message notification failed after commit.")
@@ -129,7 +107,7 @@ async def send_reply(
     session: DatabaseSession,
     request: Request,
 ) -> MessageResponse:
-    result, created = await run_in_threadpool(
+    result, created, mentions = await run_in_threadpool(
         service.send_message,
         session,
         workspace_id,
@@ -154,15 +132,7 @@ async def send_reply(
             await request.app.state.realtime.broadcast(
                 channel_id, "message.thread_updated", parent.model_dump(mode="json")
             )
-            await deliver_mentions(
-                request,
-                session,
-                workspace_id,
-                channel_id,
-                user.id,
-                result.id,
-                body.mentions,
-            )
+            await deliver_mentions(request, mentions)
         except Exception:
             logger.exception("Reply notification failed after commit.")
     return result

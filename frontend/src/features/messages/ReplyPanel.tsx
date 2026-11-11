@@ -21,6 +21,7 @@ export type ReplyPanelProps = {
   onClose: () => void
   onRevoke: () => void
   onParent: (parent: Message) => void
+  onMentionIntent?: (value: string) => void
 }
 
 export function ReplyPanel({
@@ -33,6 +34,7 @@ export function ReplyPanel({
   onClose,
   onRevoke,
   onParent,
+  onMentionIntent,
 }: ReplyPanelProps) {
   const [items, setItems] = useState<Message[]>([])
   const [before, setBefore] = useState<string | null>(null)
@@ -272,7 +274,10 @@ export function ReplyPanel({
         sending={sending}
         inputRef={textarea}
         mentionCandidates={mentionCandidates}
-        onDraft={setDraft}
+        onDraft={(value) => {
+          setDraft(value)
+          onMentionIntent?.(value)
+        }}
         onSend={() => void send()}
       />
     </section>

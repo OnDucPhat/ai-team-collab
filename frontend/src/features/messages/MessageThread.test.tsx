@@ -563,3 +563,17 @@ it.each([false, true])(
     )
   },
 )
+
+it('loads mention candidates when @ is typed in a reply composer', async () => {
+  const user = userEvent.setup()
+  render(<MessageThread workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  await user.click(screen.getByRole('button', { name: 'Reply' }))
+  const members = () =>
+    fetchMock.mock.calls.filter(([url]) => String(url).endsWith('/members'))
+  // Opening the reply must not fetch candidates; typing @ in the reply must.
+  expect(members()).toHaveLength(0)
+  await user.type(screen.getByRole('textbox', { name: 'Reply' }), '@')
+  await waitFor(() => expect(members().length).toBeGreaterThan(0))
+  expect(String(members()[0][0])).toBe('/workspaces/w1/channels/c1/members')
+})
