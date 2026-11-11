@@ -1,14 +1,14 @@
 """Track message edits and deletions with additive, rollback-safe columns.
 
 Revision ID: c5d83e7f1a20
-Revises: e87d0001c001
+Revises: f19a77d2c401
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "c5d83e7f1a20"
-down_revision = "e87d0001c001"
+down_revision = "f19a77d2c401"
 branch_labels = None
 depends_on = None
 

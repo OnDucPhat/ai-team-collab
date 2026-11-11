@@ -3,6 +3,7 @@ import { useParams } from 'react-router'
 import { ChannelConversation } from './ChannelConversation'
 import { ChannelsPage } from '@/features/channels/ChannelsPage'
 import { ChannelRequestError } from '@/features/channels/channelsApi'
+import { TaskBoard } from '@/features/tasks/TaskBoard'
 import { WorkspaceSwitcher } from '@/features/workspaces/WorkspaceSwitcher'
 import {
   listWorkspaces,
@@ -64,6 +65,7 @@ export function WorkspaceChannelsRoute({
       loadWorkspace={loadWorkspace}
       Switcher={ChannelWorkspaceSwitcher}
       Conversation={ChannelConversation}
+      Tasks={TaskBoard}
     />
   )
 }

@@ -41,7 +41,8 @@ def insert_user(connection, email: str) -> None:
 def test_categories_follow_the_merged_topic_migration_with_one_head():
     scripts = ScriptDirectory.from_config(alembic_config())
     assert scripts.get_heads() == ["c5d83e7f1a20"]
-    assert scripts.get_revision("c5d83e7f1a20").down_revision == "e87d0001c001"
+    assert scripts.get_revision("c5d83e7f1a20").down_revision == "f19a77d2c401"
+    assert scripts.get_revision("f19a77d2c401").down_revision == "e87d0001c001"
     assert scripts.get_revision("e87d0001c001").down_revision == "b79e0055c001"
     assert scripts.get_revision("b79e0055c001").down_revision == "a79e0044c001"
     assert scripts.get_revision("a79e0044c001").down_revision == "4b5e89fafe4a"
