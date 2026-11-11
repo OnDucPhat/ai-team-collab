@@ -721,6 +721,42 @@ it('ignores a late topic response after switching channels', async () => {
   expect(screen.getByRole('button', { name: 'Channel actions' })).toBeEnabled()
 })
 
+it('shows only the selected channel tasks after switching channels', async () => {
+  const user = userEvent.setup()
+  api((path) => {
+    if (path === base)
+      return reply([
+        channelFixtures[0],
+        { ...channelFixtures[0], id: 'other', name: 'Other' },
+      ])
+    if (path === `${base}/general/tasks`)
+      return reply([
+        {
+          id: 'task-1',
+          workspace_id: 'team',
+          channel_id: 'general',
+          title: 'General launch checklist',
+          description: 'Only for General',
+          status: 'todo',
+          assignee_id: null,
+          assignee_name: null,
+          created_by: 'user-1',
+          created_at: '2026-01-01T00:00:00Z',
+          updated_at: '2026-01-01T00:00:00Z',
+        },
+      ])
+    if (path === `${base}/other/tasks`) return reply({}, 500)
+  })
+  mount()
+  expect(await screen.findByText('General launch checklist')).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Open another channel' }))
+  expect(
+    await screen.findByText('Task request failed. Please try again.'),
+  ).toBeVisible()
+  expect(screen.queryByText('General launch checklist')).not.toBeInTheDocument()
+  expect(screen.queryByText('Only for General')).not.toBeInTheDocument()
+})
+
 it.each([401, 403, 404])(
   'clears the Members dialog when its request loses access (%s)',
   async (status) => {

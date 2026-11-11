@@ -48,6 +48,7 @@ export type ChannelsPageProps = {
     permissionRevision: number
     onPostingDenied: () => void
   }>
+  Tasks?: ComponentType<{ workspaceId: string; channelId: string }>
   Switcher: ComponentType<{
     workspace: { id: string; name: string }
     onUnauthorized: () => void
@@ -68,6 +69,7 @@ export function ChannelsPage({
   loadWorkspace,
   Switcher,
   Conversation,
+  Tasks,
 }: ChannelsPageProps) {
   const navigate = useNavigate()
   const [workspace, setWorkspace] = useState<ChannelWorkspace | null>(null)
@@ -661,18 +663,27 @@ export function ChannelsPage({
                       onJoin={() => void join(selected)}
                     />
                   ) : (
-                    Conversation && (
-                      <Conversation
-                        key={selected.id}
-                        workspaceId={workspaceId}
-                        channelId={selected.id}
-                        canPost={selected.can_post}
-                        checkingPermissions={permissionPending}
-                        announcement={selected.type === 'announcement'}
-                        permissionRevision={permissionRevision}
-                        onPostingDenied={() => void refresh()}
-                      />
-                    )
+                    <>
+                      {Tasks && (
+                        <Tasks
+                          key={`tasks:${selected.id}`}
+                          workspaceId={workspaceId}
+                          channelId={selected.id}
+                        />
+                      )}
+                      {Conversation && (
+                        <Conversation
+                          key={selected.id}
+                          workspaceId={workspaceId}
+                          channelId={selected.id}
+                          canPost={selected.can_post}
+                          checkingPermissions={permissionPending}
+                          announcement={selected.type === 'announcement'}
+                          permissionRevision={permissionRevision}
+                          onPostingDenied={() => void refresh()}
+                        />
+                      )}
+                    </>
                   )}
                 </>
               ) : (
