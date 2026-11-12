@@ -37,6 +37,7 @@ def _accessible(user_id: UUID):
             WorkspaceMember.workspace_id == Notification.workspace_id,
             WorkspaceMember.user_id == user_id,
         )
+        .correlate(Notification)
         .exists()
     )
     channel_member = (
@@ -45,6 +46,7 @@ def _accessible(user_id: UUID):
             ChannelMember.channel_id == Notification.channel_id,
             ChannelMember.user_id == user_id,
         )
+        .correlate(Notification)
         .exists()
     )
     public_channel = (
@@ -53,6 +55,7 @@ def _accessible(user_id: UUID):
             Channel.id == Notification.channel_id,
             Channel.visibility != "private",
         )
+        .correlate(Notification)
         .exists()
     )
     return and_(workspace_member, or_(public_channel, channel_member))
