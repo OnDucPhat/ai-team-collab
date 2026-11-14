@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
-from sqlalchemy import func, or_, select
+from sqlalchemy import or_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_engine
@@ -376,25 +376,16 @@ def member_display_name(user_id: uuid.UUID) -> str | None:
         return session.scalar(select(User.display_name).where(User.id == user_id))
 
 
-def member_response(member: ChannelMember, display_name: str) -> ChannelMemberResponse:
+def member_response(
+    member: ChannelMember, user: User, role: str
+) -> ChannelMemberResponse:
     return ChannelMemberResponse(
-        user_id=member.user_id, display_name=display_name, joined_at=member.joined_at
+        user_id=member.user_id,
+        display_name=user.display_name,
+        joined_at=member.joined_at,
+        role=role,
+        avatar_url=user.avatar_url,
     )
-
-
-def empties_private_channel(
-    session: Session, channel: Channel, channel_id: uuid.UUID
-) -> bool:
-    # A private channel with no members is invisible to every workspace role and
-    # cannot be rejoined, so removing or leaving as its last member is refused.
-    if channel.visibility != "private":
-        return False
-    remaining = session.scalar(
-        select(func.count())
-        .select_from(ChannelMember)
-        .where(ChannelMember.channel_id == channel_id)
-    )
-    return remaining <= 1
 
 
 def list_members(
@@ -406,8 +397,13 @@ def list_members(
     with transaction(session):
         channel, _ = require_channel(session, workspace_id, channel_id, user_id)
         rows = session.execute(
-            select(ChannelMember, User.display_name)
+            select(ChannelMember, User, WorkspaceMember.role)
             .join(User, User.id == ChannelMember.user_id)
+            .join(
+                WorkspaceMember,
+                (WorkspaceMember.workspace_id == ChannelMember.workspace_id)
+                & (WorkspaceMember.user_id == ChannelMember.user_id),
+            )
             .where(ChannelMember.channel_id == channel_id)
             .order_by(ChannelMember.joined_at, ChannelMember.user_id)
         )
@@ -416,7 +412,9 @@ def list_members(
                 id=channel.id, name=channel.name, visibility=channel.visibility
             ),
             current_user_id=user_id,
-            members=[member_response(member, name) for member, name in rows],
+            members=[
+                member_response(member, user, role) for member, user, role in rows
+            ],
         )
 
 
@@ -454,8 +452,8 @@ def add_member(
         session.add(member)
         session.flush()
         session.refresh(member)
-        name = session.scalar(select(User.display_name).where(User.id == target_id))
-        return member_response(member, name)
+        user = session.get(User, target_id)
+        return member_response(member, user, target_in_workspace.role)
 
 
 def remove_member(
@@ -477,8 +475,6 @@ def remove_member(
         if channel.archived_at:
             raise HTTPException(409, "Channel is archived.")
         if target_id == actor_id:
-            # Removing yourself goes through the leave endpoint, which also guards
-            # the last member of a private channel.
             raise WorkspaceForbidden
         member = session.get(ChannelMember, (channel_id, workspace_id, target_id))
         if member is None:
@@ -500,8 +496,6 @@ def leave_channel(
         member = session.get(ChannelMember, (channel_id, workspace_id, user_id))
         if member is None:
             raise HTTPException(404, "Channel member not found.")
-        if empties_private_channel(session, channel, channel_id):
-            raise HTTPException(409, "The last member cannot leave a private channel.")
         session.delete(member)
         session.flush()
 
@@ -543,7 +537,7 @@ def join_channel(
     user_id: uuid.UUID,
 ) -> ChannelMemberResponse:
     with transaction(session):
-        channel, _ = require_channel(session, workspace_id, channel_id, user_id)
+        channel, role = require_channel(session, workspace_id, channel_id, user_id)
         if channel.visibility != "public":
             # Only public channels are self-joinable; a private one stays hidden.
             raise HTTPException(404, "Channel not found.")
@@ -555,5 +549,5 @@ def join_channel(
         session.add(member)
         session.flush()
         session.refresh(member)
-        name = session.scalar(select(User.display_name).where(User.id == user_id))
-        return member_response(member, name)
+        user = session.get(User, user_id)
+        return member_response(member, user, role)

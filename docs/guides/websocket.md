@@ -95,10 +95,19 @@ notification cannot overwrite pending form feedback. Session/access errors clear
 the displayed channel data.
 
 The header topic is reloaded from the channel REST response on these events,
-reconnect and focus. No topic text is sent in a WebSocket payload. The read-only
+reconnect and focus. No topic text is sent in a WebSocket payload. The
 Members dialog reloads its REST data when the selected channel is refreshed;
 closing it or changing channel aborts its request. Topic forms close when REST
 revokes management permission; channel access loss clears the header and dialogs.
+
+Membership add, self-join, remove and leave also publish after commit. The affected
+user receives `channel.list_changed` on every authenticated session without a room
+subscription, including after private access is removed. Other permitted viewers
+receive the same event to refresh their member panel. Remove/leave first remove
+all affected sockets from the room, then send `channel.left` to previously joined
+sessions. No member identities or channel metadata are included in the sidebar
+event. Notification failure preserves the committed HTTP result; reconnect/focus
+recovers state. See [channel membership](channel-members.md).
 
 ## Text messaging (SCRUM-63)
 

@@ -6,9 +6,23 @@ import { ChannelRequestError } from '@/features/channels/channelsApi'
 import { TaskBoard } from '@/features/tasks/TaskBoard'
 import { WorkspaceSwitcher } from '@/features/workspaces/WorkspaceSwitcher'
 import {
+  listMembers,
+  MemberRequestError,
+} from '@/features/workspaces/membersApi'
+import {
   listWorkspaces,
   WorkspaceRequestError,
 } from '@/features/workspaces/workspacesApi'
+
+async function loadMemberCandidates(workspaceId: string, signal: AbortSignal) {
+  try {
+    return (await listMembers(workspaceId, signal)).members
+  } catch (error) {
+    if (error instanceof MemberRequestError)
+      throw new ChannelRequestError(error.status)
+    throw error
+  }
+}
 
 function ChannelWorkspaceSwitcher({
   workspace,
@@ -63,6 +77,7 @@ export function WorkspaceChannelsRoute({
       collapsed={collapsedByWorkspace.get(workspaceId) ?? new Set()}
       onToggleCategory={(category) => onToggleCategory(workspaceId, category)}
       loadWorkspace={loadWorkspace}
+      loadMemberCandidates={loadMemberCandidates}
       Switcher={ChannelWorkspaceSwitcher}
       Conversation={MessageThread}
       Tasks={TaskBoard}

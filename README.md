@@ -32,8 +32,8 @@ use a private Docker bridge so the same check runs on Linux and Docker Desktop.
 
 Opening a workspace from the directory, switcher or default-workspace login lands
 on `/app/workspaces/:workspaceId/channels`; selecting a channel appends its ID.
-The sidebar lists active public channels and private channels the viewer belongs
-to. Every workspace member can create a public channel; only admins and owners
+The sidebar lists joined active channels. **Browse public channels** shows
+public channels the viewer can join; private channels stay hidden from non-members. Every workspace member can create a public channel; only admins and owners
 can create private channels. Only a current admin or owner can rename/archive a
 channel they can see. Creation gives no special management rights, and workspace
 role never bypasses private membership. **View members** keeps its own `/members`
@@ -41,8 +41,14 @@ route, with a link back to Channels.
 
 Channel names are unique without regard to case in a workspace, including archived
 channels. Archiving asks for confirmation, hides the channel and preserves its
-history and membership. Restore, discovery/join, channel-member management and
-messaging remain separate stories. The page supports loading/retry, session and
+history and membership. Restore remains separate work.
+
+Open **Members** in the channel header to see names, avatars and workspace roles.
+Owners/admins can search workspace members to add and confirm removals. Members
+can leave after confirmation; the last private-channel member sees a warning that
+no one will retain access. Membership changes refresh affected users’ sidebars
+without reload and revoke removed users’ message rooms immediately. See the
+[channel membership guide](docs/guides/channel-members.md). The page supports loading/retry, session and
 permission changes, and clearly distinguishes a saved change from a failed refresh
 or an unconfirmed write.
 

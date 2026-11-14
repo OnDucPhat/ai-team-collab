@@ -75,7 +75,7 @@ async function request(
         : ''
     throw new ChannelRequestError(response.status, detail)
   }
-  return response.json()
+  return response.status === 204 ? null : response.json()
 }
 
 export async function listChannels(
@@ -222,7 +222,49 @@ export function updateChannelTopic(
 export type ChannelMembers = {
   channel: Pick<Channel, 'id' | 'name' | 'visibility'>
   current_user_id: string
-  members: { user_id: string; display_name: string; joined_at: string }[]
+  members: {
+    user_id: string
+    display_name: string
+    joined_at: string
+    role: 'owner' | 'admin' | 'member'
+    avatar_url: string | null
+  }[]
+}
+
+export type MemberCandidate = Pick<
+  ChannelMembers['members'][number],
+  'user_id' | 'display_name'
+>
+export type LoadMemberCandidates = (
+  workspaceId: string,
+  signal: AbortSignal,
+) => Promise<MemberCandidate[]>
+
+export async function addChannelMember(
+  workspaceId: string,
+  channelId: string,
+  userId: string,
+  signal: AbortSignal,
+) {
+  await request(workspaceId, `/${encodeURIComponent(channelId)}/members`, {
+    method: 'POST',
+    signal,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ user_id: userId }),
+  })
+}
+
+export async function removeChannelMember(
+  workspaceId: string,
+  channelId: string,
+  userId: string,
+  signal: AbortSignal,
+) {
+  await request(
+    workspaceId,
+    `/${encodeURIComponent(channelId)}/members/${encodeURIComponent(userId)}`,
+    { method: 'DELETE', signal },
+  )
 }
 
 export async function getChannelMembers(
@@ -250,6 +292,8 @@ export async function getChannelMembers(
         typeof member === 'object' &&
         typeof member.user_id === 'string' &&
         typeof member.display_name === 'string' &&
+        ['owner', 'admin', 'member'].includes(member.role) &&
+        (member.avatar_url === null || typeof member.avatar_url === 'string') &&
         typeof member.joined_at === 'string' &&
         Number.isFinite(Date.parse(member.joined_at)),
     )

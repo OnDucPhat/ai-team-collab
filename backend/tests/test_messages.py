@@ -230,6 +230,11 @@ def test_member_removal_api_revokes_message_and_room_access(
             ).status_code
             == 204
         )
+        assert socket.receive_json()["type"] == "channel.left"
+        assert socket.receive_json() == {
+            "type": "channel.list_changed",
+            "payload": {"workspace_id": str(workspace)},
+        }
         assert (
             client.post(
                 path(workspace, channel["id"]),
@@ -241,7 +246,8 @@ def test_member_removal_api_revokes_message_and_room_access(
             ).status_code
             == 201
         )
-        assert socket.receive_json()["type"] == "channel.left"
+        socket.send_json({"type": "ping", "payload": {}})
+        assert socket.receive_json()["type"] == "pong"
     act_as(app, ids["carol"])
     assert client.get(path(workspace, channel["id"])).status_code == 404
     assert (
@@ -335,12 +341,21 @@ def test_public_join_and_leave_control_message_and_socket_access(
         assert client.get(base).status_code == 200
         assert client.get(endpoint).status_code == 404
         assert client.post(base + "/join", headers=ORIGIN).status_code == 201
+        assert socket.receive_json() == {
+            "type": "channel.list_changed",
+            "payload": {"workspace_id": str(workspace)},
+        }
         socket.send_json(join)
         assert socket.receive_json()["type"] == "channel.joined"
         body = {"content": "Joined", "client_request_id": str(uuid.uuid4())}
         assert client.post(endpoint, json=body, headers=ORIGIN).status_code == 201
         assert socket.receive_json()["type"] == "message.created"
         assert client.delete(base + "/members/me", headers=ORIGIN).status_code == 204
+        assert socket.receive_json()["type"] == "channel.left"
+        assert socket.receive_json() == {
+            "type": "channel.list_changed",
+            "payload": {"workspace_id": str(workspace)},
+        }
         assert client.get(base).status_code == 200
         assert client.get(endpoint).status_code == 404
         assert client.post(endpoint, json=body, headers=ORIGIN).status_code == 404
@@ -354,7 +369,8 @@ def test_public_join_and_leave_control_message_and_socket_access(
             ).status_code
             == 201
         )
-        assert socket.receive_json()["type"] == "channel.left"
+        socket.send_json({"type": "ping", "payload": {}})
+        assert socket.receive_json()["type"] == "pong"
         socket.send_json(join)
         assert socket.receive_json()["payload"]["code"] == "channel_unavailable"
 
