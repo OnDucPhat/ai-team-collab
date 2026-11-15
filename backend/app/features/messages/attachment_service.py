@@ -4,13 +4,14 @@ from pathlib import PurePosixPath
 from uuid import UUID, uuid4
 
 from fastapi import HTTPException
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from app.features.channels.service import can_manage, require_channel, transaction
 from app.features.messages.attachment_files import ValidatedAttachment
 from app.features.messages.attachment_models import Attachment
 from app.features.messages.attachment_schemas import AttachmentResponse
 from app.features.messages.attachment_store import AttachmentStore
+from app.features.messages.models import Message
 
 
 def metadata(asset: Attachment) -> AttachmentResponse:
@@ -141,6 +142,14 @@ def claim(session, channel_id, user_id, message_id, attachment_ids):
     session.flush()
 
 
+def retire(session, message_id):
+    session.execute(
+        update(Attachment)
+        .where(Attachment.message_id == message_id, Attachment.state == "attached")
+        .values(state="deleting")
+    )
+
+
 def attached_ids(session, message_id):
     return list(
         session.scalars(
@@ -156,7 +165,9 @@ def enrich(session, result):
     messages = list(result.items) if hasattr(result, "items") else [result]
     if getattr(result, "parent", None):
         messages.append(result.parent)
-    mapping = {message.id: message for message in messages}
+    mapping = {
+        message.id: message for message in messages if message.deleted_at is None
+    }
     for row in (
         session.scalars(
             select(Attachment)
@@ -182,6 +193,13 @@ def require_asset(session, workspace_id, channel_id, user_id, asset_id, *, draft
             raise HTTPException(404, "Attachment not found.")
     elif asset.state != "attached" and not (
         asset.owner_id == user_id and asset.state == "ready" and not expired(asset)
+    ):
+        raise HTTPException(404, "Attachment not found.")
+    # The previous release deletes messages without retiring their files.
+    if asset.state == "attached" and not session.scalar(
+        select(Message.id).where(
+            Message.id == asset.message_id, Message.deleted_at.is_(None)
+        )
     ):
         raise HTTPException(404, "Attachment not found.")
     return asset
@@ -241,6 +259,8 @@ def with_files(function):
     @wraps(function)
     def wrapped(session, *args, **kwargs):
         result = function(session, *args, **kwargs)
+        # Read-only and after the write commits: it adds file metadata to the
+        # response and never changes a claim.
         with transaction(session):
             enrich(session, result[0] if isinstance(result, tuple) else result)
         return result

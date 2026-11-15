@@ -7,7 +7,12 @@ from sqlalchemy.orm import Session, aliased
 
 from app.features.auth.models import User
 from app.features.channels.service import can_manage, require_channel, transaction
-from app.features.messages.attachment_service import attached_ids, claim, with_files
+from app.features.messages.attachment_service import (
+    attached_ids,
+    claim,
+    retire,
+    with_files,
+)
 from app.features.messages.models import Message
 from app.features.messages.reactions_models import MessageReaction
 from app.features.messages.schemas import (
@@ -412,6 +417,7 @@ def require_own_message(
     return message
 
 
+@with_files
 def edit_message(
     session: Session,
     workspace_id: UUID,
@@ -431,6 +437,8 @@ def edit_message(
                 403,
                 "Only workspace admins and owners can post in announcement channels.",
             )
+        if not body.content.strip() and not attached_ids(session, message.id):
+            raise HTTPException(422, "Use nonblank text without control characters.")
         changed = message.content != body.content
         if changed:
             message.content = body.content
@@ -457,5 +465,6 @@ def delete_message(
         session.execute(
             delete(MessageReaction).where(MessageReaction.message_id == message_id)
         )
+        retire(session, message_id)
         session.flush()
         return message.parent_message_id

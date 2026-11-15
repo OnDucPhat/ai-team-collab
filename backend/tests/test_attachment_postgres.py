@@ -73,3 +73,129 @@ def test_concurrent_attachment_claim_retry_is_atomic(
                 "WHERE relname='message_attachments'"
             )
         )
+
+
+@pytest.fixture
+def file_channel(attachment_channel_client, monkeypatch):
+    client, _, ids, workspace = attachment_channel_client
+    channel = make_channel(client, workspace)
+    path = f"/workspaces/{workspace}/channels/{channel['id']}/messages"
+    stored = {}
+
+    def upload(self, public_id, data, *args):
+        stored[public_id] = data
+        return ""
+
+    monkeypatch.setattr(AttachmentStore, "__init__", lambda self: None)
+    monkeypatch.setattr(AttachmentStore, "upload", upload)
+    monkeypatch.setattr(
+        AttachmentStore, "download", lambda self, public_id, *args: stored[public_id]
+    )
+    monkeypatch.setattr(
+        AttachmentStore,
+        "destroy",
+        lambda self, public_id, *args: stored.pop(public_id, None),
+    )
+
+    def attach(text="", parent=""):
+        file = client.post(
+            path + "/attachments",
+            headers=ORIGIN,
+            files={"file": ("a.pdf", b"%PDF-1.7\n%%EOF")},
+            data={"upload_request_id": str(uuid4())},
+        ).json()
+        message = client.post(
+            path + parent,
+            json={
+                "content": text,
+                "client_request_id": str(uuid4()),
+                "attachment_ids": [file["id"]],
+            },
+            headers=ORIGIN,
+        )
+        assert message.status_code == 201, message.text
+        return file, message.json()
+
+    def reply(parent_id):
+        response = client.post(
+            f"{path}/{parent_id}/replies",
+            json={"content": "Reply", "client_request_id": str(uuid4())},
+            headers=ORIGIN,
+        )
+        assert response.status_code == 201, response.text
+
+    return client, path, stored, attach, reply
+
+
+@requires_database
+def test_deleting_a_message_retires_its_files(file_channel):
+    from app.features.messages.attachment_cleanup import cleanup
+
+    client, path, stored, attach, reply = file_channel
+    file, parent = attach("With file")
+    reply(parent["id"])
+    download = f"{path}/attachments/{file['id']}/download"
+    assert client.get(download).status_code == 200
+    assert client.delete(f"{path}/{parent['id']}", headers=ORIGIN).status_code == 204
+    assert client.get(download).status_code == 404
+    placeholder = client.get(path).json()["items"][0]
+    assert (placeholder["id"], placeholder["attachments"]) == (parent["id"], [])
+    assert placeholder["deleted_at"] is not None
+    thread = client.get(f"{path}/{parent['id']}/replies").json()
+    assert thread["parent"]["attachments"] == []
+    with Session(get_engine()) as session:
+        assert session.get(Attachment, UUID(file["id"])).state == "deleting"
+        assert cleanup(session, apply=True) == 1
+    assert not stored
+
+
+@requires_database
+def test_files_of_a_message_deleted_by_the_previous_app_stay_hidden(file_channel):
+    from app.features.messages.attachment_cleanup import cleanup
+
+    client, path, stored, attach, reply = file_channel
+    file, message = attach("With file")
+    reply(message["id"])
+    with get_engine().begin() as connection:
+        # The previous release erases the text but knows nothing about files.
+        connection.execute(
+            text("UPDATE messages SET content='', deleted_at=now() WHERE id=:id"),
+            {"id": message["id"]},
+        )
+    assert client.get(f"{path}/attachments/{file['id']}/download").status_code == 404
+    assert client.get(path).json()["items"][0]["attachments"] == []
+    with Session(get_engine()) as session:
+        assert session.get(Attachment, UUID(file["id"])).state == "attached"
+        assert cleanup(session, apply=True) == 1
+    assert not stored
+
+
+@requires_database
+def test_editing_a_file_message_keeps_its_files_and_may_clear_text(file_channel):
+    client, path, _, attach, _ = file_channel
+    file, message = attach()
+    url = f"{path}/{message['id']}"
+    edited = client.patch(url, json={"content": "Now with text"}, headers=ORIGIN)
+    assert edited.status_code == 200, edited.text
+    assert edited.json()["attachments"] == [file]
+    cleared = client.patch(url, json={"content": ""}, headers=ORIGIN)
+    assert cleared.status_code == 200, cleared.text
+    assert (cleared.json()["content"], cleared.json()["attachments"]) == ("", [file])
+    assert cleared.json()["edited_at"] is not None
+    assert client.get(path).json()["items"][0]["attachments"] == [file]
+
+
+@requires_database
+@pytest.mark.parametrize("content", ["", " \n\t"])
+def test_text_only_message_cannot_be_edited_blank(file_channel, content):
+    client, path, *_ = file_channel
+    message = client.post(
+        path,
+        json={"content": "Only text", "client_request_id": str(uuid4())},
+        headers=ORIGIN,
+    ).json()
+    response = client.patch(
+        f"{path}/{message['id']}", json={"content": content}, headers=ORIGIN
+    )
+    assert response.status_code == 422
+    assert client.get(path).json()["items"][0]["content"] == "Only text"

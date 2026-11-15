@@ -29,10 +29,17 @@ re-selection. Run the documented cleanup command regularly and monitor failures.
 Public avatar URLs and signed browser URLs were considered. Public delivery does
 not meet channel privacy; signed browser links remain shareable. Backend delivery
 costs server bandwidth and memory but lets the existing permission model govern
-file access. The one-operation limit bounds memory on the 384 MiB API container;
-concurrent file requests return 429 and can be retried. A download holds the
-operation slot until its body is sent, so slow readers cannot stack buffers.
-No CDN URL is exposed.
+file access. No CDN URL is exposed.
+
+One file operation at a time per API process is an intentional memory bound, not
+an accident of the code. An upload holds a 10 MB body, its decoded image (up to 16
+megapixels, about 64 MB as RGBA) and the WebP preview at once; a download holds
+one 10 MB buffer until its body is sent. A pool of 2 or 3 would leave too little
+of the 384 MiB container for the app itself. Expected concurrency is a small team
+of tens of members in one workspace: a 10 MB transfer on a 20 Mbit/s link holds
+the slot for about 4 seconds, and other file requests get 429. The browser retries
+a 429 three times over 3.5 seconds before it shows Retry. Revisit this limit when
+uploads spool to disk instead of memory, or when the API gets more memory.
 
 Cloudinary PDF/ZIP delivery must be enabled. The owner supplied a screenshot of
 the enabled setting. Live authenticated image/document delivery still requires a

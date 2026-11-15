@@ -53,6 +53,15 @@ locks workspace/channel before claiming file rows, verifies same author/channel,
 ready status and 24h expiry, and records display order. A duplicate request ID with
 a changed text/thread/attachment order is 409. Claimed uploads cannot be reused.
 
+Edit (SCRUM-83) changes only the text; it never adds or removes files. An edit
+may leave the text blank only when the message has files; a text-only message
+still needs nonblank text (422). Edit responses and `message.updated` events
+include the files. Delete erases the text and, in the same transaction, moves the
+message's files to `deleting`, so cleanup removes them from the provider. The
+deleted placeholder lists no files, and download/preview of those files is 404.
+Files of a message that the previous release deleted stay `attached`, but the
+server hides them the same way and cleanup also picks them up.
+
 Upload/download require current membership even for public channels. Upload/claim
 also require posting authority. Archived channels are unavailable. Drafts are
 visible only to the uploader; committed files inherit message visibility. A missing

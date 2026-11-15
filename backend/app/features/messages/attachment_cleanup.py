@@ -12,6 +12,7 @@ from app.features.channels.service import transaction
 from app.features.messages.attachment_models import Attachment
 from app.features.messages.attachment_service import destroy_assets
 from app.features.messages.attachment_store import AttachmentStore
+from app.features.messages.models import Message
 
 logger = logging.getLogger(__name__)
 
@@ -29,6 +30,9 @@ def candidates():
                 Attachment.message_id.is_(None),
                 Attachment.channel_id.is_(None),
                 Attachment.owner_id.is_(None),
+                Attachment.message_id.in_(
+                    select(Message.id).where(Message.deleted_at.is_not(None))
+                ),
             ),
         ),
     )

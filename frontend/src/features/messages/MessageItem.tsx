@@ -112,6 +112,7 @@ export function MessageItem({
       ) : mode === 'edit' && onEdit ? (
         <MessageEditor
           initial={message.content}
+          allowEmpty={Boolean(message.attachments?.length)}
           saving={busy}
           onCancel={() => {
             setError('')

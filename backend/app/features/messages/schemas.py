@@ -2,14 +2,7 @@ from datetime import datetime
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import (
-    AfterValidator,
-    BaseModel,
-    ConfigDict,
-    Field,
-    field_validator,
-    model_validator,
-)
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, model_validator
 
 from app.features.messages.attachment_schemas import AttachmentResponse
 
@@ -27,14 +20,8 @@ Content = Annotated[
 
 class EditMessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    # Blank text is valid only on a message with files; the service checks that.
     content: Content
-
-    @field_validator("content")
-    @classmethod
-    def nonblank(cls, value: str) -> str:
-        if not value.strip():
-            raise ValueError("Use nonblank text without control characters.")
-        return value
 
 
 class SendMessageRequest(BaseModel):

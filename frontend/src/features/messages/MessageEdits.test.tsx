@@ -314,3 +314,74 @@ it('blocks new replies under a deleted message', async () => {
     screen.getByText('This message was deleted, so it cannot get new replies.'),
   ).toBeVisible()
 })
+
+const report = {
+  id: 'f1',
+  filename: 'report.pdf',
+  size: 100,
+  content_type: 'application/pdf',
+  has_preview: false,
+}
+
+it('lets you clear the text of a message only when it has files', async () => {
+  const user = userEvent.setup()
+  const withFile = {
+    ...mine,
+    id: 'm3',
+    content: 'Report attached',
+    attachments: [report],
+  }
+  fetchMock.mockResolvedValue(page([mine, withFile]))
+  show()
+  await screen.findByText('Report attached')
+  await user.click(
+    within(article('Hello team')).getByRole('button', { name: 'Edit message' }),
+  )
+  await user.clear(screen.getByRole('textbox', { name: 'Edit message' }))
+  expect(screen.getByRole('button', { name: 'Save changes' })).toBeDisabled()
+  await user.keyboard('{Escape}')
+
+  await user.click(
+    within(article('Report attached')).getByRole('button', {
+      name: 'Edit message',
+    }),
+  )
+  await user.clear(screen.getByRole('textbox', { name: 'Edit message' }))
+  fetchMock.mockResolvedValueOnce(
+    Response.json({
+      ...withFile,
+      content: '',
+      edited_at: '2026-10-19T03:00:00Z',
+    }),
+  )
+  await user.click(screen.getByRole('button', { name: 'Save changes' }))
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('textbox', { name: 'Edit message' }),
+    ).not.toBeInTheDocument(),
+  )
+  const [[path, init]] = requests('PATCH')
+  expect(path).toBe(`${base}/m3`)
+  expect(JSON.parse(init.body)).toEqual({ content: '' })
+  expect(
+    screen.getByRole('link', { name: 'Download report.pdf' }),
+  ).toBeVisible()
+})
+
+it('hides the files of a deleted message', async () => {
+  const user = userEvent.setup()
+  fetchMock.mockResolvedValue(
+    page([{ ...mine, reply_count: 1, attachments: [report] }]),
+  )
+  show()
+  expect(
+    await screen.findByRole('link', { name: 'Download report.pdf' }),
+  ).toBeVisible()
+  await user.click(screen.getByRole('button', { name: 'Delete message' }))
+  fetchMock.mockResolvedValueOnce(new Response(null, { status: 204 }))
+  await user.click(screen.getByRole('button', { name: 'Delete' }))
+  expect(await screen.findByText('This message was deleted.')).toBeVisible()
+  expect(
+    screen.queryByRole('link', { name: 'Download report.pdf' }),
+  ).not.toBeInTheDocument()
+})
