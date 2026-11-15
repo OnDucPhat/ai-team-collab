@@ -1,24 +1,47 @@
 from datetime import datetime
-from typing import Literal
+from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    ConfigDict,
+    Field,
+    field_validator,
+    model_validator,
+)
 
 from app.features.messages.attachment_schemas import AttachmentResponse
 
 
-class SendMessageRequest(BaseModel):
+def reject_control_characters(value: str) -> str:
+    if any(ord(char) < 32 and char not in "\n\r\t" for char in value):
+        raise ValueError("Use nonblank text without control characters.")
+    return value
+
+
+Content = Annotated[
+    str, Field(max_length=5000), AfterValidator(reject_control_characters)
+]
+
+
+class EditMessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
-    content: str = Field(max_length=5000)
-    attachment_ids: list[UUID] = Field(default_factory=list, max_length=5)
-    client_request_id: UUID
+    content: Content
 
     @field_validator("content")
     @classmethod
-    def valid_content(cls, value: str) -> str:
-        if any(ord(char) < 32 and char not in "\n\r\t" for char in value):
+    def nonblank(cls, value: str) -> str:
+        if not value.strip():
             raise ValueError("Use nonblank text without control characters.")
         return value
+
+
+class SendMessageRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    content: Content
+    attachment_ids: list[UUID] = Field(default_factory=list, max_length=5)
+    client_request_id: UUID
 
     @model_validator(mode="after")
     def valid_payload(self):
@@ -38,6 +61,8 @@ class MessageResponse(BaseModel):
     author_role: Literal["owner", "admin", "member"] | None
     content: str
     created_at: datetime
+    edited_at: datetime | None
+    deleted_at: datetime | None
     parent_message_id: UUID | None
     reply_count: int
 

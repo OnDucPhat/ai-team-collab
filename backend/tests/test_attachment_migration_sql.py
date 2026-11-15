@@ -15,10 +15,12 @@ def test_attachment_migration_uses_existing_constraint_name(monkeypatch):
     )
     output = io.StringIO()
     config.output_buffer = output
-    command.upgrade(config, "f19a77d2c401:c86e0066c001", sql=True)
+    command.upgrade(config, "c5d83e7f1a20:c86e0066c001", sql=True)
     sql = output.getvalue()
-    assert "DROP CONSTRAINT ck_messages_content_length;" in sql
-    assert "ck_messages_ck_messages_content_length" not in sql
+    assert "DROP CONSTRAINT ck_messages_content_state;" in sql
+    assert "ADD CONSTRAINT ck_messages_content_state CHECK" in sql
+    assert "ck_messages_ck_messages_content_state" not in sql
+    assert "ck_messages_content_length" not in sql
     assert "ENABLE ROW LEVEL SECURITY" in sql
     assert "ON DELETE SET NULL" in sql
 
@@ -33,6 +35,8 @@ def test_attachment_downgrade_uses_existing_constraint_name(monkeypatch):
     )
     output = io.StringIO()
     config.output_buffer = output
-    command.downgrade(config, "c86e0066c001:f19a77d2c401", sql=True)
-    assert "DROP CONSTRAINT ck_messages_content_length;" in output.getvalue()
-    assert "ck_messages_ck_messages_content_length" not in output.getvalue()
+    command.downgrade(config, "c86e0066c001:c5d83e7f1a20", sql=True)
+    sql = output.getvalue()
+    assert "DROP CONSTRAINT ck_messages_content_state;" in sql
+    assert "length(trim(content)) BETWEEN 1 AND 5000" in sql
+    assert "ck_messages_ck_messages_content_state" not in sql

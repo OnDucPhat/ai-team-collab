@@ -4,9 +4,17 @@ import sqlalchemy as sa
 from alembic import op
 
 revision = "c86e0066c001"
-down_revision = "f19a77d2c401"
+down_revision = "c5d83e7f1a20"
 branch_labels = None
 depends_on = None
+
+DELETED = "deleted_at IS NOT NULL AND content = ''"
+# c5d83e7f1a20 required nonblank live text. A live message may now carry files
+# only; a deleted message still keeps only an empty row.
+STATE = f"(deleted_at IS NULL AND length(content) BETWEEN 0 AND 5000) OR ({DELETED})"
+PREVIOUS = (
+    f"(deleted_at IS NULL AND length(trim(content)) BETWEEN 1 AND 5000) OR ({DELETED})"
+)
 
 
 def upgrade():
@@ -62,21 +70,13 @@ def upgrade():
         "ix_attachments_owner", "message_attachments", ["owner_id", "state"]
     )
     op.execute("ALTER TABLE message_attachments ENABLE ROW LEVEL SECURITY")
-    op.drop_constraint(op.f("ck_messages_content_length"), "messages", type_="check")
-    op.create_check_constraint(
-        op.f("ck_messages_content_length"),
-        "messages",
-        "length(content) BETWEEN 0 AND 5000",
-    )
+    op.drop_constraint(op.f("ck_messages_content_state"), "messages", type_="check")
+    op.create_check_constraint(op.f("ck_messages_content_state"), "messages", STATE)
 
 
 def downgrade():
     # This is intentionally blocked when attachment-only data would be invalid.
     # Application rollback never invokes schema downgrade.
-    op.drop_constraint(op.f("ck_messages_content_length"), "messages", type_="check")
-    op.create_check_constraint(
-        op.f("ck_messages_content_length"),
-        "messages",
-        "length(trim(content)) BETWEEN 1 AND 5000",
-    )
+    op.drop_constraint(op.f("ck_messages_content_state"), "messages", type_="check")
+    op.create_check_constraint(op.f("ck_messages_content_state"), "messages", PREVIOUS)
     op.drop_table("message_attachments")

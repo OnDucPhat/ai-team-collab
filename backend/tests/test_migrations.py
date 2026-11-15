@@ -41,7 +41,8 @@ def insert_user(connection, email: str) -> None:
 def test_categories_follow_the_merged_topic_migration_with_one_head():
     scripts = ScriptDirectory.from_config(alembic_config())
     assert scripts.get_heads() == ["c86e0066c001"]
-    assert scripts.get_revision("c86e0066c001").down_revision == "f19a77d2c401"
+    assert scripts.get_revision("c86e0066c001").down_revision == "c5d83e7f1a20"
+    assert scripts.get_revision("c5d83e7f1a20").down_revision == "f19a77d2c401"
     assert scripts.get_revision("f19a77d2c401").down_revision == "e87d0001c001"
     assert scripts.get_revision("e87d0001c001").down_revision == "b79e0055c001"
     assert scripts.get_revision("b79e0055c001").down_revision == "a79e0044c001"
@@ -569,6 +570,145 @@ def test_conversations_are_guarded_private_text_channels_and_downgrade_cleanly(
                 )
                 == 0
             )
+    finally:
+        engine.dispose()
+        command.downgrade(config, "base")
+
+
+@requires_database
+def test_message_edit_expansion_keeps_legacy_writes_and_scrubs_deletions(
+    monkeypatch,
+):
+    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+    config = alembic_config()
+    engine = create_engine(database_url())
+    ids = {name: uuid.uuid4() for name in ("u", "w", "c", "m", "r")}
+    legacy_insert = text(
+        "INSERT INTO messages (id,channel_id,author_id,client_request_id,content) "
+        "VALUES (:id,:c,:u,gen_random_uuid(),:content)"
+    )
+    try:
+        # Known develop pair after #64: serving e87d0001c001 (2fd055f), previous
+        # b79e0055c001 (232417d). Neither app writes edited_at/deleted_at.
+        command.upgrade(config, "e87d0001c001")
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO users (id,email,password_hash,display_name) "
+                    "VALUES (:u,'legacy@example.com','hash','Legacy')"
+                ),
+                ids,
+            )
+            connection.execute(
+                text("INSERT INTO workspaces (id,name,created_by) VALUES (:w,'W',:u)"),
+                ids,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO channels (id,workspace_id,name,visibility,created_by) "
+                    "VALUES (:c,:w,'General','public',:u)"
+                ),
+                ids,
+            )
+            connection.execute(legacy_insert, {**ids, "id": ids["m"], "content": "Old"})
+        command.upgrade(config, "c5d83e7f1a20")
+        with engine.begin() as connection:
+            row = connection.execute(
+                text("SELECT content,edited_at,deleted_at FROM messages WHERE id=:m"),
+                ids,
+            ).one()
+            assert tuple(row) == ("Old", None, None)
+            # The currently serving and previous retained apps omit the new columns.
+            connection.execute(legacy_insert, {**ids, "id": ids["r"], "content": "Hi"})
+        for content, deleted in (("  ", False), ("Kept", True)):
+            with pytest.raises(IntegrityError), engine.begin() as connection:
+                connection.execute(
+                    text(
+                        "UPDATE messages SET content=:content, deleted_at="
+                        "CASE WHEN :deleted THEN now() END WHERE id=:m"
+                    ),
+                    {**ids, "content": content, "deleted": deleted},
+                )
+        with engine.begin() as connection:
+            connection.execute(
+                text("UPDATE messages SET content='',deleted_at=now() WHERE id=:m"),
+                ids,
+            )
+        command.downgrade(config, "e87d0001c001")
+        with engine.begin() as connection:
+            assert (
+                connection.scalar(text("SELECT content FROM messages WHERE id=:m"), ids)
+                == "[deleted]"
+            )
+            with pytest.raises(IntegrityError), connection.begin_nested():
+                connection.execute(
+                    text("UPDATE messages SET content=' ' WHERE id=:r"), ids
+                )
+    finally:
+        engine.dispose()
+        command.downgrade(config, "base")
+
+
+@requires_database
+def test_attachment_migration_allows_file_only_messages_and_keeps_deletions_empty(
+    monkeypatch,
+):
+    monkeypatch.setenv("DATABASE_URL", TEST_DATABASE_URL)
+    config = alembic_config()
+    engine = create_engine(database_url())
+    ids = {name: uuid.uuid4() for name in ("u", "w", "c", "m", "f")}
+    insert = text(
+        "INSERT INTO messages (id,channel_id,author_id,client_request_id,content) "
+        "VALUES (:id,:c,:u,gen_random_uuid(),:content)"
+    )
+    try:
+        # Serving develop after #63 is c5d83e7f1a20; it writes nonblank live text
+        # and erases text on delete.
+        command.upgrade(config, "c5d83e7f1a20")
+        with engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO users (id,email,password_hash,display_name) "
+                    "VALUES (:u,'files@example.com','hash','Files')"
+                ),
+                ids,
+            )
+            connection.execute(
+                text("INSERT INTO workspaces (id,name,created_by) VALUES (:w,'W',:u)"),
+                ids,
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO channels (id,workspace_id,name,visibility,created_by) "
+                    "VALUES (:c,:w,'General','public',:u)"
+                ),
+                ids,
+            )
+            connection.execute(insert, {**ids, "id": ids["m"], "content": "Old"})
+        command.upgrade(config, "c86e0066c001")
+        with engine.begin() as connection:
+            connection.execute(insert, {**ids, "id": ids["f"], "content": ""})
+            connection.execute(
+                text("UPDATE messages SET content='',deleted_at=now() WHERE id=:m"),
+                ids,
+            )
+        for statement in (
+            "UPDATE messages SET content='Kept' WHERE id=:m",
+            "UPDATE messages SET content=repeat('x', 5001) WHERE id=:f",
+        ):
+            with pytest.raises(IntegrityError), engine.begin() as connection:
+                connection.execute(text(statement), ids)
+        # A downgrade must not invent text for file-only messages, so it refuses.
+        with pytest.raises(IntegrityError):
+            command.downgrade(config, "c5d83e7f1a20")
+        with engine.begin() as connection:
+            assert connection.scalar(
+                text("SELECT to_regclass('message_attachments') IS NOT NULL")
+            )
+            connection.execute(text("DELETE FROM messages WHERE id=:f"), ids)
+        command.downgrade(config, "c5d83e7f1a20")
+        with pytest.raises(IntegrityError), engine.begin() as connection:
+            connection.execute(insert, {**ids, "id": ids["f"], "content": " "})
     finally:
         engine.dispose()
         command.downgrade(config, "base")

@@ -1,4 +1,6 @@
-"""Persisted channel text messages; retries are unique per author and channel."""
+"""Persisted channel text messages; retries are unique per author and channel.
+
+A deleted message keeps an empty row so its replies stay in their thread."""
 
 import uuid
 from datetime import datetime
@@ -22,7 +24,11 @@ from app.core.database import Base
 class Message(Base):
     __tablename__ = "messages"
     __table_args__ = (
-        CheckConstraint("length(content) BETWEEN 0 AND 5000", name="content_length"),
+        CheckConstraint(
+            "(deleted_at IS NULL AND length(content) BETWEEN 0 AND 5000) "
+            "OR (deleted_at IS NOT NULL AND content = '')",
+            name="content_state",
+        ),
         UniqueConstraint(
             "channel_id", "author_id", "client_request_id", name="uq_messages_retry"
         ),
@@ -43,4 +49,10 @@ class Message(Base):
     content: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), server_default=func.clock_timestamp()
+    )
+    edited_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
     )

@@ -4,13 +4,21 @@ import { useAttachments } from './useAttachments'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { MessageComposer } from './MessageComposer'
 import { MessageItem } from './MessageItem'
+import { changeFailure } from './messageChanges'
 import {
+  deleteMessage,
+  editMessage,
   findMessages,
   listMessages,
   MessageRequestError,
   sendMessage,
   type Message,
 } from './messagesApi'
+import {
+  applyVersion,
+  noVersions,
+  type MessageVersions,
+} from './messageVersions'
 
 export type ReplyPanelProps = {
   workspaceId: string
@@ -21,9 +29,14 @@ export type ReplyPanelProps = {
   onClose: () => void
   onRevoke: () => void
   onParent: (parent: Message) => void
+  onTargetUnavailable?: () => void
+  onMessageUpdated?: (message: Message) => void
+  onMessageDeleted?: (id: string) => void
+  versions?: MessageVersions
   canPost: boolean
   postingReason: string
   onPostingDenied: () => void
+  currentUserId?: string | null
 }
 
 export function ReplyPanel({
@@ -35,9 +48,14 @@ export function ReplyPanel({
   onClose,
   onRevoke,
   onParent,
+  onTargetUnavailable,
+  onMessageUpdated,
+  onMessageDeleted,
+  versions = noVersions,
   canPost,
   postingReason,
   onPostingDenied,
+  currentUserId,
 }: ReplyPanelProps) {
   const [items, setItems] = useState<Message[]>([])
   const [before, setBefore] = useState<string | null>(null)
@@ -59,10 +77,12 @@ export function ReplyPanel({
   const load = useRef<(older?: string) => Promise<void>>(async () => {})
   const revoke = useRef(onRevoke)
   const parentUpdate = useRef(onParent)
+  const targetGone = useRef(onTargetUnavailable)
   useEffect(() => {
     revoke.current = onRevoke
     parentUpdate.current = onParent
-  }, [onRevoke, onParent])
+    targetGone.current = onTargetUnavailable
+  }, [onRevoke, onParent, onTargetUnavailable])
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
       if (event.key === 'Escape' && !event.defaultPrevented) onClose()
@@ -114,6 +134,15 @@ export function ReplyPanel({
         setError('')
       } catch (reason) {
         if (current.signal.aborted || controller.signal.aborted) return
+        if (
+          targetId &&
+          !older &&
+          reason instanceof MessageRequestError &&
+          reason.status === 404
+        ) {
+          targetGone.current?.()
+          return
+        }
         if (
           reason instanceof MessageRequestError &&
           [401, 403, 404].includes(reason.status)
@@ -221,6 +250,49 @@ export function ReplyPanel({
       if (!signal.aborted) setSending(false)
     }
   }
+  async function change(reply: Message, content?: string) {
+    const signal = lifecycle.current?.signal
+    if (!signal || signal.aborted)
+      throw new Error(changeFailure(null, content ? 'edit' : 'delete'))
+    let failure: unknown
+    try {
+      if (content === undefined) {
+        await deleteMessage(workspaceId, channelId, reply.id, signal)
+        onMessageDeleted?.(reply.id)
+        setItems((current) => current.filter((item) => item.id !== reply.id))
+        // Reload so the parent's reply count comes from the server.
+        void load.current()
+      } else {
+        const update = await editMessage(
+          workspaceId,
+          channelId,
+          reply,
+          content,
+          signal,
+        )
+        onMessageUpdated?.(update)
+        setItems((current) =>
+          current.map((item) => (item.id === update.id ? update : item)),
+        )
+      }
+      return
+    } catch (reason) {
+      failure = reason
+    }
+    if (failure instanceof MessageRequestError && failure.status === 401)
+      revoke.current()
+    throw new Error(
+      changeFailure(failure, content === undefined ? 'delete' : 'edit'),
+    )
+  }
+  const own = (reply: Message) =>
+    Boolean(currentUserId) &&
+    reply.author_id === currentUserId &&
+    !reply.deleted_at
+  const parentDeleted = Boolean(parent.deleted_at)
+  const replies = items
+    .map((item) => applyVersion(item, versions.get(item.id)))
+    .filter((item) => !item.deleted_at)
   return (
     <section
       role="dialog"
@@ -274,15 +346,21 @@ export function ReplyPanel({
         aria-label="Replies"
         className="max-h-80 space-y-3 overflow-y-auto py-4"
       >
-        {items.map((item) => (
+        {replies.map((item) => (
           <MessageItem
             key={item.id}
             message={item}
             selected={targetId === item.id}
+            onEdit={
+              own(item) && canPost
+                ? (content) => change(item, content)
+                : undefined
+            }
+            onDelete={own(item) ? () => change(item) : undefined}
           />
         ))}
       </div>
-      {!loading && items.length === 0 && (
+      {!loading && replies.length === 0 && (
         <p className="py-3 text-sm text-muted">No replies yet.</p>
       )}
       {sent && (
@@ -292,13 +370,17 @@ export function ReplyPanel({
       )}
       <AttachmentPicker
         attachments={attachments}
-        disabled={sending || !canPost}
+        disabled={sending || !canPost || parentDeleted}
         label="Reply files"
       />
       <MessageComposer
         attachments={attachments}
-        canPost={canPost}
-        postingReason={postingReason}
+        canPost={canPost && !parentDeleted}
+        postingReason={
+          parentDeleted
+            ? 'This message was deleted, so it cannot get new replies.'
+            : postingReason
+        }
         kind="Reply"
         draft={draft}
         sending={sending}

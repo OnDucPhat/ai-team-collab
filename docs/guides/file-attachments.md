@@ -104,14 +104,17 @@ a 24h grace period. Never remove another feature namespace or a referenced asset
 
 ## Migration / rollback
 
-`c86e0066c001` follows `f19a77d2c401` (SCRUM-84 tasks), creates RLS-enabled attachment metadata and
-relaxes message content length to allow file-only sends. Recheck the actual head
-at integration. Existing columns and text writes remain valid. Old code ignores
+`c86e0066c001` follows `c5d83e7f1a20` (SCRUM-83 message edit/delete), creates
+RLS-enabled attachment metadata and replaces `ck_messages_content_state`: a live
+message may now have empty text (0 to 5000 characters) for a file-only send, and a
+deleted message must still have empty text. Recheck the actual head at
+integration. Existing columns and text writes remain valid. Old code ignores
 attachment metadata; file-only messages appear empty in the older UI, so files
 will not be usable until the new app is restored. Data/provider objects remain.
 Application rollback keeps this expanded schema; do not automatically downgrade.
-Explicit schema downgrade refuses when existing file-only messages violate the
-old constraint; it must not delete those messages to make downgrade succeed.
+Explicit schema downgrade restores the SCRUM-83 rule (nonblank live text). It
+refuses while file-only messages exist; it must not delete or rewrite those
+messages to make downgrade succeed.
 
 Required before merge/deploy: PostgreSQL 17 migration/metadata tests, old serving
 and retained app reads/writes on expanded schema, proxy upload/download smoke,
