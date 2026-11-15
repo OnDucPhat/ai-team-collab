@@ -17,9 +17,21 @@ class MentionMember(BaseModel):
     display_name: str
 
 
-class SendMessageRequest(BaseModel):
+class EditMessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str = Field(min_length=1, max_length=5000)
+
+    @field_validator("content")
+    @classmethod
+    def valid_content(cls, value: str) -> str:
+        if not value.strip() or any(
+            ord(char) < 32 and char not in "\n\r\t" for char in value
+        ):
+            raise ValueError("Use nonblank text without control characters.")
+        return value
+
+
+class SendMessageRequest(EditMessageRequest):
     client_request_id: UUID
     mentions: list[MessageMention] = Field(default_factory=list, max_length=50)
 
@@ -34,15 +46,6 @@ class SendMessageRequest(BaseModel):
             previous_end = mention.end
         return self
 
-    @field_validator("content")
-    @classmethod
-    def valid_content(cls, value: str) -> str:
-        if not value.strip() or any(
-            ord(char) < 32 and char not in "\n\r\t" for char in value
-        ):
-            raise ValueError("Use nonblank text without control characters.")
-        return value
-
 
 class MessageResponse(BaseModel):
     id: UUID
@@ -53,6 +56,8 @@ class MessageResponse(BaseModel):
     content: str
     mentions: list[MessageMention] = Field(default_factory=list)
     created_at: datetime
+    edited_at: datetime | None
+    deleted_at: datetime | None
     parent_message_id: UUID | None
     reply_count: int
 

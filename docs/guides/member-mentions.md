@@ -59,7 +59,7 @@ other tabs. Authentication/access failures clear retained notification content.
 ## Migration and rollback
 
 Apply `alembic upgrade head` before starting the new backend. Revision
-`b80e0045c001` follows `a79e0044c001`, adding `messages.mentions JSONB NOT NULL
+`b80e0045c001` follows `c5d83e7f1a20`, adding `messages.mentions JSONB NOT NULL`
 DEFAULT '[]'` and the RLS-enabled `mention_notifications` table. Each
 message/recipient pair is unique. Message/user deletion cascades notification
 cleanup. No existing content or contracts are removed.

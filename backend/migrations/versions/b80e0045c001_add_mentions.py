@@ -1,7 +1,7 @@
 """Expand messages with optional mentions and an independent notification inbox.
 
 Revision ID: b80e0045c001
-Revises: f19a77d2c401
+Revises: c5d83e7f1a20
 """
 
 import sqlalchemy as sa
@@ -9,7 +9,7 @@ from alembic import op
 from sqlalchemy.dialects import postgresql
 
 revision = "b80e0045c001"
-down_revision = "f19a77d2c401"
+down_revision = "c5d83e7f1a20"
 branch_labels = None
 depends_on = None
 

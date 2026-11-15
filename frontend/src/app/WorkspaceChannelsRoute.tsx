@@ -1,7 +1,7 @@
 import { useCallback, type ComponentProps } from 'react'
 import { useParams, useSearchParams } from 'react-router'
 import { NotificationsButton } from '@/features/notifications/NotificationsButton'
-import { MessageThread } from '@/features/messages/MessageThread'
+import { ChannelConversation } from './ChannelConversation'
 import { ChannelsPage } from '@/features/channels/ChannelsPage'
 import { ChannelRequestError } from '@/features/channels/channelsApi'
 import { TaskBoard } from '@/features/tasks/TaskBoard'
@@ -26,12 +26,14 @@ function ChannelWorkspaceSwitcher({
   )
 }
 
-function ChannelConversation(props: ComponentProps<typeof MessageThread>) {
+function MentionConversation(
+  props: ComponentProps<typeof ChannelConversation>,
+) {
   const [params, setParams] = useSearchParams()
   const targetId = params.get('message') ?? undefined
   const targetParentId = params.get('thread') ?? undefined
   return (
-    <MessageThread
+    <ChannelConversation
       {...props}
       targetId={targetId}
       targetParentId={targetParentId}
@@ -89,7 +91,7 @@ export function WorkspaceChannelsRoute({
       onToggleCategory={(category) => onToggleCategory(workspaceId, category)}
       loadWorkspace={loadWorkspace}
       Switcher={ChannelWorkspaceSwitcher}
-      Conversation={ChannelConversation}
+      Conversation={MentionConversation}
       Notifications={NotificationsButton}
       Tasks={TaskBoard}
     />
