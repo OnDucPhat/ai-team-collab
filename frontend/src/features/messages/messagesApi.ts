@@ -208,14 +208,17 @@ export async function editMessage(
   content: string,
   signal: AbortSignal,
 ): Promise<Message> {
-  const response = await fetch(messagePath(workspaceId, channelId, message.id), {
-    method: 'PATCH',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ content }),
-    signal,
-    credentials: 'same-origin',
-    cache: 'no-store',
-  })
+  const response = await fetch(
+    messagePath(workspaceId, channelId, message.id),
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content }),
+      signal,
+      credentials: 'same-origin',
+      cache: 'no-store',
+    },
+  )
   if (!response.ok) throw new MessageRequestError(response.status)
   const value: unknown = await response.json()
   if (
