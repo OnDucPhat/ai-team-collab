@@ -25,7 +25,9 @@ def require_messages(session: Session, channel_id: UUID, message_ids: list[UUID]
     found = set(
         session.scalars(
             select(Message.id).where(
-                Message.channel_id == channel_id, Message.id.in_(message_ids)
+                Message.channel_id == channel_id,
+                Message.id.in_(message_ids),
+                Message.deleted_at.is_(None),
             )
         )
     )

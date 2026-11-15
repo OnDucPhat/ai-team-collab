@@ -8,6 +8,8 @@ export type Message = {
   parent_message_id?: string | null
   reply_count?: number
   created_at: string
+  edited_at?: string | null
+  deleted_at?: string | null
   highlights?: [number, number][]
 }
 export type MessagePage = {
@@ -35,6 +37,12 @@ export function isMessage(value: unknown): value is Message {
       'created_at',
     ].every((key) => typeof item[key] === 'string') &&
     Number.isFinite(Date.parse(String(item.created_at))) &&
+    [item.edited_at, item.deleted_at].every(
+      (value) =>
+        value === undefined ||
+        value === null ||
+        (typeof value === 'string' && Number.isFinite(Date.parse(value))),
+    ) &&
     (item.author_role === undefined ||
       item.author_role === null ||
       ['owner', 'admin', 'member'].includes(String(item.author_role))) &&
@@ -137,6 +145,54 @@ export async function sendMessage(
   )
     throw new Error('Invalid message response')
   return value
+}
+
+function messagePath(workspaceId: string, channelId: string, id: string) {
+  return `/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(id)}`
+}
+
+export async function editMessage(
+  workspaceId: string,
+  channelId: string,
+  message: Message,
+  content: string,
+  signal: AbortSignal,
+): Promise<Message> {
+  const response = await fetch(
+    messagePath(workspaceId, channelId, message.id),
+    {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content }),
+      signal,
+      credentials: 'same-origin',
+      cache: 'no-store',
+    },
+  )
+  if (!response.ok) throw new MessageRequestError(response.status)
+  const value: unknown = await response.json()
+  if (
+    !isMessage(value) ||
+    value.id !== message.id ||
+    value.channel_id !== channelId
+  )
+    throw new Error('Invalid message response')
+  return value
+}
+
+export async function deleteMessage(
+  workspaceId: string,
+  channelId: string,
+  messageId: string,
+  signal: AbortSignal,
+): Promise<void> {
+  const response = await fetch(messagePath(workspaceId, channelId, messageId), {
+    method: 'DELETE',
+    signal,
+    credentials: 'same-origin',
+    cache: 'no-store',
+  })
+  if (!response.ok) throw new MessageRequestError(response.status)
 }
 
 export async function findMessages(

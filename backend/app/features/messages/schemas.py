@@ -5,10 +5,9 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
 
-class SendMessageRequest(BaseModel):
+class EditMessageRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     content: str = Field(min_length=1, max_length=5000)
-    client_request_id: UUID
 
     @field_validator("content")
     @classmethod
@@ -20,6 +19,10 @@ class SendMessageRequest(BaseModel):
         return value
 
 
+class SendMessageRequest(EditMessageRequest):
+    client_request_id: UUID
+
+
 class MessageResponse(BaseModel):
     id: UUID
     channel_id: UUID
@@ -28,6 +31,8 @@ class MessageResponse(BaseModel):
     author_role: Literal["owner", "admin", "member"] | None
     content: str
     created_at: datetime
+    edited_at: datetime | None
+    deleted_at: datetime | None
     parent_message_id: UUID | None
     reply_count: int
 

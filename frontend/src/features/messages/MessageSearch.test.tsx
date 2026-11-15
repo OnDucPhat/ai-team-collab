@@ -115,6 +115,44 @@ it('clears results and revokes the conversation after access loss', async () => 
   await waitFor(() => expect(revoke).toHaveBeenCalledOnce())
 })
 
+it('searches again from the top when a deleted cursor is no longer found', async () => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      new Response(JSON.stringify({ items: [message], next_before: 'old' })),
+    )
+    .mockResolvedValueOnce(new Response('', { status: 404 }))
+    .mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          items: [{ ...message, id: 'new', content: 'Launch again' }],
+          next_before: null,
+        }),
+      ),
+    )
+  vi.stubGlobal('fetch', fetcher)
+  const revoke = vi.fn()
+  render(
+    <MessageSearch
+      workspaceId="w"
+      channelId="c"
+      onOpen={vi.fn()}
+      onRevoke={revoke}
+    />,
+  )
+  fireEvent.change(screen.getByRole('searchbox'), {
+    target: { value: 'Launch' },
+  })
+  fireEvent.click(screen.getByRole('button', { name: 'Search messages' }))
+  expect(await screen.findByText('Launch plan')).toBeVisible()
+  fireEvent.click(screen.getByRole('button', { name: 'More matches' }))
+  expect(await screen.findByText('Launch again')).toBeVisible()
+  expect(fetcher.mock.calls[1][0]).toContain('before=old')
+  expect(fetcher.mock.calls[2][0]).not.toContain('before=')
+  expect(screen.queryByText('Launch plan')).not.toBeInTheDocument()
+  expect(revoke).not.toHaveBeenCalled()
+})
+
 it('includes author and date filters and renders highlight marks', async () => {
   const match = { ...message, content: 'Launch plan', highlights: [[0, 6]] }
   const fetcher = vi
