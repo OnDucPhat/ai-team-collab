@@ -57,16 +57,18 @@ export function isMessage(value: unknown): value is Message {
       (Number.isInteger(item.reply_count) && Number(item.reply_count) >= 0)) &&
     (item.mentions === undefined ||
       (Array.isArray(item.mentions) &&
-        item.mentions.every(
-          (mention) =>
-            mention &&
-            typeof mention.user_id === 'string' &&
-            Number.isInteger(mention.start) &&
-            Number.isInteger(mention.end) &&
-            mention.start >= 0 &&
-            mention.end > mention.start &&
-            mention.end <= [...String(item.content)].length,
-        ))) &&
+        (item.mentions.length === 0 ||
+          item.mentions.every(
+            (mention) =>
+              mention &&
+              typeof mention.user_id === 'string' &&
+              Number.isInteger(mention.start) &&
+              Number.isInteger(mention.end) &&
+              mention.start >= 0 &&
+              mention.end > mention.start &&
+              (item.deleted_at ||
+                mention.end <= [...String(item.content)].length),
+          )))) &&
     (item.highlights === undefined ||
       (Array.isArray(item.highlights) &&
         item.highlights.every(

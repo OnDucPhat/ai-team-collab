@@ -19,7 +19,13 @@ from app.features.workspaces.authorization import require_workspace_role
 
 def inbox_query(workspace_id: UUID, user_id: UUID):
     return (
-        select(MentionNotification, Message, User.display_name, Channel.name)
+        select(
+            MentionNotification,
+            Message,
+            User.display_name,
+            Channel.name,
+            Channel.conversation_type,
+        )
         .join(Message, Message.id == MentionNotification.message_id)
         .join(Channel, Channel.id == Message.channel_id)
         .join(User, User.id == Message.author_id)
@@ -33,17 +39,19 @@ def inbox_query(workspace_id: UUID, user_id: UUID):
             MentionNotification.recipient_id == user_id,
             Channel.workspace_id == workspace_id,
             Channel.archived_at.is_(None),
+            Message.deleted_at.is_(None),
         )
     )
 
 
 def response(row) -> MentionNotificationResponse:
-    notification, message, author_name, channel_name = row
+    notification, message, author_name, channel_name, conversation_type = row
     return MentionNotificationResponse(
         id=notification.id,
         message_id=message.id,
         channel_id=message.channel_id,
         channel_name=channel_name,
+        conversation_type=conversation_type,
         parent_message_id=message.parent_message_id,
         author_name=author_name,
         content=message.content,

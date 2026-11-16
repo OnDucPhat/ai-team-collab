@@ -3,6 +3,7 @@ export type MentionNotification = {
   message_id: string
   channel_id: string
   channel_name: string
+  conversation_type?: 'direct' | 'group' | null
   parent_message_id: string | null
   author_name: string
   content: string
@@ -36,6 +37,10 @@ function isNotification(value: unknown): value is MentionNotification {
     Number.isFinite(Date.parse(String(item.created_at))) &&
     (item.parent_message_id === null ||
       typeof item.parent_message_id === 'string') &&
+    (item.conversation_type === undefined ||
+      item.conversation_type === null ||
+      item.conversation_type === 'direct' ||
+      item.conversation_type === 'group') &&
     (item.read_at === null ||
       (typeof item.read_at === 'string' &&
         Number.isFinite(Date.parse(item.read_at))))

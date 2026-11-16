@@ -64,6 +64,34 @@ it('shows unread mentions, links to the exact message, and marks them read expli
   ).toBe(true)
 })
 
+it('opens a direct-message mention on the conversations route', async () => {
+  const user = userEvent.setup()
+  fetchMock.mockResolvedValue(
+    Response.json({
+      items: [
+        { ...item, conversation_type: 'direct', parent_message_id: null },
+      ],
+      next_before: null,
+      unread_count: 1,
+    }),
+  )
+  render(
+    <MemoryRouter>
+      <NotificationsButton workspaceId="w1" onUnauthorized={vi.fn()} />
+    </MemoryRouter>,
+  )
+  await user.click(
+    await screen.findByRole('button', { name: 'Notifications (1 unread)' }),
+  )
+  expect(
+    screen.getByText('Alice mentioned you in a direct message'),
+  ).toBeVisible()
+  expect(screen.getByRole('link', { name: 'Open message' })).toHaveAttribute(
+    'href',
+    '/app/workspaces/w1/messages/c1?message=m1',
+  )
+})
+
 it('refreshes on reconnect and live invalidation and clears private content on access loss', async () => {
   const unauthorized = vi.fn()
   const user = userEvent.setup()

@@ -4,6 +4,7 @@ import userEvent from '@testing-library/user-event'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MessageComposer } from './MessageComposer'
 import { MessageItem } from './MessageItem'
+import { isMessage } from './messagesApi'
 
 afterEach(() => vi.unstubAllGlobals())
 
@@ -110,6 +111,64 @@ it('supports escape, empty results and candidate errors without submitting', asy
     expect(screen.queryByRole('listbox')).not.toBeInTheDocument(),
   )
   expect(send).not.toHaveBeenCalled()
+})
+
+it('does not highlight @text after mention ranges are dropped on edit', () => {
+  render(
+    <MessageItem
+      message={{
+        id: 'm',
+        channel_id: 'c',
+        author_id: 'a',
+        author_name: 'Alice',
+        content: 'Hey @Carol',
+        created_at: '2026-11-05T00:00:00Z',
+        mentions: [],
+      }}
+    />,
+  )
+  expect(screen.getByText('Hey @Carol')).toBeVisible()
+  expect(
+    screen.queryByText('@Carol', { exact: false }),
+  ).not.toHaveAccessibleDescription('Mentioned member')
+})
+
+it('accepts a deleted message even when leftover mention ranges outrun empty content', () => {
+  expect(
+    isMessage({
+      id: 'm',
+      channel_id: 'c',
+      author_id: 'a',
+      author_name: 'Alice',
+      content: '',
+      created_at: '2026-11-05T00:00:00Z',
+      deleted_at: '2026-11-15T00:00:00Z',
+      mentions: [{ user_id: 'carol', start: 0, end: 6 }],
+    }),
+  ).toBe(true)
+  expect(
+    isMessage({
+      id: 'm',
+      channel_id: 'c',
+      author_id: 'a',
+      author_name: 'Alice',
+      content: '',
+      created_at: '2026-11-05T00:00:00Z',
+      deleted_at: '2026-11-15T00:00:00Z',
+      mentions: [],
+    }),
+  ).toBe(true)
+  expect(
+    isMessage({
+      id: 'm',
+      channel_id: 'c',
+      author_id: 'a',
+      author_name: 'Alice',
+      content: 'Hi',
+      created_at: '2026-11-05T00:00:00Z',
+      mentions: [{ user_id: 'carol', start: 0, end: 6 }],
+    }),
+  ).toBe(false)
 })
 
 it('renders a mention as readable text after a non-BMP character', () => {

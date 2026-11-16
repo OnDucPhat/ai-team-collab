@@ -315,3 +315,64 @@ def test_mentions_expand_without_breaking_legacy_message_writes(channel_client):
             )
             == 2
         )
+
+
+@requires_database
+def test_deleting_a_mentioned_message_clears_the_inbox(channel_client):
+    client, app, ids, workspace = channel_client
+    channel = make_channel(client, workspace)
+    join(client, workspace, channel["id"], ids["carol"])
+    endpoint = path(workspace, channel["id"])
+    inbox = f"/workspaces/{workspace}/notifications"
+    sent = client.post(endpoint, json=mention_body(ids["carol"]), headers=ORIGIN)
+    assert sent.status_code == 201
+    act_as(app, ids["carol"])
+    assert client.get(inbox).json()["unread_count"] == 1
+    act_as(app, ids["alice"])
+    assert (
+        client.delete(f"{endpoint}/{sent.json()['id']}", headers=ORIGIN).status_code
+        == 204
+    )
+    act_as(app, ids["carol"])
+    assert client.get(inbox).json() == {
+        "items": [],
+        "next_before": None,
+        "unread_count": 0,
+    }
+    with get_engine().connect() as connection:
+        assert (
+            connection.scalar(text("SELECT count(*) FROM mention_notifications")) == 0
+        )
+        assert connection.scalar(text("SELECT mentions FROM messages")) == []
+        assert connection.scalar(text("SELECT content FROM messages")) == ""
+
+
+@requires_database
+def test_edit_drops_stale_mention_ranges_without_new_notifications(channel_client):
+    client, app, ids, workspace = channel_client
+    channel = make_channel(client, workspace)
+    join(client, workspace, channel["id"], ids["carol"])
+    endpoint = path(workspace, channel["id"])
+    inbox = f"/workspaces/{workspace}/notifications"
+    body = mention_body(ids["carol"])
+    sent = client.post(endpoint, json=body, headers=ORIGIN).json()
+    kept = client.patch(
+        f"{endpoint}/{sent['id']}", json={"content": "Hi @Carol!"}, headers=ORIGIN
+    )
+    assert kept.status_code == 200
+    assert kept.json()["mentions"] == body["mentions"]
+    stale = client.patch(
+        f"{endpoint}/{sent['id']}", json={"content": "Hello Carol"}, headers=ORIGIN
+    )
+    assert stale.status_code == 200
+    assert stale.json()["mentions"] == []
+    assert stale.json()["content"] == "Hello Carol"
+    act_as(app, ids["carol"])
+    page = client.get(inbox).json()
+    assert page["unread_count"] == 1
+    assert page["items"][0]["content"] == "Hello Carol"
+    assert page["items"][0]["conversation_type"] is None
+    with get_engine().connect() as connection:
+        assert (
+            connection.scalar(text("SELECT count(*) FROM mention_notifications")) == 1
+        )

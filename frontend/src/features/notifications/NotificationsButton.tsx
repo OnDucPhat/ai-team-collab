@@ -188,7 +188,12 @@ export function NotificationsButton({
                 className="rounded-lg border border-line p-3 text-sm wrap-anywhere"
               >
                 <p className="font-semibold">
-                  {item.author_name} mentioned you in #{item.channel_name}
+                  {item.author_name} mentioned you in{' '}
+                  {item.conversation_type === 'direct'
+                    ? 'a direct message'
+                    : item.conversation_type === 'group'
+                      ? 'a group message'
+                      : `#${item.channel_name}`}
                 </p>
                 {!item.read_at && (
                   <p className="mt-1 font-semibold text-accent-text">Unread</p>
@@ -202,7 +207,7 @@ export function NotificationsButton({
                 </time>
                 <div className="mt-2 flex flex-wrap items-center gap-x-4">
                   <Link
-                    to={`/app/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(item.channel_id)}?message=${encodeURIComponent(item.message_id)}${item.parent_message_id ? `&thread=${encodeURIComponent(item.parent_message_id)}` : ''}`}
+                    to={`/app/workspaces/${encodeURIComponent(workspaceId)}/${item.conversation_type ? 'messages' : 'channels'}/${encodeURIComponent(item.channel_id)}?message=${encodeURIComponent(item.message_id)}${item.parent_message_id ? `&thread=${encodeURIComponent(item.parent_message_id)}` : ''}`}
                     onClick={() => setOpen(false)}
                     className="min-h-11 content-center font-semibold text-accent-text"
                   >

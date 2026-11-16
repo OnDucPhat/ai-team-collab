@@ -33,17 +33,22 @@ All endpoints use the existing session cookie, backend authorization and
   of one member in a message produce one notification.
 - `GET /workspaces/{w}/notifications?before={id}&limit=20` returns
   `{items, next_before, unread_count}`. Limit is 1–50. Items contain `id`,
-  `message_id`, `channel_id`, `channel_name`, `parent_message_id`, `author_name`,
-  `content`, `created_at`, and nullable `read_at`. Newest items come first; the
-  count covers all currently accessible unread items in that workspace.
+  `message_id`, `channel_id`, `channel_name`, nullable `conversation_type`
+  (`direct` or `group`), `parent_message_id`, `author_name`, `content`,
+  `created_at`, and nullable `read_at`. Newest items come first; the count
+  covers all currently accessible unread items in that workspace. Deleted
+  messages are excluded. Conversation mentions open `/messages/{id}`; channel
+  mentions open `/channels/{id}`. Editing a message never creates notifications
+  and drops mention ranges that no longer equal `@display_name`.
 - `PUT /workspaces/{w}/notifications/{id}/read` returns the updated item. It is
   idempotent and preserves the first read timestamp. Other users' IDs and items
   whose channel access was lost return 404.
 
 Both inbox listing and read updates check current workspace and channel
-membership. Archived channels are excluded. Workspace owners/admins do not
-bypass private membership. Notifications are persisted in the same transaction
-as the message; there are no email or browser push deliveries in this change.
+membership. Archived channels and soft-deleted messages are excluded. Workspace
+owners/admins do not bypass private membership. Notifications are persisted in
+the same transaction as the message; there are no email or browser push
+deliveries in this change.
 
 ## Live delivery and recovery
 
@@ -61,8 +66,10 @@ other tabs. Authentication/access failures clear retained notification content.
 Apply `alembic upgrade head` before starting the new backend. Revision
 `b80e0045c001` follows `c5d83e7f1a20`, adding `messages.mentions JSONB NOT NULL`
 DEFAULT '[]'` and the RLS-enabled `mention_notifications` table. Each
-message/recipient pair is unique. Message/user deletion cascades notification
-cleanup. No existing content or contracts are removed.
+message/recipient pair is unique. Soft-deleting a message clears its mentions
+and mention notifications in the same transaction; the message row stays so
+replies keep their thread. User deletion still cascades notification rows.
+No existing content or contracts are removed.
 
 The preceding app can still read plain `content` and insert messages without
 `mentions` after expansion; the server default fills `[]`. Legacy updates do not

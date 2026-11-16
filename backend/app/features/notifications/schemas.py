@@ -9,6 +9,7 @@ class MentionNotificationResponse(BaseModel):
     message_id: UUID
     channel_id: UUID
     channel_name: str
+    conversation_type: str | None
     parent_message_id: UUID | None
     author_name: str
     content: str

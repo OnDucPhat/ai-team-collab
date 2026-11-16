@@ -7,7 +7,7 @@ from sqlalchemy.orm import Session, aliased
 
 from app.features.auth.models import User
 from app.features.channels.service import can_manage, require_channel, transaction
-from app.features.messages.mentions_service import validate_mentions
+from app.features.messages.mentions_service import surviving_mentions, validate_mentions
 from app.features.messages.models import Message
 from app.features.messages.reactions_models import MessageReaction
 from app.features.messages.schemas import (
@@ -439,6 +439,9 @@ def edit_message(
         if changed:
             message.content = body.content
             message.edited_at = datetime.now(UTC)
+            message.mentions = surviving_mentions(
+                session, channel_id, body.content, message.mentions or []
+            )
             session.flush()
         return serialize_messages(session, workspace_id, [message])[0], changed
 
@@ -458,8 +461,14 @@ def delete_message(
         message = require_own_message(session, channel_id, user_id, message_id)
         message.content = ""
         message.deleted_at = datetime.now(UTC)
+        message.mentions = []
         session.execute(
             delete(MessageReaction).where(MessageReaction.message_id == message_id)
+        )
+        session.execute(
+            delete(MentionNotification).where(
+                MentionNotification.message_id == message_id
+            )
         )
         session.flush()
         return message.parent_message_id

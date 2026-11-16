@@ -381,6 +381,7 @@ function MessageConversation({
             target && !older
               ? await findMessages(workspaceId, channelId, current.signal, {
                   target: target.id,
+                  parent: target.parent_message_id ?? undefined,
                 })
               : await listMessages(
                   workspaceId,
@@ -413,10 +414,18 @@ function MessageConversation({
           !current.signal.aborted &&
           !controller.signal.aborted
         ) {
-          const rootId = target.parent_message_id ?? target.id
-          const root = page.items.find((item) => item.id === rootId)
-          if (!root) throw new Error('Missing selected message')
-          if (target.parent_message_id) setParent(root)
+          if (target.parent_message_id) {
+            if (!page.parent || page.parent.id !== target.parent_message_id)
+              throw new Error('Missing selected message')
+            setParent(page.parent)
+            page = {
+              items: [page.parent],
+              next_before: null,
+              parent: page.parent,
+            }
+          } else if (!page.items.some((item) => item.id === target.id)) {
+            throw new Error('Missing selected message')
+          }
         }
         if (current.signal.aborted || controller.signal.aborted) return
         if (older && timeline.current) {

@@ -303,7 +303,9 @@ it('keeps the conversation open when the reply being viewed in context is delete
   await screen.findByText('Hello team')
   fetchMock.mockResolvedValueOnce(page([reply]))
   const results = await searchFor(user, 'Reply')
-  fetchMock.mockResolvedValueOnce(page([hello, parent]))
+  fetchMock.mockResolvedValueOnce(
+    Response.json({ items: [reply], next_before: null, parent }),
+  )
   fetchMock.mockResolvedValueOnce(
     Response.json({ items: [reply], next_before: null, parent }),
   )

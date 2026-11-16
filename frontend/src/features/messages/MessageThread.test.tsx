@@ -121,10 +121,16 @@ it.each([false, true])(
     expect(
       await screen.findByRole('article', { name: 'Selected message' }),
     ).toHaveTextContent(reply ? child.content : root.content)
-    if (reply)
+    const context = fetchMock.mock.calls
+      .map(([url]) => String(url))
+      .find((url) => url.includes('/context'))
+    if (reply) {
+      expect(context).toContain(`/messages/${root.id}/replies/context`)
+      expect(context).toContain(`target=${child.id}`)
       expect(
         screen.getByRole('dialog', { name: 'Thread replies' }),
       ).toBeVisible()
+    } else expect(context).toContain(`/messages/${root.id}/context`)
   },
 )
 beforeEach(() => {
@@ -784,7 +790,8 @@ it.each([false, true])(
     fireEvent(window, new Event('focus'))
     await waitFor(() =>
       expect(
-        fetchMock.mock.calls.filter(([url]) => url.endsWith('/context')).length,
+        fetchMock.mock.calls.filter(([url]) => String(url).includes('/context'))
+          .length,
       ).toBeGreaterThan(1),
     )
     expect(log).toHaveTextContent(result.content)
