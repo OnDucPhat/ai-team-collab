@@ -144,6 +144,38 @@ it.each(['Message', 'Reply'] as const)(
   },
 )
 
+it.each([
+  ['Message', false],
+  ['Message', true],
+  ['Reply', false],
+  ['Reply', true],
+] as const)(
+  'inserts a newline in %s with no active mention (loading=%s)',
+  async (kind, loading) => {
+    const user = userEvent.setup()
+    const send = renderComposer(kind)
+    vi.stubGlobal(
+      'fetch',
+      vi
+        .fn()
+        .mockReturnValue(
+          loading ? new Promise(() => {}) : Promise.resolve(Response.json([])),
+        ),
+    )
+    const input = screen.getByRole('textbox', { name: kind })
+    await user.type(input, '@nobody')
+    await screen.findByText(
+      loading ? 'Loading members…' : 'No matching channel members.',
+    )
+
+    await user.keyboard('{Shift>}{Enter}{/Shift}next line')
+
+    expect(input).toHaveValue('@nobody\nnext line')
+    expect(send).not.toHaveBeenCalled()
+    expect(screen.queryByRole('listbox')).not.toBeInTheDocument()
+  },
+)
+
 it.each(['Message', 'Reply'] as const)(
   'inserts a highlighted %s mention on Enter without sending',
   async (kind) => {
