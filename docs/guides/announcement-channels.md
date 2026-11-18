@@ -102,7 +102,23 @@ metadata without sharing credentials and attach actual compatibility results to
 the PR before its applicable release gate is considered met. See
 [the deployment runbook](vps-deployment.md#activation-and-rollback).
 
-PR #43 currently proposes a separate `0011` migration descending from `0010`.
-Its unpublished revision must follow merged head `a79e0044c001` before integration.
-Keep one Alembic head and adapt only unpublished migrations; do not modify
-deployed revisions or import unmerged application code to resolve this dependency.
+## PR #50 follow-up: integration handoff (2026-11-18)
+
+Develop `be8e933` includes PR #63 (message edit/delete), #62 (mentions), #65
+(attachments) and #70 (independent announcement creation capability). The current
+single Alembic head is `c86e0066c001`, following
+`b80e0045c001` → `c5d83e7f1a20` → `f19a77d2c401` in reverse chronological order.
+SCRUM-85 adds no migration and needs no rechaining. Its independent announcement
+creation capability follow-up was reviewed and merged separately as PR #70.
+
+The Tech Lead's integration order is **#62 → #65 → #67**; #62 and #65 have now
+merged. PR #67 is rebased onto that develop head and preserves their message/UI
+contracts. Future unpublished migrations must descend from the latest merged
+head and pass one-head, round-trip and compatibility checks on disposable
+PostgreSQL; deployed revisions must remain unchanged. ADR 0007 belongs to #65;
+the AI operation decision is ADR 0008. Legacy PR #43 is outside this sequence.
+
+Rollback always restores frontend assets and the backend image from the same
+complete enforcement-capable bundle. Do not mix commits, downgrade the database
+or rewrite deployed revisions. Record current/retained bundle SHAs in the release
+handoff; read VPS metadata when needed without exposing credentials.

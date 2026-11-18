@@ -64,6 +64,14 @@ Read [AGENTS.md](AGENTS.md) before you change the frontend. It lists the fronten
 rules for structure, styling, tests, and Git workflow, for people and for AI coding
 agents.
 
+## AI task suggestions (SCRUM-85)
+
+Channel members can choose **Suggest task** on a message or reply, edit the AI
+draft, and explicitly create a task on the channel board. AI failures leave manual
+entry available. Only the selected message is sent to the backend-configured
+DeepSeek provider. AI is disabled by default; this change adds no migration.
+See [the contract and configuration guide](docs/guides/ai-task-suggestions.md).
+
 ## Emoji reactions (SCRUM-79)
 
 Root messages, replies and search results share live emoji counts and the viewer's

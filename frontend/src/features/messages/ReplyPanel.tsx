@@ -37,6 +37,7 @@ export type ReplyPanelProps = {
   canPost: boolean
   postingReason: string
   onPostingDenied: () => void
+  onSuggestTask?: (messageId: string, trigger: HTMLButtonElement) => void
   currentUserId?: string | null
 }
 
@@ -56,6 +57,7 @@ export function ReplyPanel({
   canPost,
   postingReason,
   onPostingDenied,
+  onSuggestTask,
   currentUserId,
 }: ReplyPanelProps) {
   const [items, setItems] = useState<Message[]>([])
@@ -89,6 +91,11 @@ export function ReplyPanel({
   }, [onRevoke, onParent, onTargetUnavailable])
   useEffect(() => {
     const close = (event: KeyboardEvent) => {
+      if (
+        event.target instanceof Element &&
+        event.target.closest('dialog[open]')
+      )
+        return
       if (event.key === 'Escape' && !event.defaultPrevented) onClose()
     }
     window.addEventListener('keydown', close)
@@ -323,7 +330,7 @@ export function ReplyPanel({
           Close replies
         </button>
       </div>
-      <MessageItem message={parent} />
+      <MessageItem message={parent} onSuggestTask={onSuggestTask} />
       <div className="flex flex-wrap gap-x-4 gap-y-2">
         <button
           type="button"
@@ -362,6 +369,7 @@ export function ReplyPanel({
       >
         {replies.map((item) => (
           <MessageItem
+            onSuggestTask={onSuggestTask}
             key={item.id}
             message={item}
             selected={targetId === item.id}

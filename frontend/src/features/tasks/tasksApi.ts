@@ -25,6 +25,12 @@ const failureMessages: Record<number, string> = {
   422: 'Check the task details and try again.',
 }
 
+export class TaskRequestError extends Error {
+  constructor(public status: number) {
+    super(failureMessages[status] ?? 'Task request failed. Please try again.')
+  }
+}
+
 async function request<T>(
   workspaceId: string,
   channelId: string,
@@ -42,11 +48,7 @@ async function request<T>(
         : init?.headers,
     },
   )
-  if (!response.ok)
-    throw new Error(
-      failureMessages[response.status] ??
-        'Task request failed. Please try again.',
-    )
+  if (!response.ok) throw new TaskRequestError(response.status)
   if (response.status === 204) return undefined as T
   return response.json() as Promise<T>
 }
@@ -63,9 +65,11 @@ export function createTask(
   workspaceId: string,
   channelId: string,
   input: TaskInput,
+  signal?: AbortSignal,
 ) {
   return request<TaskItem>(workspaceId, channelId, '', {
     method: 'POST',
+    signal,
     body: JSON.stringify(input),
   })
 }

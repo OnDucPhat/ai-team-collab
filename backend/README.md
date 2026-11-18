@@ -4,6 +4,16 @@ Member mention request metadata and workspace notification endpoints are documen
 in [the mentions guide](../docs/guides/member-mentions.md). Apply migration
 `b80e0045c001` before starting the updated API.
 
+## AI task suggestions (SCRUM-85)
+
+The authenticated, same-origin suggestion route reads one authorized ordinary
+channel message and returns a title/description draft without persistence.
+It rechecks current session/membership before every provider attempt and before
+returning a result. Creation remains an explicit call to the task CRUD API.
+See [the HTTP/error/configuration guide](../docs/guides/ai-task-suggestions.md)
+and [ADR-0008](../docs/adr/0008-ai-feature-operations.md) for bounded retry,
+single-worker admission and sanitized usage logs. No migration is added.
+
 ## Emoji reactions (SCRUM-79)
 
 Run `alembic upgrade head` to add revision `a79e0044c001` after `4b5e89fafe4a`.

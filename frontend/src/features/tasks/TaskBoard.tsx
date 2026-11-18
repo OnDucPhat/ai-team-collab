@@ -15,9 +15,17 @@ const columns = [
   { id: 'done', label: 'Done' },
 ] as const
 
-type TaskBoardProps = { workspaceId: string; channelId: string }
+type TaskBoardProps = {
+  workspaceId: string
+  channelId: string
+  revision?: number
+}
 
-export function TaskBoard({ workspaceId, channelId }: TaskBoardProps) {
+export function TaskBoard({
+  workspaceId,
+  channelId,
+  revision = 0,
+}: TaskBoardProps) {
   const [tasks, setTasks] = useState<TaskItem[]>([])
   const [title, setTitle] = useState('')
   const [description, setDescription] = useState('')
@@ -34,7 +42,9 @@ export function TaskBoard({ workspaceId, channelId }: TaskBoardProps) {
   useEffect(() => {
     const controller = new AbortController()
     void listTasks(workspaceId, channelId, controller.signal)
-      .then(setTasks)
+      .then((items) => {
+        if (!controller.signal.aborted) setTasks(items)
+      })
       .catch((reason: unknown) => {
         if (!controller.signal.aborted)
           setError(
@@ -42,7 +52,7 @@ export function TaskBoard({ workspaceId, channelId }: TaskBoardProps) {
           )
       })
     return () => controller.abort()
-  }, [workspaceId, channelId])
+  }, [workspaceId, channelId, revision])
 
   async function saveTask(event: React.FormEvent<HTMLFormElement>) {
     event.preventDefault()

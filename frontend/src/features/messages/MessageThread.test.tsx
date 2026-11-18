@@ -143,6 +143,26 @@ afterEach(() => {
   fetchMock.mockReset()
 })
 
+it('keeps the reply panel open when Escape belongs to a modal task dialog', async () => {
+  const user = userEvent.setup()
+  render(<MessageThread workspaceId="w1" channelId="c1" canPost />)
+  await screen.findByText('Hello team')
+  fetchMock.mockResolvedValueOnce(page([]))
+  await user.click(screen.getByRole('button', { name: 'Reply' }))
+  await screen.findByRole('textbox', { name: 'Reply' })
+  const modal = document.createElement('dialog')
+  modal.setAttribute('open', '')
+  const input = document.createElement('input')
+  modal.append(input)
+  document.body.append(modal)
+  try {
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.getByRole('dialog', { name: 'Thread replies' })).toBeVisible()
+  } finally {
+    modal.remove()
+  }
+})
+
 it('keeps announcement history and both composers read-only for a member', async () => {
   const user = userEvent.setup()
   render(

@@ -47,6 +47,9 @@ export type MessageThreadProps = {
   announcement?: boolean
   permissionRevision?: number
   onPostingDenied?: () => void
+  onSuggestTask?: (messageId: string, trigger: HTMLButtonElement) => void
+  onAccessLost?: () => void
+  onMessageDeleted?: (messageId: string) => void
   currentUserId?: string | null
   targetId?: string
   targetParentId?: string
@@ -87,6 +90,9 @@ function MessageConversation({
   announcement = false,
   permissionRevision = 0,
   onPostingDenied,
+  onSuggestTask,
+  onAccessLost,
+  onMessageDeleted,
   currentUserId,
   targetId,
   targetParentId,
@@ -134,6 +140,22 @@ function MessageConversation({
   // open panels are reconciled against it at render, so deletions stay final.
   const [versions, setVersions] = useState<MessageVersions>(() => new Map())
   const versionsRef = useRef(versions)
+  const deletedCallback = useRef(onMessageDeleted)
+  useEffect(() => {
+    deletedCallback.current = onMessageDeleted
+  }, [onMessageDeleted])
+  useEffect(() => {
+    const deleted = new Set([
+      ...[...versions]
+        .filter(([, version]) => version.deleted_at)
+        .map(([id]) => id),
+      ...messages
+        .filter((message) => message.deleted_at)
+        .map((message) => message.id),
+      ...(parent?.deleted_at ? [parent.id] : []),
+    ])
+    for (const id of deleted) deletedCallback.current?.(id)
+  }, [versions, messages, parent])
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
   const [status, setStatus] = useState('Connecting')
@@ -347,6 +369,7 @@ function MessageConversation({
     })
     realtimeClient.current = client
     revoke.current = () => {
+      onAccessLost?.()
       reactions.dispose()
       revoked = true
       typingClear()
@@ -504,6 +527,7 @@ function MessageConversation({
     typingClear,
     clearAttachments,
     reactions,
+    onAccessLost,
     record,
     recordDeletion,
     applyUpdate,
@@ -709,6 +733,7 @@ function MessageConversation({
           </div>
           {!unavailable && (
             <MessageSearch
+              onSuggestTask={onSuggestTask}
               workspaceId={workspaceId}
               channelId={channelId}
               onOpen={(message) => navigate.current(message)}
@@ -785,6 +810,7 @@ function MessageConversation({
           >
             {shown.map((message) => (
               <MessageItem
+                onSuggestTask={onSuggestTask}
                 key={message.id}
                 message={message}
                 selected={selected?.id === message.id}
@@ -803,6 +829,7 @@ function MessageConversation({
           </div>
           {parentView && isShown(parentView) && !unavailable && (
             <ReplyPanel
+              onSuggestTask={onSuggestTask}
               currentUserId={currentUserId}
               canPost={canSend}
               postingReason={postingReason}

@@ -13,6 +13,7 @@ export type MessageSearchProps = {
   onOpen: (message: Message) => void | Promise<void>
   onRevoke: () => void
   members?: { user_id: string; display_name: string }[]
+  onSuggestTask?: (messageId: string, trigger: HTMLButtonElement) => void
   versions?: MessageVersions
 }
 
@@ -22,6 +23,7 @@ export function MessageSearch({
   onOpen,
   onRevoke,
   members,
+  onSuggestTask,
   versions = noVersions,
 }: MessageSearchProps) {
   const [draft, setDraft] = useState('')
@@ -230,7 +232,7 @@ export function MessageSearch({
         >
           {visible.map((item) => (
             <div key={item.id}>
-              <MessageItem message={item} />
+              <MessageItem message={item} onSuggestTask={onSuggestTask} />
               <button
                 type="button"
                 disabled={opening}
