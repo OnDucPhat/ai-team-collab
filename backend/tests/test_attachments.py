@@ -5,7 +5,7 @@ from datetime import UTC, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event, select
+from sqlalchemy import create_engine, event, select, text
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
@@ -40,18 +40,29 @@ def setup(monkeypatch):
             lambda: datetime.now(UTC).strftime("%Y-%m-%d %H:%M:%S.%f"),
         )
 
-    Base.metadata.create_all(
-        engine,
-        tables=[
-            User.__table__,
-            Workspace.__table__,
-            WorkspaceMember.__table__,
-            Channel.__table__,
-            ChannelMember.__table__,
-            Message.__table__,
-            Attachment.__table__,
-        ],
-    )
+    from app.features.notifications.models import MentionNotification
+
+    # SQLite cannot parse Postgres JSONB casts. Restore the real default after
+    # create_all so metadata comparison still matches the migration.
+    mentions = Message.__table__.c.mentions
+    mentions_default = mentions.server_default
+    mentions.server_default = text("'[]'")
+    try:
+        Base.metadata.create_all(
+            engine,
+            tables=[
+                User.__table__,
+                Workspace.__table__,
+                WorkspaceMember.__table__,
+                Channel.__table__,
+                ChannelMember.__table__,
+                Message.__table__,
+                MentionNotification.__table__,
+                Attachment.__table__,
+            ],
+        )
+    finally:
+        mentions.server_default = mentions_default
     user, other, workspace, channel = [uuid.uuid4() for _ in range(4)]
     with Session(engine) as s:
         s.add_all(

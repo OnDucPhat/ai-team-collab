@@ -1,5 +1,9 @@
 # Backend
 
+Member mention request metadata and workspace notification endpoints are documented
+in [the mentions guide](../docs/guides/member-mentions.md). Apply migration
+`b80e0045c001` before starting the updated API.
+
 ## Emoji reactions (SCRUM-79)
 
 Run `alembic upgrade head` to add revision `a79e0044c001` after `4b5e89fafe4a`.
@@ -787,6 +791,6 @@ returns focus. No workspace list is kept in persistent client storage.
 Messages and replies accept optional attachment_ids; a file-only message is valid.
 Uploads and delivery use authenticated Cloudinary storage through the backend,
 using existing server credentials. Files inherit current channel access, not a
-public URL. Apply c86e0066c001 and schedule expired-file cleanup before rollout.
+public URL. Apply c86e0066c001 (after b80e0045c001) and schedule expired-file cleanup before rollout.
 See [the contract, limits, cleanup and rollback guide](../docs/guides/file-attachments.md)
 and [ADR 0007](../docs/adr/0007-private-attachments.md).

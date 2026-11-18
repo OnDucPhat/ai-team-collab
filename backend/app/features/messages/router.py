@@ -9,7 +9,7 @@ from starlette.concurrency import run_in_threadpool
 from app.core.csrf import require_same_origin
 from app.core.identity import get_current_user
 from app.features.channels.router import ChannelRoute, CurrentUser, DatabaseSession
-from app.features.messages import reactions_service, service
+from app.features.messages import mentions_service, reactions_service, service
 from app.features.messages.reactions_schemas import (
     ReactionEmoji,
     ReactionPage,
@@ -19,6 +19,7 @@ from app.features.messages.reactions_schemas import (
 )
 from app.features.messages.schemas import (
     EditMessageRequest,
+    MentionMember,
     MessagePage,
     MessageResponse,
     MessageSearchPage,
@@ -33,6 +34,30 @@ router = APIRouter(
     route_class=ChannelRoute,
     dependencies=[Depends(get_current_user)],
 )
+
+
+@router.get("/mention-members", response_model=list[MentionMember])
+def mention_members(
+    workspace_id: UUID,
+    channel_id: UUID,
+    user: CurrentUser,
+    session: DatabaseSession,
+    q: Annotated[str, Query(max_length=100)] = "",
+):
+    return mentions_service.list_members(session, workspace_id, channel_id, user.id, q)
+
+
+async def notify_mentions(
+    request: Request, workspace_id: UUID, channel_id: UUID, message: MessageResponse
+) -> None:
+    recipients = {m.user_id for m in message.mentions} - {message.author_id}
+    if recipients:
+        try:
+            await request.app.state.realtime.notify_mentions(
+                workspace_id, channel_id, recipients
+            )
+        except Exception:
+            logger.exception("Mention notification failed after commit.")
 
 
 @router.get("/reactions", response_model=ReactionPage)
@@ -152,6 +177,7 @@ async def send_message(
         except Exception:
             # Delivery is best effort; retrying a committed write must not duplicate it.
             logger.exception("Message notification failed after commit.")
+        await notify_mentions(request, workspace_id, channel_id, result)
     return result
 
 
@@ -287,6 +313,7 @@ async def send_reply(
             )
         except Exception:
             logger.exception("Reply notification failed after commit.")
+        await notify_mentions(request, workspace_id, channel_id, result)
     return result
 
 

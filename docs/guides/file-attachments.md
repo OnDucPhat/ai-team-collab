@@ -113,7 +113,7 @@ a 24h grace period. Never remove another feature namespace or a referenced asset
 
 ## Migration / rollback
 
-`c86e0066c001` follows `c5d83e7f1a20` (SCRUM-83 message edit/delete), creates
+`c86e0066c001` follows `b80e0045c001` (SCRUM-85 member mentions), creates
 RLS-enabled attachment metadata and replaces `ck_messages_content_state`: a live
 message may now have empty text (0 to 5000 characters) for a file-only send, and a
 deleted message must still have empty text. Recheck the actual head at

@@ -150,6 +150,62 @@ def test_deleting_a_message_retires_its_files(file_channel):
 
 
 @requires_database
+def test_deleting_a_mentioned_file_message_clears_inbox_and_files(
+    file_channel, attachment_channel_client
+):
+    from test_channels import act_as
+    from test_mentions import join
+
+    client, path, _, _, _ = file_channel
+    _, app, ids, workspace = attachment_channel_client
+    channel_id = path.split("/channels/")[1].split("/messages")[0]
+    join(client, workspace, channel_id, ids["carol"])
+    inbox = f"/workspaces/{workspace}/notifications"
+    file = client.post(
+        path + "/attachments",
+        headers=ORIGIN,
+        files={"file": ("a.pdf", b"%PDF-1.7\n%%EOF")},
+        data={"upload_request_id": str(uuid4())},
+    ).json()
+    sent = client.post(
+        path,
+        json={
+            "content": "Hi @Carol",
+            "client_request_id": str(uuid4()),
+            "attachment_ids": [file["id"]],
+            "mentions": [{"user_id": str(ids["carol"]), "start": 3, "end": 9}],
+        },
+        headers=ORIGIN,
+    )
+    assert sent.status_code == 201, sent.text
+    act_as(app, ids["carol"])
+    assert client.get(inbox).json()["unread_count"] == 1
+    act_as(app, ids["alice"])
+    deleted = client.delete(f"{path}/{sent.json()['id']}", headers=ORIGIN)
+    assert deleted.status_code == 204
+    act_as(app, ids["carol"])
+    assert client.get(inbox).json()["unread_count"] == 0
+    assert client.get(f"{path}/attachments/{file['id']}/download").status_code == 404
+    with Session(get_engine()) as session:
+        assert session.get(Attachment, UUID(file["id"])).state == "deleting"
+    with get_engine().connect() as connection:
+        assert (
+            connection.scalar(
+                text("SELECT count(*) FROM mention_notifications WHERE message_id=:m"),
+                {"m": sent.json()["id"]},
+            )
+            == 0
+        )
+        assert (
+            connection.scalar(
+                text("SELECT mentions FROM messages WHERE id=:m"),
+                {"m": sent.json()["id"]},
+            )
+            == []
+        )
+
+
+@requires_database
 def test_files_of_a_message_deleted_by_the_previous_app_stay_hidden(file_channel):
     from app.features.messages.attachment_cleanup import cleanup
 

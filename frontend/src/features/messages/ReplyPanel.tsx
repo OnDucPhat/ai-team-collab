@@ -13,6 +13,7 @@ import {
   MessageRequestError,
   sendMessage,
   type Message,
+  type MessageMention,
 } from './messagesApi'
 import {
   applyVersion,
@@ -70,9 +71,12 @@ export function ReplyPanel({
   const textarea = useRef<HTMLTextAreaElement>(null)
   const lifecycle = useRef<AbortController | null>(null)
   const request = useRef<AbortController | null>(null)
-  const retry = useRef<{ content: string; id: string; files: string } | null>(
-    null,
-  )
+  const retry = useRef<{
+    content: string
+    id: string
+    files: string
+    mentions: MessageMention[]
+  } | null>(null)
   const pending = useRef(false)
   const load = useRef<(older?: string) => Promise<void>>(async () => {})
   const revoke = useRef(onRevoke)
@@ -182,7 +186,7 @@ export function ReplyPanel({
       element.scrollIntoView?.({ block: 'nearest' })
     }
   }, [items, targetId])
-  async function send() {
+  async function send(mentions: MessageMention[] = []) {
     const signal = lifecycle.current?.signal
     if (
       !signal ||
@@ -196,12 +200,14 @@ export function ReplyPanel({
       return
     const attempt =
       retry.current?.content === draft &&
-      retry.current.files === JSON.stringify(attachments.ids)
+      retry.current.files === JSON.stringify(attachments.ids) &&
+      JSON.stringify(retry.current.mentions) === JSON.stringify(mentions)
         ? retry.current
         : {
             content: draft,
             id: crypto.randomUUID(),
             files: JSON.stringify(attachments.ids),
+            mentions,
           }
     retry.current = attempt
     pending.current = true
@@ -217,6 +223,7 @@ export function ReplyPanel({
         signal,
         parent.id,
         attachments.ids,
+        attempt.mentions,
       )
       if (signal.aborted) return
       setDraft('')
@@ -236,6 +243,13 @@ export function ReplyPanel({
         attempt.files !== '[]'
       ) {
         setError(unavailableFile)
+      } else if (
+        reason instanceof MessageRequestError &&
+        reason.status === 422
+      ) {
+        setError(
+          'Check your text and select mentions again with @. A mentioned member may have changed.',
+        )
       } else if (
         reason instanceof MessageRequestError &&
         [401, 404].includes(reason.status)
@@ -375,6 +389,8 @@ export function ReplyPanel({
       />
       <MessageComposer
         attachments={attachments}
+        workspaceId={workspaceId}
+        channelId={channelId}
         canPost={canPost && !parentDeleted}
         postingReason={
           parentDeleted
@@ -386,7 +402,7 @@ export function ReplyPanel({
         sending={sending}
         inputRef={textarea}
         onDraft={setDraft}
-        onSend={() => void send()}
+        onSend={(mentions) => void send(mentions)}
       />
     </section>
   )

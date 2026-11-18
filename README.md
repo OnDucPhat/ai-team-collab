@@ -75,6 +75,14 @@ idempotent desired states and safe retry after an uncertain response. Migration
 it. The production smoke now checks reactions through Caddy as well as WebSocket
 reconnect and revocation. See [the API, recovery and rollback guide](docs/guides/emoji-reactions.md).
 
+## Member mentions and notifications
+
+Type `@` in a channel message or reply and select a member to notify them.
+Workspace **Notifications** shows unread mentions, explicit mark-as-read controls,
+and links to the exact message or reply. Migration `b80e0045c001` adds optional
+message annotations and the backend-only inbox; rollback retains both. See the
+[API, live-delivery and migration guide](docs/guides/member-mentions.md).
+
 ## Direct messages (SCRUM-87)
 
 Members can open **Direct messages** from the channels page to talk privately with

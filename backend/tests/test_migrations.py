@@ -41,7 +41,8 @@ def insert_user(connection, email: str) -> None:
 def test_categories_follow_the_merged_topic_migration_with_one_head():
     scripts = ScriptDirectory.from_config(alembic_config())
     assert scripts.get_heads() == ["c86e0066c001"]
-    assert scripts.get_revision("c86e0066c001").down_revision == "c5d83e7f1a20"
+    assert scripts.get_revision("c86e0066c001").down_revision == "b80e0045c001"
+    assert scripts.get_revision("b80e0045c001").down_revision == "c5d83e7f1a20"
     assert scripts.get_revision("c5d83e7f1a20").down_revision == "f19a77d2c401"
     assert scripts.get_revision("f19a77d2c401").down_revision == "e87d0001c001"
     assert scripts.get_revision("e87d0001c001").down_revision == "b79e0055c001"
@@ -662,9 +663,9 @@ def test_attachment_migration_allows_file_only_messages_and_keeps_deletions_empt
         "VALUES (:id,:c,:u,gen_random_uuid(),:content)"
     )
     try:
-        # Serving develop after #63 is c5d83e7f1a20; it writes nonblank live text
+        # Serving develop after #62 is b80e0045c001; it writes nonblank live text
         # and erases text on delete.
-        command.upgrade(config, "c5d83e7f1a20")
+        command.upgrade(config, "b80e0045c001")
         with engine.begin() as connection:
             connection.execute(
                 text(
@@ -709,6 +710,9 @@ def test_attachment_migration_allows_file_only_messages_and_keeps_deletions_empt
         command.downgrade(config, "c5d83e7f1a20")
         with pytest.raises(IntegrityError), engine.begin() as connection:
             connection.execute(insert, {**ids, "id": ids["f"], "content": " "})
+        command.upgrade(config, "head")
+        command.downgrade(config, "c5d83e7f1a20")
+        command.upgrade(config, "head")
     finally:
         engine.dispose()
         command.downgrade(config, "base")

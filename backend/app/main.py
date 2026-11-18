@@ -24,6 +24,7 @@ from app.features.health.router import router as health_router
 from app.features.messages.attachment_router import router as attachments_router
 from app.features.messages.reactions_limits import ReactionLimiter
 from app.features.messages.router import router as messages_router
+from app.features.notifications.router import router as notifications_router
 from app.features.profile.router import router as profile_router
 from app.features.realtime.router import router as realtime_router
 from app.features.tasks.router import router as tasks_router
@@ -65,6 +66,7 @@ def create_app(*, channel_access: ChannelAccess = can_access_channel) -> FastAPI
     application.include_router(channels_router)
     application.include_router(attachments_router)
     application.include_router(messages_router)
+    application.include_router(notifications_router)
     application.include_router(conversations_router)
     application.include_router(tasks_router)
     return application

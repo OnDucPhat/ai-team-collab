@@ -15,7 +15,7 @@ def test_attachment_migration_uses_existing_constraint_name(monkeypatch):
     )
     output = io.StringIO()
     config.output_buffer = output
-    command.upgrade(config, "c5d83e7f1a20:c86e0066c001", sql=True)
+    command.upgrade(config, "b80e0045c001:c86e0066c001", sql=True)
     sql = output.getvalue()
     assert "DROP CONSTRAINT ck_messages_content_state;" in sql
     assert "ADD CONSTRAINT ck_messages_content_state CHECK" in sql
@@ -35,7 +35,7 @@ def test_attachment_downgrade_uses_existing_constraint_name(monkeypatch):
     )
     output = io.StringIO()
     config.output_buffer = output
-    command.downgrade(config, "c86e0066c001:c5d83e7f1a20", sql=True)
+    command.downgrade(config, "c86e0066c001:b80e0045c001", sql=True)
     sql = output.getvalue()
     assert "DROP CONSTRAINT ck_messages_content_state;" in sql
     assert "length(trim(content)) BETWEEN 1 AND 5000" in sql

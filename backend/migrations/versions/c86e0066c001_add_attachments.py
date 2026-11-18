@@ -1,16 +1,20 @@
-"""Private message attachment metadata and durable provider cleanup references."""
+"""Private message attachment metadata and durable provider cleanup references.
+
+Revision ID: c86e0066c001
+Revises: b80e0045c001
+"""
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "c86e0066c001"
-down_revision = "c5d83e7f1a20"
+down_revision = "b80e0045c001"
 branch_labels = None
 depends_on = None
 
 DELETED = "deleted_at IS NOT NULL AND content = ''"
-# c5d83e7f1a20 required nonblank live text. A live message may now carry files
-# only; a deleted message still keeps only an empty row.
+# b80e0045c001 kept the #63 nonblank live-text rule. A live message may now
+# carry files only; a deleted message still keeps only an empty row.
 STATE = f"(deleted_at IS NULL AND length(content) BETWEEN 0 AND 5000) OR ({DELETED})"
 PREVIOUS = (
     f"(deleted_at IS NULL AND length(trim(content)) BETWEEN 1 AND 5000) OR ({DELETED})"
