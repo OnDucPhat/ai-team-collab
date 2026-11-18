@@ -53,6 +53,11 @@ export type ChannelsPageProps = {
     workspace: { id: string; name: string }
     onUnauthorized: () => void
   }>
+  Notifications?: ComponentType<{
+    workspaceId: string
+    onUnauthorized: () => void
+    revision: number
+  }>
 }
 type LoadState = 'loading' | 'ready' | 'error' | 'unauthorized' | 'unavailable'
 type DialogState = {
@@ -69,10 +74,12 @@ export function ChannelsPage({
   loadWorkspace,
   Switcher,
   Conversation,
+  Notifications,
   Tasks,
 }: ChannelsPageProps) {
   const navigate = useNavigate()
   const [workspace, setWorkspace] = useState<ChannelWorkspace | null>(null)
+  const [notificationRevision, setNotificationRevision] = useState(0)
   const [channels, setChannels] = useState<Channel[]>([])
   const [state, setState] = useState<LoadState>('loading')
   const [notice, setNotice] = useState('')
@@ -275,9 +282,17 @@ export function ChannelsPage({
         if (value === 'closed' && !controller.signal.aborted) void refresh()
       },
       onReady: () => {
+        setNotificationRevision((value) => value + 1)
         if (!submitting.current) void refresh()
       },
       onEvent: (event) => {
+        if (
+          ['notification.changed', 'channel.list_changed'].includes(
+            event.type,
+          ) &&
+          event.payload.workspace_id === workspaceId
+        )
+          setNotificationRevision((value) => value + 1)
         if (
           event.type === 'conversation.activity' &&
           event.payload.workspace_id === workspaceId &&
@@ -512,6 +527,13 @@ export function ChannelsPage({
             <Switcher workspace={workspace} onUnauthorized={unauthorized} />
           )}
           <div className="flex flex-wrap gap-5 text-sm font-semibold text-accent-text">
+            {workspace && Notifications && (
+              <Notifications
+                workspaceId={workspaceId}
+                onUnauthorized={unauthorized}
+                revision={notificationRevision}
+              />
+            )}
             {workspace && (
               <Link
                 to={`/app/workspaces/${encodeURIComponent(workspaceId)}/members`}

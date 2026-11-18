@@ -7,6 +7,7 @@ from sqlalchemy.orm import Session, aliased
 
 from app.features.auth.models import User
 from app.features.channels.service import can_manage, require_channel, transaction
+from app.features.messages.mentions_service import surviving_mentions, validate_mentions
 from app.features.messages.models import Message
 from app.features.messages.reactions_models import MessageReaction
 from app.features.messages.schemas import (
@@ -18,6 +19,7 @@ from app.features.messages.schemas import (
     ReplyPage,
     SendMessageRequest,
 )
+from app.features.notifications.models import MentionNotification
 from app.features.workspaces.models import WorkspaceMember
 
 LIVE = Message.deleted_at.is_(None)
@@ -57,6 +59,7 @@ def response(
         author_name=author_name,
         author_role=author_role,
         content=message.content,
+        mentions=message.mentions,
         created_at=message.created_at,
         edited_at=message.edited_at,
         deleted_at=message.deleted_at,
@@ -97,18 +100,27 @@ def send_message(
         if message is not None and (
             message.content != body.content
             or message.parent_message_id != parent_message_id
+            or message.mentions != [m.model_dump(mode="json") for m in body.mentions]
         ):
             raise HTTPException(409, "This request already sent different text.")
         if message is None:
+            validate_mentions(session, channel_id, body)
             message = Message(
                 channel_id=channel_id,
                 author_id=user_id,
                 client_request_id=body.client_request_id,
                 content=body.content,
+                mentions=[m.model_dump(mode="json") for m in body.mentions],
                 parent_message_id=parent_message_id,
             )
             session.add(message)
             session.flush()
+            session.add_all(
+                [
+                    MentionNotification(message_id=message.id, recipient_id=recipient)
+                    for recipient in {m.user_id for m in body.mentions} - {user_id}
+                ]
+            )
         name = session.scalar(select(User.display_name).where(User.id == user_id))
         count = session.scalar(reply_count(message.id))
         return response(
@@ -427,6 +439,9 @@ def edit_message(
         if changed:
             message.content = body.content
             message.edited_at = datetime.now(UTC)
+            message.mentions = surviving_mentions(
+                session, channel_id, body.content, message.mentions or []
+            )
             session.flush()
         return serialize_messages(session, workspace_id, [message])[0], changed
 
@@ -446,8 +461,14 @@ def delete_message(
         message = require_own_message(session, channel_id, user_id, message_id)
         message.content = ""
         message.deleted_at = datetime.now(UTC)
+        message.mentions = []
         session.execute(
             delete(MessageReaction).where(MessageReaction.message_id == message_id)
+        )
+        session.execute(
+            delete(MentionNotification).where(
+                MentionNotification.message_id == message_id
+            )
         )
         session.flush()
         return message.parent_message_id

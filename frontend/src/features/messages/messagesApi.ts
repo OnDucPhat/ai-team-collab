@@ -1,3 +1,6 @@
+export type MessageMention = { user_id: string; start: number; end: number }
+export type MentionMember = { id: string; display_name: string }
+
 export type Message = {
   id: string
   channel_id: string
@@ -5,6 +8,7 @@ export type Message = {
   author_name: string
   author_role?: 'owner' | 'admin' | 'member' | null
   content: string
+  mentions?: MessageMention[]
   parent_message_id?: string | null
   reply_count?: number
   created_at: string
@@ -51,6 +55,20 @@ export function isMessage(value: unknown): value is Message {
       typeof item.parent_message_id === 'string') &&
     (item.reply_count === undefined ||
       (Number.isInteger(item.reply_count) && Number(item.reply_count) >= 0)) &&
+    (item.mentions === undefined ||
+      (Array.isArray(item.mentions) &&
+        (item.mentions.length === 0 ||
+          item.mentions.every(
+            (mention) =>
+              mention &&
+              typeof mention.user_id === 'string' &&
+              Number.isInteger(mention.start) &&
+              Number.isInteger(mention.end) &&
+              mention.start >= 0 &&
+              mention.end > mention.start &&
+              (item.deleted_at ||
+                mention.end <= [...String(item.content)].length),
+          )))) &&
     (item.highlights === undefined ||
       (Array.isArray(item.highlights) &&
         item.highlights.every(
@@ -125,6 +143,7 @@ export async function sendMessage(
   requestId: string,
   signal: AbortSignal,
   parentId?: string,
+  mentions: MessageMention[] = [],
 ): Promise<Message> {
   const value = await request(
     workspaceId,
@@ -132,7 +151,11 @@ export async function sendMessage(
     {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ content, client_request_id: requestId }),
+      body: JSON.stringify({
+        content,
+        client_request_id: requestId,
+        ...(mentions.length ? { mentions } : {}),
+      }),
       signal,
     },
     undefined,
@@ -144,6 +167,35 @@ export async function sendMessage(
     (value.parent_message_id ?? null) !== (parentId ?? null)
   )
     throw new Error('Invalid message response')
+  return value
+}
+
+export async function listMentionMembers(
+  workspaceId: string,
+  channelId: string,
+  q: string,
+  signal: AbortSignal,
+): Promise<MentionMember[]> {
+  const result = await fetch(
+    `/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/messages/mention-members?q=${encodeURIComponent(q)}`,
+    {
+      signal,
+      credentials: 'same-origin',
+      cache: 'no-store',
+    },
+  )
+  if (!result.ok) throw new MessageRequestError(result.status)
+  const value: unknown = await result.json()
+  if (
+    !Array.isArray(value) ||
+    !value.every(
+      (item) =>
+        item &&
+        typeof item.id === 'string' &&
+        typeof item.display_name === 'string',
+    )
+  )
+    throw new Error('Invalid mention members')
   return value
 }
 

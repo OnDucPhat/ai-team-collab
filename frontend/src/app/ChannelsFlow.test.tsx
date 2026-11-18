@@ -20,6 +20,7 @@ vi.mock('@/lib/realtime', () => ({
     }
     start() {}
     setChannel() {}
+    setTyping() {}
     stop() {
       sockets.stop()
     }
@@ -90,6 +91,121 @@ function api(
   vi.stubGlobal('fetch', fetch)
   return fetch
 }
+
+it('refreshes notification counts through the existing channel socket', async () => {
+  let unread = 1
+  const fetch = api((path) =>
+    path === '/workspaces/team/notifications'
+      ? reply({ items: [], next_before: null, unread_count: unread })
+      : undefined,
+  )
+  mount()
+  expect(
+    await screen.findByRole(
+      'button',
+      { name: 'Notifications (1 unread)' },
+      { timeout: 3000 },
+    ),
+  ).toBeVisible()
+  unread = 2
+  const channelSocket = sockets.options.find((options) => options.onReady)!
+  act(() =>
+    channelSocket.onEvent?.({
+      type: 'notification.changed',
+      payload: { workspace_id: 'other' },
+    }),
+  )
+  expect(
+    screen.queryByRole('button', { name: 'Notifications (2 unread)' }),
+  ).not.toBeInTheDocument()
+  act(() =>
+    channelSocket.onEvent?.({
+      type: 'notification.changed',
+      payload: { workspace_id: 'team' },
+    }),
+  )
+  expect(
+    await screen.findByRole('button', { name: 'Notifications (2 unread)' }),
+  ).toBeVisible()
+  const calls = fetch.mock.calls.filter(
+    ([path]) => path === '/workspaces/team/notifications',
+  ).length
+  act(() => channelSocket.onReady?.())
+  await waitFor(() =>
+    expect(
+      fetch.mock.calls.filter(
+        ([path]) => path === '/workspaces/team/notifications',
+      ).length,
+    ).toBeGreaterThan(calls),
+  )
+})
+
+it('opens a mentioned message again after returning to latest history', async () => {
+  const user = userEvent.setup()
+  const message = {
+    id: 'old-message',
+    channel_id: 'general',
+    author_id: 'ada',
+    author_name: 'Ada',
+    content: 'Please review this mention',
+    created_at: '2026-11-05T00:00:00Z',
+  }
+  api((path) => {
+    if (path === '/workspaces/team/notifications')
+      return reply({
+        items: [
+          {
+            id: 'n1',
+            message_id: message.id,
+            channel_id: 'general',
+            channel_name: 'General',
+            parent_message_id: null,
+            author_name: 'Ada',
+            content: message.content,
+            created_at: message.created_at,
+            read_at: null,
+          },
+        ],
+        next_before: null,
+        unread_count: 1,
+      })
+    if (path.endsWith('/context'))
+      return reply({ items: [message], next_before: null })
+    if (path.includes('/messages/reactions?'))
+      return reply({ items: [{ message_id: message.id, reactions: [] }] })
+  })
+  mount()
+  const composer = await screen.findByRole('textbox', { name: 'Message' })
+  await user.type(composer, 'Keep this draft')
+  await user.click(
+    await screen.findByRole('button', { name: 'Notifications (1 unread)' }),
+  )
+  await user.click(screen.getByRole('link', { name: 'Open message' }))
+  expect(
+    await screen.findByRole('article', { name: 'Selected message' }),
+  ).toHaveTextContent(message.content)
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
+    'Keep this draft',
+  )
+  await user.click(
+    screen.getByRole('button', { name: 'Back to latest messages' }),
+  )
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('article', { name: 'Selected message' }),
+    ).not.toBeInTheDocument(),
+  )
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
+    'Keep this draft',
+  )
+  await user.click(
+    screen.getByRole('button', { name: 'Notifications (1 unread)' }),
+  )
+  await user.click(screen.getByRole('link', { name: 'Open message' }))
+  expect(
+    await screen.findByRole('article', { name: 'Selected message' }),
+  ).toHaveTextContent(message.content)
+})
 
 it('uses current announcement capabilities and ignores a stale permissive refresh', async () => {
   let canPost = true

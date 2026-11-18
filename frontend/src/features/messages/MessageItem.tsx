@@ -3,7 +3,7 @@ import { cn } from '@/lib/cn'
 import { MessageAuthor } from './MessageAuthor'
 import { MessageEditor } from './MessageEditor'
 import { MessageReactions } from './MessageReactions'
-import type { Message } from './messagesApi'
+import type { Message, MessageMention } from './messagesApi'
 
 export type MessageItemProps = {
   message: Message
@@ -18,29 +18,67 @@ export type MessageItemProps = {
 function renderContent(
   content: string,
   highlights?: [number, number][],
+  mentions: MessageMention[] = [],
 ): ReactNode {
-  const spans = (highlights ?? [])
-    .filter(
-      ([start, end]) => end > start && start >= 0 && end <= content.length,
+  const chars = [...content]
+  if (mentions.length) {
+    const nodes: ReactNode[] = []
+    const segment = (start: number, end: number) =>
+      renderContent(
+        chars.slice(start, end).join(''),
+        (highlights ?? []).flatMap(([from, to]) =>
+          to > start && from < end
+            ? [
+                [Math.max(from, start) - start, Math.min(to, end) - start] as [
+                  number,
+                  number,
+                ],
+              ]
+            : [],
+        ),
+      )
+    let cursor = 0
+    for (const mention of mentions) {
+      if (mention.start < cursor || mention.end > chars.length) continue
+      nodes.push(
+        <span key={`text-${cursor}`}>{segment(cursor, mention.start)}</span>,
+      )
+      nodes.push(
+        <span
+          key={mention.start}
+          aria-description="Mentioned member"
+          className="rounded bg-message-highlight font-semibold text-accent-text"
+        >
+          {segment(mention.start, mention.end)}
+        </span>,
+      )
+      cursor = mention.end
+    }
+    nodes.push(
+      <span key={`text-${cursor}`}>{segment(cursor, chars.length)}</span>,
     )
+    return nodes
+  }
+  const spans = (highlights ?? [])
+    .filter(([start, end]) => end > start && start >= 0 && end <= chars.length)
     .sort((a, b) => a[0] - b[0])
   if (spans.length === 0) return content
   const nodes: ReactNode[] = []
   let cursor = 0
   spans.forEach(([start, end], index) => {
     if (start < cursor) return
-    if (start > cursor) nodes.push(content.slice(cursor, start))
+    if (start > cursor) nodes.push(chars.slice(cursor, start).join(''))
     nodes.push(
       <mark
         key={index}
         className="rounded bg-message-highlight px-0.5 text-ink"
       >
-        {content.slice(start, end)}
+        {chars.slice(start, end).join('')}
       </mark>,
     )
     cursor = end
   })
-  nodes.push(content.slice(cursor))
+  nodes.push(chars.slice(cursor).join(''))
   return nodes
 }
 
@@ -125,7 +163,7 @@ export function MessageItem({
         />
       ) : (
         <p className="mt-2 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap">
-          {renderContent(message.content, message.highlights)}
+          {renderContent(message.content, message.highlights, message.mentions)}
         </p>
       )}
       {mode === 'confirm' && onDelete && !deleted && (
