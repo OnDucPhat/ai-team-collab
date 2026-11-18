@@ -1,6 +1,6 @@
 # AI task suggestions (SCRUM-85)
 
-In an ordinary channel, choose **Suggest task** on a root message, reply or search
+When AI is enabled for your channel, choose **Suggest task** on a text message, reply or search
 result. The dialog discloses that this one message is sent to DeepSeek. Review/edit
 the title and description, then choose **Create task**. The task appears on the
 current channel board with status `todo` and no assignee. Cancel creates nothing.
@@ -18,6 +18,8 @@ Direct/group conversations and deleted messages are excluded. A deleted source
 returns 404 before admission or provider calls; deletion during an operation
 suppresses its result. Deleted placeholders have no Suggest task action, and a
 source deletion closes an open draft and aborts its browser request.
+Messages without text have no suggestion action and return `422 message_text_required`
+before a provider call. A missing message closes the draft and keeps chat visible.
 
 Success is `200`, `Cache-Control: no-store`:
 
@@ -44,7 +46,8 @@ Use existing backend-only settings: `AI_ENABLED=false` by default,
 `AI_TIMEOUT_SECONDS`. Configure real values only on the server. Smoke stays
 single-attempt; its live mode makes a billable synthetic request. CI and suggestion
 regressions use mocks and disposable PostgreSQL, never Supabase. See ADR-0008
-for retry/admission limits and the process-local limiter startup warning.
+for retry/admission limits and the process-local limiter startup warning. The
+provider attempt quota is shared with [channel summaries](channel-summaries.md).
 
 This feature adds no migration or task schema change. Application rollback uses
 a complete matched frontend/backend bundle and leaves the database alone.

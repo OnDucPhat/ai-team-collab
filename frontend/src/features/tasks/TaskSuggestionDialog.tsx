@@ -33,10 +33,10 @@ export function TaskSuggestionDialog({
   const [notice, setNotice] = useState('')
   const lifecycle = useRef<AbortController | null>(null)
   const pending = useRef(false)
-  const revoke = useRef(onRevoke)
+  const actions = useRef({ onClose, onRevoke })
   useEffect(() => {
-    revoke.current = onRevoke
-  }, [onRevoke])
+    actions.current = { onClose, onRevoke }
+  }, [onClose, onRevoke])
   useEffect(() => {
     if (!loading) titleInput.current?.focus()
   }, [loading])
@@ -57,9 +57,16 @@ export function TaskSuggestionDialog({
         if (controller.signal.aborted) return
         if (
           reason instanceof SuggestionRequestError &&
+          reason.sourceUnavailable
+        ) {
+          actions.current.onClose()
+          return
+        }
+        if (
+          reason instanceof SuggestionRequestError &&
           [401, 403, 404].includes(reason.status)
         ) {
-          revoke.current()
+          actions.current.onRevoke()
           return
         }
         setError(
@@ -113,7 +120,7 @@ export function TaskSuggestionDialog({
         reason instanceof TaskRequestError &&
         [401, 403, 404].includes(reason.status)
       )
-        revoke.current()
+        actions.current.onRevoke()
       else
         setError(
           'Could not confirm task creation. Check the task board before submitting again. Your draft is kept here.',

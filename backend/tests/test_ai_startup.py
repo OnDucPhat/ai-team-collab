@@ -16,5 +16,6 @@ def test_startup_warns_that_ai_limits_require_one_worker(caplog, monkeypatch):
     assert len(messages) == 1
     assert "scope=process" in messages[0]
     assert "required_workers=1" in messages[0]
+    assert "quota_unit=provider_attempt" in messages[0]
     assert "pid=" in messages[0]
     assert "synthetic-key-not-for-logs" not in caplog.text

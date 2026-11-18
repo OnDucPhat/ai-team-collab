@@ -41,7 +41,7 @@ from app.features.workspaces.router import router as workspaces_router
 async def lifespan(application: FastAPI) -> AsyncIterator[None]:
     logging.getLogger("uvicorn.error.ai").warning(
         "ai_limiter_startup scope=process pid=%s required_workers=1 "
-        "per_user_per_minute=5 global_per_minute=30 "
+        "quota_unit=provider_attempt per_user_per_minute=5 global_per_minute=30 "
         "global_concurrency=2 per_user_concurrency=1",
         os.getpid(),
     )

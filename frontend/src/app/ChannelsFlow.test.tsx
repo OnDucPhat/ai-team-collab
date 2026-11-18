@@ -72,6 +72,8 @@ it('clears a denied suggestion and lets the user reload canonical conversation a
     created_at: '2026-11-12T00:00:00Z',
   }
   api((path) => {
+    if (path === `${base}/general/ai-capabilities`)
+      return reply({ enabled: true })
     if (path.includes('/messages/reactions?'))
       return reply({ items: [{ message_id: 'source', reactions: [] }] })
     if (path === `${base}/general/tasks`) return reply([])
@@ -127,6 +129,8 @@ it.each(['root', 'reply', 'search'])(
         }
         return reply(tasks)
       }
+      if (path === `${base}/general/ai-capabilities`)
+        return reply({ enabled: true })
       if (path.endsWith('/suggest-task'))
         return reply({
           suggestion: {

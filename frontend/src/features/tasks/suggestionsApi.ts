@@ -4,7 +4,10 @@ export type TaskSuggestion = {
 }
 
 export class SuggestionRequestError extends Error {
-  constructor(public status: number) {
+  constructor(
+    public status: number,
+    public sourceUnavailable = false,
+  ) {
     super(
       status === 429
         ? 'AI is busy. Wait a minute or enter task details manually.'
@@ -25,7 +28,23 @@ export async function suggestTask(
     `/workspaces/${encodeURIComponent(workspaceId)}/channels/${encodeURIComponent(channelId)}/messages/${encodeURIComponent(messageId)}/suggest-task`,
     { method: 'POST', credentials: 'same-origin', cache: 'no-store', signal },
   )
-  if (!response.ok) throw new SuggestionRequestError(response.status)
+  if (!response.ok) {
+    const detail =
+      response.status === 404 || response.status === 422
+        ? (
+            (await response.json().catch(() => null)) as {
+              detail?: string | { code?: string }
+            } | null
+          )?.detail
+        : undefined
+    throw new SuggestionRequestError(
+      response.status,
+      (response.status === 404 && detail === 'Message not found.') ||
+        (response.status === 422 &&
+          typeof detail === 'object' &&
+          detail?.code === 'message_text_required'),
+    )
+  }
   const body = (await response.json()) as TaskSuggestion
   const draft = body.suggestion
   if (draft === null && body.reason === 'no_actionable') return body
