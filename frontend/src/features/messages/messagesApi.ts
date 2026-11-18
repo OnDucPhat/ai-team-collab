@@ -1,7 +1,10 @@
+import { isAttachment, type Attachment } from './attachmentsApi'
+
 export type MessageMention = { user_id: string; start: number; end: number }
 export type MentionMember = { id: string; display_name: string }
 
 export type Message = {
+  attachments?: Attachment[]
   id: string
   channel_id: string
   author_id: string
@@ -41,6 +44,10 @@ export function isMessage(value: unknown): value is Message {
       'created_at',
     ].every((key) => typeof item[key] === 'string') &&
     Number.isFinite(Date.parse(String(item.created_at))) &&
+    (item.attachments === undefined ||
+      (Array.isArray(item.attachments) &&
+        item.attachments.length <= 5 &&
+        item.attachments.every(isAttachment))) &&
     [item.edited_at, item.deleted_at].every(
       (value) =>
         value === undefined ||
@@ -143,6 +150,7 @@ export async function sendMessage(
   requestId: string,
   signal: AbortSignal,
   parentId?: string,
+  attachmentIds: string[] = [],
   mentions: MessageMention[] = [],
 ): Promise<Message> {
   const value = await request(
@@ -154,6 +162,7 @@ export async function sendMessage(
       body: JSON.stringify({
         content,
         client_request_id: requestId,
+        ...(attachmentIds.length ? { attachment_ids: attachmentIds } : {}),
         ...(mentions.length ? { mentions } : {}),
       }),
       signal,

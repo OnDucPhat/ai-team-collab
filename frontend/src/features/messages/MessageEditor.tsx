@@ -3,6 +3,7 @@ import { Button } from '@/components/Button'
 
 export type MessageEditorProps = {
   initial: string
+  allowEmpty?: boolean
   saving: boolean
   onSave: (content: string) => void
   onCancel: () => void
@@ -10,6 +11,7 @@ export type MessageEditorProps = {
 
 export function MessageEditor({
   initial,
+  allowEmpty = false,
   saving,
   onSave,
   onCancel,
@@ -21,7 +23,7 @@ export function MessageEditor({
     element?.focus()
     element?.setSelectionRange(element.value.length, element.value.length)
   }, [])
-  const valid = draft.trim() !== '' && [...draft].length <= 5000
+  const valid = (allowEmpty || draft.trim() !== '') && [...draft].length <= 5000
   function save() {
     if (saving || !valid) return
     if (draft === initial) onCancel()

@@ -1,3 +1,6 @@
+import { AttachmentPicker } from './AttachmentPicker'
+import { unavailableFile } from './attachmentsApi'
+import { useAttachments } from './useAttachments'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { MessageComposer } from './MessageComposer'
 import { MessageItem } from './MessageItem'
@@ -57,6 +60,7 @@ export function ReplyPanel({
 }: ReplyPanelProps) {
   const [items, setItems] = useState<Message[]>([])
   const [before, setBefore] = useState<string | null>(null)
+  const attachments = useAttachments(workspaceId, channelId)
   const [draft, setDraft] = useState('')
   const [error, setError] = useState('')
   const [sent, setSent] = useState(false)
@@ -70,6 +74,7 @@ export function ReplyPanel({
   const retry = useRef<{
     content: string
     id: string
+    files: string
     mentions: MessageMention[]
   } | null>(null)
   const pending = useRef(false)
@@ -188,15 +193,22 @@ export function ReplyPanel({
       signal.aborted ||
       pending.current ||
       !canPost ||
-      !draft.trim() ||
+      attachments.busy ||
+      (!draft.trim() && !attachments.ids.length) ||
       [...draft].length > 5000
     )
       return
     const attempt =
       retry.current?.content === draft &&
+      retry.current.files === JSON.stringify(attachments.ids) &&
       JSON.stringify(retry.current.mentions) === JSON.stringify(mentions)
         ? retry.current
-        : { content: draft, id: crypto.randomUUID(), mentions }
+        : {
+            content: draft,
+            id: crypto.randomUUID(),
+            files: JSON.stringify(attachments.ids),
+            mentions,
+          }
     retry.current = attempt
     pending.current = true
     setSending(true)
@@ -210,10 +222,12 @@ export function ReplyPanel({
         attempt.id,
         signal,
         parent.id,
+        attachments.ids,
         attempt.mentions,
       )
       if (signal.aborted) return
       setDraft('')
+      attachments.clear()
       setSent(true)
       retry.current = null
       void load.current()
@@ -223,6 +237,12 @@ export function ReplyPanel({
       if (signal.aborted) return
       if (reason instanceof MessageRequestError && reason.status === 403) {
         onPostingDenied()
+      } else if (
+        reason instanceof MessageRequestError &&
+        reason.status === 409 &&
+        attempt.files !== '[]'
+      ) {
+        setError(unavailableFile)
       } else if (
         reason instanceof MessageRequestError &&
         reason.status === 422
@@ -362,7 +382,13 @@ export function ReplyPanel({
           Reply sent.
         </p>
       )}
+      <AttachmentPicker
+        attachments={attachments}
+        disabled={sending || !canPost || parentDeleted}
+        label="Reply files"
+      />
       <MessageComposer
+        attachments={attachments}
         workspaceId={workspaceId}
         channelId={channelId}
         canPost={canPost && !parentDeleted}

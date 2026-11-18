@@ -26,7 +26,7 @@ class Message(Base):
     __tablename__ = "messages"
     __table_args__ = (
         CheckConstraint(
-            "(deleted_at IS NULL AND length(trim(content)) BETWEEN 1 AND 5000) "
+            "(deleted_at IS NULL AND length(content) BETWEEN 0 AND 5000) "
             "OR (deleted_at IS NOT NULL AND content = '')",
             name="content_state",
         ),

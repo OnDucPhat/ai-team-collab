@@ -785,3 +785,12 @@ The directory and members navigation expose a switcher with live membership-filt
 results, current/default indicators and name search. Choosing a workspace changes
 the current context; it does not change the account default. Escape closes it and
 returns focus. No workspace list is kept in persistent client storage.
+
+## Private file attachments (SCRUM-86)
+
+Messages and replies accept optional attachment_ids; a file-only message is valid.
+Uploads and delivery use authenticated Cloudinary storage through the backend,
+using existing server credentials. Files inherit current channel access, not a
+public URL. Apply c86e0066c001 (after b80e0045c001) and schedule expired-file cleanup before rollout.
+See [the contract, limits, cleanup and rollback guide](../docs/guides/file-attachments.md)
+and [ADR 0007](../docs/adr/0007-private-attachments.md).

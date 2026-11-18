@@ -1,5 +1,6 @@
 import { useRef, useState, type ReactNode, type RefObject } from 'react'
 import { cn } from '@/lib/cn'
+import { MessageAttachments } from './MessageAttachments'
 import { MessageAuthor } from './MessageAuthor'
 import { MessageEditor } from './MessageEditor'
 import { MessageReactions } from './MessageReactions'
@@ -149,6 +150,7 @@ export function MessageItem({
       ) : mode === 'edit' && onEdit ? (
         <MessageEditor
           initial={message.content}
+          allowEmpty={Boolean(message.attachments?.length)}
           saving={busy}
           onCancel={() => {
             setError('')
@@ -165,6 +167,9 @@ export function MessageItem({
         <p className="mt-2 text-sm leading-relaxed wrap-anywhere whitespace-pre-wrap">
           {renderContent(message.content, message.highlights, message.mentions)}
         </p>
+      )}
+      {!deleted && (
+        <MessageAttachments attachments={message.attachments ?? []} />
       )}
       {mode === 'confirm' && onDelete && !deleted && (
         <div

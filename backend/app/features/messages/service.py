@@ -7,6 +7,12 @@ from sqlalchemy.orm import Session, aliased
 
 from app.features.auth.models import User
 from app.features.channels.service import can_manage, require_channel, transaction
+from app.features.messages.attachment_service import (
+    attached_ids,
+    claim,
+    retire,
+    with_files,
+)
 from app.features.messages.mentions_service import surviving_mentions, validate_mentions
 from app.features.messages.models import Message
 from app.features.messages.reactions_models import MessageReaction
@@ -68,6 +74,7 @@ def response(
     )
 
 
+@with_files
 def send_message(
     session: Session,
     workspace_id: UUID,
@@ -100,6 +107,7 @@ def send_message(
         if message is not None and (
             message.content != body.content
             or message.parent_message_id != parent_message_id
+            or attached_ids(session, message.id) != body.attachment_ids
             or message.mentions != [m.model_dump(mode="json") for m in body.mentions]
         ):
             raise HTTPException(409, "This request already sent different text.")
@@ -115,6 +123,7 @@ def send_message(
             )
             session.add(message)
             session.flush()
+            claim(session, channel_id, user_id, message.id, body.attachment_ids)
             session.add_all(
                 [
                     MentionNotification(message_id=message.id, recipient_id=recipient)
@@ -128,6 +137,7 @@ def send_message(
         ), created
 
 
+@with_files
 def list_messages(
     session: Session,
     workspace_id: UUID,
@@ -220,6 +230,7 @@ def require_parent(
     return parent
 
 
+@with_files
 def parent_snapshot(
     session: Session,
     workspace_id: UUID,
@@ -286,6 +297,7 @@ def find_highlights(content: str, q: str) -> list[tuple[int, int]]:
     return spans
 
 
+@with_files
 def search_messages(
     session: Session,
     workspace_id: UUID,
@@ -345,6 +357,7 @@ def search_messages(
         )
 
 
+@with_files
 def message_context(
     session: Session,
     workspace_id: UUID,
@@ -416,6 +429,7 @@ def require_own_message(
     return message
 
 
+@with_files
 def edit_message(
     session: Session,
     workspace_id: UUID,
@@ -435,6 +449,8 @@ def edit_message(
                 403,
                 "Only workspace admins and owners can post in announcement channels.",
             )
+        if not body.content.strip() and not attached_ids(session, message.id):
+            raise HTTPException(422, "Use nonblank text without control characters.")
         changed = message.content != body.content
         if changed:
             message.content = body.content
@@ -470,5 +486,6 @@ def delete_message(
                 MentionNotification.message_id == message_id
             )
         )
+        retire(session, message_id)
         session.flush()
         return message.parent_message_id

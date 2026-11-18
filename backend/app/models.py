@@ -2,6 +2,7 @@
 
 from app.features.auth.models import PasswordResetToken, User
 from app.features.channels.models import Channel, ChannelMember
+from app.features.messages.attachment_models import Attachment
 from app.features.messages.models import Message
 from app.features.messages.reactions_models import MessageReaction
 from app.features.notifications.models import MentionNotification
@@ -12,6 +13,7 @@ from app.features.workspaces.models import Workspace, WorkspaceMember
 from app.features.workspaces.preferences_models import WorkspacePreference
 
 __all__ = [
+    "Attachment",
     "Channel",
     "ChannelMember",
     "Invitation",
