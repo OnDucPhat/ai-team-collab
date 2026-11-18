@@ -115,13 +115,7 @@ export function MessageComposer({
               selectMember(mentions.items[mentions.active])
               return
             }
-            if (event.key === 'Enter') {
-              mentions.close()
-              if (event.shiftKey) {
-                event.preventDefault()
-                return
-              }
-            }
+            if (event.key === 'Enter') mentions.close()
           }
           if (
             event.key === 'Enter' &&

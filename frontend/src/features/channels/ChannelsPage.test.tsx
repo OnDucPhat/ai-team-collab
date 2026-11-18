@@ -17,7 +17,10 @@ beforeEach(() => {
   HTMLDialogElement.prototype.close = function () {
     this.removeAttribute('open')
   }
-  vi.stubGlobal('fetch', vi.fn().mockResolvedValue(Response.json([])))
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async () => Response.json([])),
+  )
 })
 afterEach(() => vi.unstubAllGlobals())
 
