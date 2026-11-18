@@ -115,7 +115,7 @@ export function ChannelSummaryDialog({
               setResult(null)
               setError('')
             }}
-            className="mt-2 block min-h-11 w-full rounded-lg border border-muted bg-paper px-3 text-ink"
+            className="mt-2 block min-h-11 w-full rounded-lg border border-muted bg-paper px-3 text-ink focus-visible:outline-3 focus-visible:outline-offset-4 focus-visible:outline-accent-text"
           >
             {summaryRanges.map(([value, label]) => (
               <option key={value} value={value}>
