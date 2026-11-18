@@ -81,6 +81,91 @@ it('removes mention identity when its text is edited and keeps plain @ text as t
   expect(send).toHaveBeenCalledWith([])
 })
 
+function renderComposer(kind: 'Message' | 'Reply') {
+  const send = vi.fn()
+  function Composer() {
+    const [draft, setDraft] = useState('')
+    return (
+      <MessageComposer
+        kind={kind}
+        workspaceId="w"
+        channelId="c"
+        draft={draft}
+        onDraft={setDraft}
+        sending={false}
+        canPost
+        inputRef={createRef<HTMLTextAreaElement>()}
+        onSend={send}
+      />
+    )
+  }
+  render(<Composer />)
+  return send
+}
+
+it.each(['Message', 'Reply'] as const)(
+  'sends a %s on Enter when @ matches nobody',
+  async (kind) => {
+    const user = userEvent.setup()
+    const send = renderComposer(kind)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => [],
+      }),
+    )
+    const input = screen.getByRole('textbox', { name: kind })
+    await user.click(input)
+    await user.keyboard('QA62 hello @qa47-tester2')
+    expect(
+      await screen.findByText('No matching channel members.'),
+    ).toBeVisible()
+    await user.keyboard('{Enter}')
+    expect(send).toHaveBeenCalledWith([])
+    await waitFor(() =>
+      expect(screen.queryByRole('listbox')).not.toBeInTheDocument(),
+    )
+  },
+)
+
+it.each(['Message', 'Reply'] as const)(
+  'sends a %s on Enter while mention suggestions are loading',
+  async (kind) => {
+    const user = userEvent.setup()
+    const send = renderComposer(kind)
+    vi.stubGlobal('fetch', vi.fn().mockReturnValue(new Promise(() => {})))
+    const input = screen.getByRole('textbox', { name: kind })
+    await user.click(input)
+    await user.keyboard('@')
+    expect(await screen.findByText('Loading members…')).toBeVisible()
+    await user.keyboard('{Enter}')
+    expect(send).toHaveBeenCalledWith([])
+  },
+)
+
+it.each(['Message', 'Reply'] as const)(
+  'inserts a highlighted %s mention on Enter without sending',
+  async (kind) => {
+    const user = userEvent.setup()
+    const send = renderComposer(kind)
+    vi.stubGlobal(
+      'fetch',
+      vi.fn().mockResolvedValue({
+        ok: true,
+        json: async () => [{ id: 'carol', display_name: 'Carol' }],
+      }),
+    )
+    const input = screen.getByRole('textbox', { name: kind })
+    await user.click(input)
+    await user.keyboard('@Car')
+    expect(await screen.findByRole('option', { name: '@Carol' })).toBeVisible()
+    await user.keyboard('{Enter}')
+    expect(input).toHaveValue('@Carol ')
+    expect(send).not.toHaveBeenCalled()
+  },
+)
+
 it('supports escape, empty results and candidate errors without submitting', async () => {
   const user = userEvent.setup()
   const send = vi.fn()

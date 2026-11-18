@@ -116,9 +116,11 @@ export function MessageComposer({
               return
             }
             if (event.key === 'Enter') {
-              event.preventDefault()
               mentions.close()
-              return
+              if (event.shiftKey) {
+                event.preventDefault()
+                return
+              }
             }
           }
           if (
