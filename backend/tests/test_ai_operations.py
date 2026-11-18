@@ -71,21 +71,25 @@ def test_single_deadline_includes_waits_and_releases_limiter():
         pass
 
 
-def test_limiter_counts_requests_and_expires_windows(monkeypatch):
+def test_limiter_counts_provider_attempts_and_expires_windows(monkeypatch):
     from app.features.ai import operations
 
     now = [100.0]
     monkeypatch.setattr(operations.time, "monotonic", lambda: now[0])
     limiter = AILimiter()
-    for _ in range(5):
-        with limiter.reserve("user"):
-            pass
+    with limiter.reserve("user"):
+        pass
+    with limiter.reserve("user") as charge:
+        for _ in range(5):
+            charge()
+        with pytest.raises(AIProviderError, match="local_rate_limit"):
+            charge()
     with pytest.raises(AIProviderError, match="rate_limit"):
         with limiter.reserve("user"):
             pass
     for index in range(25):
-        with limiter.reserve(str(index)):
-            pass
+        with limiter.reserve(str(index)) as charge:
+            charge()
     with pytest.raises(AIProviderError, match="rate_limit"):
         with limiter.reserve("another"):
             pass

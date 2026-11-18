@@ -212,7 +212,7 @@ export function MessageItem({
       )}
       {!deleted && <MessageReactions messageId={message.id} />}
       <div className="mt-2 flex flex-wrap gap-x-4">
-        {!deleted && onSuggestTask && (
+        {!deleted && message.content.trim() && onSuggestTask && (
           <button
             type="button"
             className={action}

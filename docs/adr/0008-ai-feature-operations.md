@@ -2,7 +2,7 @@
 
 - Status: Proposed for SCRUM-85 review
 - Date: 2026-11-12
-- Related: ADR-0005; SCRUM-68; SCRUM-85
+- Related: ADR-0005, SCRUM-68, SCRUM-85, SCRUM-88
 
 ## Decision
 
@@ -18,22 +18,26 @@ never retry. All attempts and waits share AI_TIMEOUT_SECONDS (default 30 seconds
 existing supported range 1-60). Timed-out attempts can still be billable; bounded
 retries deliberately trade possible duplicate billing for recovery.
 
-The single API worker admits five operations/minute per authenticated user,
-30/minute process-wide, two concurrent operations globally, and one per user.
-Admission is atomic, never queues, and releases concurrency on failure or
-cancellation. Expired keys are pruned on admission. Restarts clear limits.
+The single API worker allows five provider attempts/minute per authenticated
+user and 30/minute process-wide, shared by suggestions and summaries. The
+limiter charges immediately before every provider call, including retries.
+Local quota exhaustion stops retries. At most two operations run concurrently
+globally and one per user. Admission is atomic, never queues, and releases
+concurrency on failure or cancellation. Expired keys are pruned as requests
+arrive. Restarts clear limits.
 Every application startup emits a WARNING with the process ID, process-local
-scope, required worker count of one and all admission/concurrency limits. This
+scope, required worker count of one and all quota/concurrency limits. This
 is an operational warning, not worker-count detection or enforcement. Multiple
 workers require a shared limiter and a new scaling decision.
 
 Each attempt revalidates the session, current workspace/channel membership,
-active ordinary channel and selected message using a short database session.
-No database connection/transaction is held during provider I/O or backoff.
-Permission is checked again before returning the result. Only one selected
-live message is transmitted as untrusted data, never surrounding conversations.
-Deleted sources return 404 before admission/provider I/O. Deletion during an
-operation suppresses the draft at its next access check.
+active channel and authorized context using a short database session. The
+operation releases database connections before provider I/O and backoff, then
+checks access and context again before returning. Suggestions transmit one
+selected live text message. Summaries transmit a bounded snapshot of live text
+messages in the selected channel and time range, including replies. Both treat
+message content as untrusted data. Messages without text and empty summary
+ranges are handled before quota or provider I/O.
 
 Logs contain outcome codes, attempts, elapsed time and validated token usage
 when available. They contain no prompts, generated content, user identifiers or

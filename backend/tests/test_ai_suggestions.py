@@ -88,11 +88,13 @@ def context(channel_client, monkeypatch):
     return client, app, ids, workspace
 
 
-def source(context, *, visibility="private", channel_type="text", reply=False):
+def source(
+    context, *, visibility="private", channel_type="text", reply=False, name="AI source"
+):
     client, _, ids, workspace = context
     result = client.post(
         f"/workspaces/{workspace}/channels",
-        json={"name": "AI source", "visibility": visibility, "type": channel_type},
+        json={"name": name, "visibility": visibility, "type": channel_type},
         headers=ORIGIN,
     )
     assert result.status_code == 201, result.text

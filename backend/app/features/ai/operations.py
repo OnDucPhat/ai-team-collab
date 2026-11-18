@@ -20,29 +20,33 @@ class AILimiter:
         self._global: list[float] = []
         self._active: set[str] = set()
 
+    def _check_budget(self, user: str, now: float) -> None:
+        self._users = {
+            key: recent
+            for key, moments in self._users.items()
+            if (recent := [t for t in moments if t > now - 60])
+        }
+        self._global = [t for t in self._global if t > now - 60]
+        if len(self._users.get(user, [])) >= 5 or len(self._global) >= 30:
+            raise AIProviderError("local_rate_limit")
+
     @contextmanager
     def reserve(self, user: str):
         with self._lock:
-            now = time.monotonic()
-            self._users = {
-                key: recent
-                for key, moments in self._users.items()
-                if (recent := [t for t in moments if t > now - 60])
-            }
-            self._global = [t for t in self._global if t > now - 60]
-            recent = self._users.get(user, [])
-            if (
-                user in self._active
-                or len(self._active) >= 2
-                or len(recent) >= 5
-                or len(self._global) >= 30
-            ):
+            if user in self._active or len(self._active) >= 2:
                 raise AIProviderError("rate_limit")
-            self._users[user] = [*recent, now]
-            self._global.append(now)
+            self._check_budget(user, time.monotonic())
             self._active.add(user)
+
+        def charge_attempt() -> None:
+            with self._lock:
+                now = time.monotonic()
+                self._check_budget(user, now)
+                self._users.setdefault(user, []).append(now)
+                self._global.append(now)
+
         try:
-            yield
+            yield charge_attempt
         finally:
             with self._lock:
                 self._active.discard(user)
