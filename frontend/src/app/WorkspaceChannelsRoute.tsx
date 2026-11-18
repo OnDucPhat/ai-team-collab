@@ -1,10 +1,11 @@
-import { useCallback, type ComponentProps } from 'react'
+import { useCallback, useMemo, useState, type ComponentProps } from 'react'
 import { useParams, useSearchParams } from 'react-router'
 import { NotificationsButton } from '@/features/notifications/NotificationsButton'
-import { ChannelConversation } from './ChannelConversation'
 import { ChannelsPage } from '@/features/channels/ChannelsPage'
 import { ChannelRequestError } from '@/features/channels/channelsApi'
-import { TaskBoard } from '@/features/tasks/TaskBoard'
+import { ChannelTaskBoard } from './ChannelTaskBoard'
+import { ChannelConversation } from './ChannelConversation'
+import { ChannelTasksContext } from './channelTasksContext'
 import { WorkspaceSwitcher } from '@/features/workspaces/WorkspaceSwitcher'
 import {
   listWorkspaces,
@@ -62,6 +63,11 @@ export function WorkspaceChannelsRoute({
   onToggleCategory,
 }: WorkspaceChannelsRouteProps) {
   const { workspaceId = '', channelId } = useParams()
+  const [revision, setRevision] = useState(0)
+  const tasks = useMemo(
+    () => ({ revision, created: () => setRevision((value) => value + 1) }),
+    [revision],
+  )
   const loadWorkspace = useCallback(
     async (signal: AbortSignal) => {
       try {
@@ -85,17 +91,19 @@ export function WorkspaceChannelsRoute({
     [workspaceId],
   )
   return (
-    <ChannelsPage
-      key={workspaceId}
-      workspaceId={workspaceId}
-      channelId={channelId}
-      collapsed={collapsedByWorkspace.get(workspaceId) ?? new Set()}
-      onToggleCategory={(category) => onToggleCategory(workspaceId, category)}
-      loadWorkspace={loadWorkspace}
-      Switcher={ChannelWorkspaceSwitcher}
-      Conversation={MentionConversation}
-      Notifications={NotificationsButton}
-      Tasks={TaskBoard}
-    />
+    <ChannelTasksContext.Provider value={tasks}>
+      <ChannelsPage
+        key={workspaceId}
+        workspaceId={workspaceId}
+        channelId={channelId}
+        collapsed={collapsedByWorkspace.get(workspaceId) ?? new Set()}
+        onToggleCategory={(category) => onToggleCategory(workspaceId, category)}
+        loadWorkspace={loadWorkspace}
+        Switcher={ChannelWorkspaceSwitcher}
+        Conversation={MentionConversation}
+        Notifications={NotificationsButton}
+        Tasks={ChannelTaskBoard}
+      />
+    </ChannelTasksContext.Provider>
   )
 }

@@ -1,9 +1,16 @@
-import { render, screen } from '@testing-library/react'
+import { act, render, screen, waitFor } from '@testing-library/react'
+import userEvent from '@testing-library/user-event'
+import type { RealtimeOptions } from '@/lib/realtime'
 import { afterEach, expect, it, vi } from 'vitest'
 import { ChannelConversation } from './ChannelConversation'
 
+let realtime: RealtimeOptions
+
 vi.mock('@/lib/realtime', () => ({
   RealtimeClient: class {
+    constructor(options: RealtimeOptions) {
+      realtime = options
+    }
     start() {}
     stop() {}
     setChannel() {}
@@ -20,10 +27,14 @@ const message = {
   created_at: '2026-10-19T01:00:00Z',
 }
 
-function api(sessionUser: object | null) {
+function api(
+  sessionUser: object | null,
+  suggestion?: (init?: RequestInit) => Promise<Response>,
+) {
   vi.stubGlobal(
     'fetch',
-    vi.fn(async (path: string) => {
+    vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.endsWith('/suggest-task') && suggestion) return suggestion(init)
       if (path === '/auth/session')
         return sessionUser
           ? Response.json(sessionUser)
@@ -74,4 +85,44 @@ it('hides message changes when the session cannot be confirmed', async () => {
   expect(
     screen.queryByRole('button', { name: 'Edit message' }),
   ).not.toBeInTheDocument()
+})
+
+it('aborts an open suggestion when its source is deleted and ignores a late draft', async () => {
+  HTMLDialogElement.prototype.showModal = function () {
+    this.setAttribute('open', '')
+  }
+  HTMLDialogElement.prototype.close = function () {
+    this.removeAttribute('open')
+  }
+  let signal: AbortSignal | undefined
+  let complete!: (response: Response) => void
+  api(null, (init) => {
+    signal = init?.signal ?? undefined
+    return new Promise((resolve) => {
+      complete = resolve
+    })
+  })
+  const user = userEvent.setup()
+  show()
+  await user.click(await screen.findByRole('button', { name: 'Suggest task' }))
+  await waitFor(() => expect(signal).toBeDefined())
+  expect(screen.getByRole('dialog', { name: 'Suggest task' })).toBeVisible()
+  act(() =>
+    realtime.onEvent?.({
+      type: 'message.deleted',
+      payload: { channel_id: 'c1', id: 'm1', parent_message_id: null },
+    }),
+  )
+  expect(
+    screen.queryByRole('dialog', { name: 'Suggest task' }),
+  ).not.toBeInTheDocument()
+  expect(signal?.aborted).toBe(true)
+  await act(async () =>
+    complete(
+      Response.json({
+        suggestion: { title: 'Obsolete draft', description: null },
+      }),
+    ),
+  )
+  expect(screen.queryByDisplayValue('Obsolete draft')).not.toBeInTheDocument()
 })

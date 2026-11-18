@@ -14,6 +14,7 @@ export type MessageItemProps = {
   // the text to show next to the message.
   onEdit?: (content: string) => Promise<void>
   onDelete?: () => Promise<void>
+  onSuggestTask?: (messageId: string, trigger: HTMLButtonElement) => void
 }
 
 function renderContent(
@@ -91,6 +92,7 @@ export function MessageItem({
   selected,
   onEdit,
   onDelete,
+  onSuggestTask,
 }: MessageItemProps) {
   const [mode, setMode] = useState<'view' | 'edit' | 'confirm'>('view')
   const [busy, setBusy] = useState(false)
@@ -210,6 +212,15 @@ export function MessageItem({
       )}
       {!deleted && <MessageReactions messageId={message.id} />}
       <div className="mt-2 flex flex-wrap gap-x-4">
+        {!deleted && onSuggestTask && (
+          <button
+            type="button"
+            className={action}
+            onClick={(event) => onSuggestTask(message.id, event.currentTarget)}
+          >
+            Suggest task
+          </button>
+        )}
         {onReply && (
           <button
             type="button"

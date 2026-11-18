@@ -15,8 +15,9 @@ SUPPORTED_MODELS = {"deepseek-flash", "deepseek-v4-pro"}
 
 
 class AIProviderError(RuntimeError):
-    def __init__(self, code: str):
+    def __init__(self, code: str, *, retryable: bool = False):
         self.code = code
+        self.retryable = retryable
         super().__init__(f"AI request failed ({code}).")
 
 
@@ -97,7 +98,7 @@ def _http_error(status: int) -> AIProviderError:
         402: "balance",
         429: "rate_limit",
     }.get(status, "unavailable")
-    return AIProviderError(code)
+    return AIProviderError(code, retryable=status >= 500)
 
 
 def _completion(payload: object, max_output_tokens: int) -> TextCompletion:
@@ -205,6 +206,6 @@ class DeepSeekProvider:
             # A timeout can still be billed; callers decide whether to retry.
             raise AIProviderError("timeout") from None
         except httpx.HTTPError:
-            raise AIProviderError("unavailable") from None
+            raise AIProviderError("unavailable", retryable=True) from None
         except (ValueError, RecursionError):
             raise AIProviderError("invalid_response") from None
