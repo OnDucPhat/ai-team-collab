@@ -73,6 +73,8 @@ export function WorkspaceChannelsRoute({
           name: workspace.name,
           canCreatePrivate:
             workspace.role === 'admin' || workspace.role === 'owner',
+          canCreateAnnouncement:
+            workspace.role === 'admin' || workspace.role === 'owner',
         }
       } catch (error) {
         if (error instanceof WorkspaceRequestError)

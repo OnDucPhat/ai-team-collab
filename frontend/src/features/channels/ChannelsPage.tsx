@@ -31,6 +31,7 @@ type ChannelWorkspace = {
   id: string
   name: string
   canCreatePrivate: boolean
+  canCreateAnnouncement: boolean
 }
 
 export type ChannelsPageProps = {
@@ -758,7 +759,7 @@ export function ChannelsPage({
             mode={dialog.mode}
             channel={dialog.channel}
             canCreatePrivate={workspace?.canCreatePrivate ?? false}
-            canCreateAnnouncement={workspace?.canCreatePrivate ?? false}
+            canCreateAnnouncement={workspace?.canCreateAnnouncement ?? false}
             pending={pending}
             error={dialogError}
             returnFocus={dialog.trigger}
