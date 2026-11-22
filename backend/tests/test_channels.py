@@ -1858,15 +1858,23 @@ def test_membership_notifications_follow_commit_and_failures_do_not_undo_writes(
     assert added.json()["avatar_url"] is None
     assert (
         client.post(
+            url, json={"user_id": str(ids["bob"])}, headers=ORIGIN
+        ).status_code
+        == 201
+    )
+    assert (
+        client.post(
             url, json={"user_id": str(ids["carol"])}, headers=ORIGIN
         ).status_code
         == 409
     )
-    assert len(events) == 1
+    assert len(events) == 2
     assert client.delete(f"{url}/{ids['carol']}", headers=ORIGIN).status_code == 204
+    # Alice can leave only because Bob keeps the private channel from emptying.
     assert client.delete(f"{url}/me", headers=ORIGIN).status_code == 204
     assert events == [
         (workspace_id, channel_id, ids["carol"], False),
+        (workspace_id, channel_id, ids["bob"], False),
         (workspace_id, channel_id, ids["carol"], True),
         (workspace_id, channel_id, ids["alice"], True),
     ]
