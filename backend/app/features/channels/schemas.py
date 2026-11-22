@@ -101,6 +101,8 @@ class AddChannelMemberRequest(BaseModel):
 
 
 class ChannelMemberResponse(BaseModel):
+    role: Literal["owner", "admin", "member"]
+    avatar_url: str | None
     user_id: uuid.UUID
     display_name: str
     joined_at: datetime

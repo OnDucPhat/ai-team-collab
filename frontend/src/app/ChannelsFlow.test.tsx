@@ -1036,6 +1036,8 @@ it('opens the channel member list separately from workspace members', async () =
             {
               user_id: 'ada',
               display_name: 'Ada Lovelace',
+              role: 'owner',
+              avatar_url: null,
               joined_at: '2026-10-19T00:00:00Z',
             },
           ],
@@ -1416,7 +1418,7 @@ it('loads Members through retry, handles an empty list and ignores a response af
   let finish: (response: Response) => void = () => {}
   let signal: AbortSignal | undefined
   api((path, init) => {
-    if (!path.endsWith('/members')) return
+    if (path !== `${base}/general/members`) return
     calls += 1
     if (calls === 1) return reply({}, 500)
     signal = init?.signal as AbortSignal
@@ -1930,4 +1932,77 @@ it('treats an already joined channel as joined and refreshes the list', async ()
   mount()
   await user.click(await screen.findByRole('button', { name: 'Join channel' }))
   expect(await screen.findByRole('textbox', { name: 'Message' })).toBeEnabled()
+})
+
+it.each(['public', 'private'] as const)(
+  'removes a revoked %s membership from the sidebar and shows unavailable',
+  async (visibility) => {
+    let member = true
+    api((path) =>
+      path === base
+        ? reply(
+            visibility === 'private' && !member
+              ? []
+              : [
+                  {
+                    ...channelFixtures[0],
+                    visibility,
+                    is_member: member,
+                    can_post: member,
+                  },
+                ],
+          )
+        : undefined,
+    )
+    mount()
+    expect(
+      await screen.findByRole('textbox', { name: 'Message' }),
+    ).toBeVisible()
+    member = false
+    act(() =>
+      sockets.options
+        .find((options) => options.onReady)!
+        .onEvent?.({
+          type: 'channel.list_changed',
+          payload: { workspace_id: 'team' },
+        }),
+    )
+    expect(
+      await screen.findByRole('heading', { name: 'Channel unavailable' }),
+    ).toBeVisible()
+    expect(
+      within(screen.getByRole('navigation', { name: 'Channels' })).queryByRole(
+        'link',
+        { name: /General/ },
+      ),
+    ).toBeNull()
+    expect(screen.queryByRole('textbox', { name: 'Message' })).toBeNull()
+  },
+)
+
+it('browses public channels outside the joined-channel sidebar', async () => {
+  const user = userEvent.setup()
+  api((path) =>
+    path === base
+      ? reply([{ ...channelFixtures[0], is_member: false, can_post: false }])
+      : undefined,
+  )
+  mount('/app/workspaces/team/channels')
+  await user.click(
+    await screen.findByRole('button', { name: 'Browse public channels' }),
+  )
+  expect(
+    within(screen.getByRole('navigation', { name: 'Channels' })).queryByRole(
+      'link',
+      { name: 'General' },
+    ),
+  ).toBeNull()
+  await user.click(
+    within(
+      screen.getByRole('region', { name: 'Browse public channels' }),
+    ).getByRole('link', { name: 'General' }),
+  )
+  expect(
+    await screen.findByRole('button', { name: 'Join channel' }),
+  ).toBeVisible()
 })

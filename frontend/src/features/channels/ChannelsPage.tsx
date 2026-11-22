@@ -25,6 +25,7 @@ import {
   renameChannel,
   updateChannelTopic,
   type Channel,
+  type LoadMemberCandidates,
 } from './channelsApi'
 
 type ChannelWorkspace = {
@@ -40,6 +41,7 @@ export type ChannelsPageProps = {
   collapsed: ReadonlySet<string | null>
   onToggleCategory: (category: string | null) => void
   loadWorkspace: (signal: AbortSignal) => Promise<ChannelWorkspace>
+  loadMemberCandidates: LoadMemberCandidates
   Conversation?: ComponentType<{
     workspaceId: string
     channelId: string
@@ -73,6 +75,7 @@ export function ChannelsPage({
   collapsed,
   onToggleCategory,
   loadWorkspace,
+  loadMemberCandidates,
   Switcher,
   Conversation,
   Notifications,
@@ -82,6 +85,9 @@ export function ChannelsPage({
   const [workspace, setWorkspace] = useState<ChannelWorkspace | null>(null)
   const [notificationRevision, setNotificationRevision] = useState(0)
   const [channels, setChannels] = useState<Channel[]>([])
+  const [revoked, setRevoked] = useState<Set<string>>(() => new Set())
+  const [browsing, setBrowsing] = useState(false)
+  const memberships = useRef(new Set<string>())
   const [state, setState] = useState<LoadState>('loading')
   const [notice, setNotice] = useState('')
   const [error, setError] = useState('')
@@ -107,7 +113,10 @@ export function ChannelsPage({
   const socket = useRef<RealtimeClient | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const focusAfterSave = useRef<HTMLElement | null>(null)
-  const selected = channels.find((channel) => channel.id === channelId)
+  const focusAfterLeave = useRef(false)
+  const selected = channels.find(
+    (channel) => channel.id === channelId && !revoked.has(channel.id),
+  )
   const [previousChannelId, setPreviousChannelId] = useState(channelId)
   if (previousChannelId !== channelId) {
     setPreviousChannelId(channelId)
@@ -116,6 +125,13 @@ export function ChannelsPage({
       setPending(false)
     }
   }
+
+  useEffect(() => {
+    if (!dialog && focusAfterLeave.current) {
+      focusAfterLeave.current = false
+      heading.current?.focus()
+    }
+  }, [dialog])
 
   useEffect(() => {
     const current = organizationRequest.current
@@ -182,6 +198,22 @@ export function ChannelsPage({
         )
           return
         setWorkspace(currentWorkspace)
+        const lost = new Set(
+          [...memberships.current].filter(
+            (id) => !items.some((item) => item.id === id && item.is_member),
+          ),
+        )
+        memberships.current = new Set(
+          items.filter((item) => item.is_member).map((item) => item.id),
+        )
+        setRevoked(
+          (previous) =>
+            new Set(
+              [...previous, ...lost].filter(
+                (id) => !memberships.current.has(id),
+              ),
+            ),
+        )
         setChannels(items)
         setPermissionRevision((current) => current + 1)
         setPermissionPending(false)
@@ -205,7 +237,9 @@ export function ChannelsPage({
           !items.some(
             (item) =>
               item.id === current.channel?.id &&
-              (current.mode === 'members' || item.can_manage),
+              (current.mode === 'members'
+                ? !lost.has(item.id)
+                : item.can_manage),
           )
             ? null
             : current,
@@ -655,15 +689,68 @@ export function ChannelsPage({
               <ChannelSidebar
                 workspaceId={workspaceId}
                 channelId={channelId}
-                channels={channels}
+                channels={channels.filter((channel) => channel.is_member)}
                 collapsed={collapsed}
                 onToggle={onToggleCategory}
               />
+              <button
+                type="button"
+                onClick={() => setBrowsing((value) => !value)}
+                aria-expanded={browsing}
+                aria-controls="public-channel-browser"
+                className="mt-4 min-h-11 text-sm font-semibold text-accent-text"
+              >
+                Browse public channels
+              </button>
             </aside>
             <section
               aria-label="Selected channel"
               className="min-w-0 p-6 sm:p-8 md:min-h-80"
             >
+              {browsing && (
+                <section
+                  id="public-channel-browser"
+                  aria-label="Browse public channels"
+                  className="mb-6 rounded-xl border border-line p-4"
+                >
+                  <h2 className="font-display text-xl font-bold">
+                    Browse public channels
+                  </h2>
+                  <ul className="mt-3 space-y-2">
+                    {channels
+                      .filter(
+                        (channel) =>
+                          channel.visibility === 'public' && !channel.is_member,
+                      )
+                      .map((channel) => (
+                        <li key={channel.id}>
+                          <Link
+                            to={channelsPath(workspaceId, channel.id)}
+                            onClick={() => {
+                              setRevoked((previous) => {
+                                const next = new Set(previous)
+                                next.delete(channel.id)
+                                return next
+                              })
+                              setBrowsing(false)
+                            }}
+                            className="block min-h-11 content-center text-sm font-semibold wrap-anywhere text-accent-text"
+                          >
+                            {channel.name}
+                          </Link>
+                        </li>
+                      ))}
+                  </ul>
+                  {!channels.some(
+                    (channel) =>
+                      channel.visibility === 'public' && !channel.is_member,
+                  ) && (
+                    <p className="mt-3 text-sm text-muted">
+                      No other public channels to join.
+                    </p>
+                  )}
+                </section>
+              )}
               {selected ? (
                 <>
                   <ChannelHeader
@@ -749,6 +836,14 @@ export function ChannelsPage({
             returnFocus={dialog.trigger}
             onClose={() => setDialog(null)}
             onAccessError={membersAccessError}
+            loadCandidates={loadMemberCandidates}
+            onChanged={() => refresh()}
+            onLeft={() => {
+              focusAfterLeave.current = true
+              setDialog(null)
+              navigate(channelsPath(workspaceId), { replace: true })
+              void refresh('You left the channel.')
+            }}
           />
         )}
       {dialog &&

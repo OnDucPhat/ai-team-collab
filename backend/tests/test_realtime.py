@@ -473,3 +473,42 @@ def test_rejects_invalid_or_spoofed_typing_frames(socket_client, frame):
         socket.receive_json()
         socket.send_text(frame)
         assert socket.receive_json()["payload"]["code"] == "invalid_frame"
+
+
+def test_membership_revocation_removes_all_target_rooms_before_notification(
+    socket_client, monkeypatch
+):
+    client, app = socket_client
+    workspace_id, channel_id = uuid4(), uuid4()
+    app.state.realtime.channel_access = lambda *_: True
+    with ExitStack() as stack:
+        sockets = [
+            stack.enter_context(client.websocket_connect("/ws", headers=ORIGIN))
+            for _ in range(2)
+        ]
+        for socket in sockets:
+            socket.receive_json()
+            socket.send_json(
+                {"type": "channel.join", "payload": {"channel_id": str(channel_id)}}
+            )
+            assert socket.receive_json()["type"] == "channel.joined"
+        target = next(iter(app.state.realtime.connections)).user_id
+        client.portal.call(
+            app.state.realtime.channel_membership_changed,
+            workspace_id,
+            channel_id,
+            target,
+            True,
+        )
+        assert channel_id not in app.state.realtime.rooms
+        for socket in sockets:
+            assert socket.receive_json() == {
+                "type": "channel.left",
+                "payload": {"channel_id": str(channel_id)},
+            }
+            assert socket.receive_json() == {
+                "type": "channel.list_changed",
+                "payload": {"workspace_id": str(workspace_id)},
+            }
+            socket.send_json({"type": "ping", "payload": {}})
+            assert socket.receive_json()["type"] == "pong"

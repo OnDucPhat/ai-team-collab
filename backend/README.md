@@ -592,10 +592,10 @@ current channel membership, including for admins and owners.
 | `PATCH /{channel_id}` | Accepts only `name`. Requires management permission; returns the updated channel. |
 | `PATCH /{channel_id}/topic` | Accepts required `topic` (string or null). Requires management permission; returns the updated channel. |
 | `POST /{channel_id}/archive` | Requires management permission; sets `archived_at` and returns the channel. Repeating an authorized archive succeeds with the original timestamp. |
-| `GET /{channel_id}/members` | Any member who can see the channel reads `{channel, current_user_id, members:[{user_id, display_name, joined_at}]}`. Private channels stay hidden from non-members. |
-| `POST /{channel_id}/members` | Body `{"user_id": "<workspace-member-uuid>"}`. Requires management permission on a visible, non-archived channel; returns 201 `{user_id, display_name, joined_at}`. A non-workspace user returns 404, a duplicate 409, an archived channel 409. |
-| `POST /{channel_id}/join` | The caller self-joins a visible `public` channel and receives `{user_id, display_name, joined_at}`. A private or archived channel returns 404; an existing membership returns 409. |
-| `DELETE /{channel_id}/members/me` | The caller leaves a visible channel (204). The last member of a `private` channel cannot leave and receives 409. |
+| `GET /{channel_id}/members` | Any member who can see the channel reads `{channel, current_user_id, members:[{user_id, display_name, joined_at, role, avatar_url}]}`. Private channels stay hidden from non-members. |
+| `POST /{channel_id}/members` | Body `{"user_id": "<workspace-member-uuid>"}`. Requires management permission on a visible, non-archived channel; returns 201 `{user_id, display_name, joined_at, role, avatar_url}`. A non-workspace user returns 404, a duplicate 409, an archived channel 409. |
+| `POST /{channel_id}/join` | The caller self-joins a visible `public` channel and receives `{user_id, display_name, joined_at, role, avatar_url}`. A private or archived channel returns 404; an existing membership returns 409. |
+| `DELETE /{channel_id}/members/me` | The caller leaves a visible channel (204). The last member of a private channel cannot leave and receives 409, because the channel would become inaccessible with no way to rejoin; a manager can archive it instead. |
 | `DELETE /{channel_id}/members/{user_id}` | Requires management permission on a visible, non-archived channel; removes a member (204). A non-member target returns 404, an archived channel 409. |
 
 Responses for channel metadata preserve `id`, `workspace_id`, `name`,
@@ -605,7 +605,8 @@ caller-specific booleans `can_manage` and `is_member` and nullable `topic`.
 listed to every workspace member, but reading and sending messages require
 membership, so the web app shows a Join channel prompt (`POST /{channel_id}/join`)
 in place of the conversation until `is_member` is true.
-Member routes return `{user_id, display_name, joined_at}`.
+Member routes return `{user_id, display_name, joined_at, role, avatar_url}`.
+`role` is the current workspace role, not a channel role. `avatar_url` is nullable.
 The shared `channels.service.can_manage(role)` helper evaluates the current
 workspace role for private creation, management checks and response capabilities.
 `require_channel(..., manage=True)` checks workspace membership and channel
@@ -615,8 +616,7 @@ The default `include_archived=False` rejects archived channels; the rename,
 topic, archive and membership paths opt in (`include_archived=True`) to report the
 archived-channel conflict (409) instead of 404. Adding or removing members, like
 rename and archive, requires management permission on a channel the caller can
-see; self-join and leave need only visibility (leave is blocked for the last
-member of a private channel). These rules follow ADR-0003 and the
+see; self-join requires a public channel, and leave requires current membership. These rules follow ADR-0003 and the
 [tech lead's channel clarification](https://github.com/OnDucPhat/ai-team-collab/pull/35#issuecomment-6250915184).
 
 Names are trimmed, 1–100 Unicode code points and reject control characters.
@@ -665,10 +665,16 @@ without topic keep null. Old application reads, renames and archive writes remai
 valid after upgrade; application rollback does not downgrade this column.
 
 The header displays topic and groups topic editing, rename, archive and Members
-in one keyboard-accessible menu. The read-only Members dialog consumes
-`GET /{channel_id}/members` from SCRUM-57 / PR #34 (channel summary,
-`current_user_id`, and members with `user_id`, `display_name`, `joined_at`).
-PR #34 supplies that backend contract; member add/remove/leave controls are separate work.
+in one keyboard-accessible menu. The Members dialog consumes
+`GET /{channel_id}/members` (channel summary, `current_user_id`, and members with
+`user_id`, `display_name`, `joined_at`, `role`, `avatar_url`). Owners/admins can add
+and remove; a current member can leave after confirmation, except the last member
+of a private channel, who is refused (409) so the channel cannot be orphaned.
+Membership changes notify the affected authenticated sessions after commit,
+including a removed private member who no longer passes visibility checks. Removal
+and leave immediately revoke every affected session’s channel room. Other current
+viewers receive the same list invalidation to refresh the open member panel.
+See [channel membership](../docs/guides/channel-members.md).
 
 After each successful channel metadata write (create, rename, topic, archive) commits, the
 API sends `channel.list_changed` with only `{workspace_id}` to valid sessions that

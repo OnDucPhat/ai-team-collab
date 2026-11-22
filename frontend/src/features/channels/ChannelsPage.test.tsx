@@ -43,6 +43,7 @@ it.each([
             canCreatePrivate,
             canCreateAnnouncement,
           })}
+          loadMemberCandidates={async () => []}
           Switcher={() => null}
         />
       </MemoryRouter>,

@@ -267,7 +267,7 @@ class ConnectionManager:
         )
 
     async def broadcast_channel_list(
-        self, workspace_id: UUID, channel_id: UUID
+        self, workspace_id: UUID, channel_id: UUID, skip_user: UUID | None = None
     ) -> None:
         """Invalidate permitted viewers' sidebars after a committed channel write."""
 
@@ -293,7 +293,37 @@ class ConnectionManager:
                     },
                 )
 
-        await asyncio.gather(*(deliver(c) for c in tuple(self.connections)))
+        await asyncio.gather(
+            *(deliver(c) for c in tuple(self.connections) if c.user_id != skip_user)
+        )
+
+    async def channel_membership_changed(
+        self,
+        workspace_id: UUID,
+        channel_id: UUID,
+        user_id: UUID,
+        removed: bool = False,
+    ) -> None:
+        targets = [c for c in tuple(self.connections) if c.user_id == user_id]
+        joined = [c for c in targets if channel_id in c.rooms] if removed else []
+        # Remove every tab synchronously before any notification can yield.
+        for connection in joined:
+            self.leave(connection, channel_id)
+
+        async def revoke(connection: Connection) -> None:
+            if await self.authenticated(connection):
+                await self.send(
+                    connection,
+                    {
+                        "type": "channel.left",
+                        "payload": {"channel_id": str(channel_id)},
+                    },
+                )
+
+        await asyncio.gather(*(revoke(c) for c in joined))
+        # A removed private member no longer passes the visibility predicate.
+        await self.invalidate_channel_permissions(workspace_id, user_id)
+        await self.broadcast_channel_list(workspace_id, channel_id, skip_user=user_id)
 
     async def invalidate_channel_permissions(
         self, workspace_id: UUID, user_id: UUID

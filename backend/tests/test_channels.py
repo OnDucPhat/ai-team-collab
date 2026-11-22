@@ -1307,6 +1307,8 @@ def test_list_members_of_public_channel_visible_to_workspace_members(channel_cli
     assert body["channel"]["visibility"] == "public"
     assert body["current_user_id"] == str(ids["alice"])
     assert [m["user_id"] for m in body["members"]] == [str(ids["alice"])]
+    assert body["members"][0]["role"] == "owner"
+    assert body["members"][0]["avatar_url"] is None
 
     act_as(app, ids["carol"])
     response = client.get(url)
@@ -1734,8 +1736,7 @@ def test_join_rejects_untrusted_origin(channel_client, origin):
 @requires_database
 def test_remove_member_rejects_self_removal(channel_client):
     client, _, ids, workspace_id = channel_client
-    # Admins remove themselves through the leave endpoint, not the admin remove
-    # path; this keeps a private channel from being emptied via self-removal.
+    # Self-removal uses the dedicated leave contract for every workspace role.
     secret = make_channel(client, workspace_id, "secret", "private")
     response = client.delete(
         f"{members_url(workspace_id, secret['id'])}/{ids['alice']}", headers=ORIGIN
@@ -1831,3 +1832,64 @@ def test_channel_responses_report_caller_membership_until_joined(channel_client)
     listed = client.get(f"/workspaces/{workspace_id}/channels").json()
     assert [(c["is_member"], c["can_post"]) for c in listed] == [(True, True)]
     assert client.get(channel_url).json()["is_member"] is True
+
+
+@requires_database
+def test_membership_notifications_follow_commit_and_failures_do_not_undo_writes(
+    channel_client, monkeypatch
+):
+    client, app, ids, workspace_id = channel_client
+    channel = make_channel(client, workspace_id, visibility="private")
+    channel_id = uuid.UUID(channel["id"])
+    events = []
+
+    async def changed(workspace, room, user, removed=False):
+        with Session(get_engine()) as session:
+            member = session.get(ChannelMember, (room, workspace, user))
+            assert (member is None) is removed
+        events.append((workspace, room, user, removed))
+        raise RuntimeError("Notification unavailable")
+
+    monkeypatch.setattr(app.state.realtime, "channel_membership_changed", changed)
+    url = members_url(workspace_id, channel_id)
+    added = client.post(url, json={"user_id": str(ids["carol"])}, headers=ORIGIN)
+    assert added.status_code == 201
+    assert added.json()["role"] == "member"
+    assert added.json()["avatar_url"] is None
+    assert (
+        client.post(url, json={"user_id": str(ids["bob"])}, headers=ORIGIN).status_code
+        == 201
+    )
+    assert (
+        client.post(
+            url, json={"user_id": str(ids["carol"])}, headers=ORIGIN
+        ).status_code
+        == 409
+    )
+    assert len(events) == 2
+    assert client.delete(f"{url}/{ids['carol']}", headers=ORIGIN).status_code == 204
+    # Alice can leave only because Bob keeps the private channel from emptying.
+    assert client.delete(f"{url}/me", headers=ORIGIN).status_code == 204
+    assert events == [
+        (workspace_id, channel_id, ids["carol"], False),
+        (workspace_id, channel_id, ids["bob"], False),
+        (workspace_id, channel_id, ids["carol"], True),
+        (workspace_id, channel_id, ids["alice"], True),
+    ]
+
+
+@requires_database
+def test_member_list_uses_current_workspace_roles_and_profile_avatar(channel_client):
+    client, _, ids, workspace_id = channel_client
+    channel = make_channel(client, workspace_id)
+    url = members_url(workspace_id, channel["id"])
+    client.post(url, json={"user_id": str(ids["bob"])}, headers=ORIGIN)
+    with Session(get_engine()) as session:
+        session.get(User, ids["bob"]).avatar_url = "https://example.com/bob.png"
+        session.get(WorkspaceMember, (workspace_id, ids["bob"])).role = "member"
+        session.commit()
+    member = next(
+        m for m in client.get(url).json()["members"] if m["user_id"] == str(ids["bob"])
+    )
+    assert member["role"] == "member"
+    assert member["avatar_url"] == "https://example.com/bob.png"

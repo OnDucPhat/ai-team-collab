@@ -45,6 +45,21 @@ async def notify_viewers(request: Request, channel: ChannelResponse) -> None:
         logger.exception("Channel sidebar notification failed after commit.")
 
 
+async def notify_membership(
+    request: Request,
+    workspace_id: UUID,
+    channel_id: UUID,
+    user_id: UUID,
+    removed: bool = False,
+) -> None:
+    try:
+        await request.app.state.realtime.channel_membership_changed(
+            workspace_id, channel_id, user_id, removed
+        )
+    except Exception:
+        logger.exception("Channel membership notification failed after commit.")
+
+
 class ChannelRoute(APIRoute):
     def get_route_handler(self):
         handler = super().get_route_handler()
@@ -238,14 +253,19 @@ def list_members(
     dependencies=[Depends(require_same_origin)],
     responses={409: {"description": "Already a member, or the channel is archived"}},
 )
-def add_member(
+async def add_member(
     workspace_id: UUID,
     channel_id: UUID,
     body: AddChannelMemberRequest,
     user: CurrentUser,
     session: DatabaseSession,
+    request: Request,
 ) -> ChannelMemberResponse:
-    return service.add_member(session, workspace_id, channel_id, user.id, body.user_id)
+    result = await run_in_threadpool(
+        service.add_member, session, workspace_id, channel_id, user.id, body.user_id
+    )
+    await notify_membership(request, workspace_id, channel_id, body.user_id)
+    return result
 
 
 @router.post(
@@ -255,29 +275,38 @@ def add_member(
     dependencies=[Depends(require_same_origin)],
     responses={409: {"description": "The caller is already a channel member"}},
 )
-def join_channel(
+async def join_channel(
     workspace_id: UUID,
     channel_id: UUID,
     user: CurrentUser,
     session: DatabaseSession,
+    request: Request,
 ) -> ChannelMemberResponse:
-    return service.join_channel(session, workspace_id, channel_id, user.id)
+    result = await run_in_threadpool(
+        service.join_channel, session, workspace_id, channel_id, user.id
+    )
+    await notify_membership(request, workspace_id, channel_id, user.id)
+    return result
 
 
 @router.delete(
     "/{channel_id}/members/me",
     status_code=204,
     response_class=Response,
-    dependencies=[Depends(require_same_origin)],
     responses={409: {"description": "The last member cannot leave a private channel"}},
+    dependencies=[Depends(require_same_origin)],
 )
-def leave_channel(
+async def leave_channel(
     workspace_id: UUID,
     channel_id: UUID,
     user: CurrentUser,
     session: DatabaseSession,
+    request: Request,
 ) -> Response:
-    service.leave_channel(session, workspace_id, channel_id, user.id)
+    await run_in_threadpool(
+        service.leave_channel, session, workspace_id, channel_id, user.id
+    )
+    await notify_membership(request, workspace_id, channel_id, user.id, True)
     return Response(status_code=204)
 
 
@@ -287,12 +316,16 @@ def leave_channel(
     response_class=Response,
     dependencies=[Depends(require_same_origin)],
 )
-def remove_member(
+async def remove_member(
     workspace_id: UUID,
     channel_id: UUID,
     user_id: UUID,
     user: CurrentUser,
     session: DatabaseSession,
+    request: Request,
 ) -> Response:
-    service.remove_member(session, workspace_id, channel_id, user.id, user_id)
+    await run_in_threadpool(
+        service.remove_member, session, workspace_id, channel_id, user.id, user_id
+    )
+    await notify_membership(request, workspace_id, channel_id, user_id, True)
     return Response(status_code=204)
