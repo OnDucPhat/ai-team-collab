@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 
 from fastapi import HTTPException
-from sqlalchemy import or_, select
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from app.core.database import get_engine
@@ -475,12 +475,29 @@ def remove_member(
         if channel.archived_at:
             raise HTTPException(409, "Channel is archived.")
         if target_id == actor_id:
+            # Removing yourself goes through the leave endpoint, which also guards
+            # the last member of a private channel.
             raise WorkspaceForbidden
         member = session.get(ChannelMember, (channel_id, workspace_id, target_id))
         if member is None:
             raise HTTPException(404, "Channel member not found.")
         session.delete(member)
         session.flush()
+
+
+def empties_private_channel(
+    session: Session, channel: Channel, channel_id: uuid.UUID
+) -> bool:
+    # A private channel with no members is invisible to every workspace role and
+    # cannot be rejoined, so removing or leaving as its last member is refused.
+    if channel.visibility != "private":
+        return False
+    remaining = session.scalar(
+        select(func.count())
+        .select_from(ChannelMember)
+        .where(ChannelMember.channel_id == channel_id)
+    )
+    return remaining <= 1
 
 
 def leave_channel(
@@ -496,6 +513,8 @@ def leave_channel(
         member = session.get(ChannelMember, (channel_id, workspace_id, user_id))
         if member is None:
             raise HTTPException(404, "Channel member not found.")
+        if empties_private_channel(session, channel, channel_id):
+            raise HTTPException(409, "The last member cannot leave a private channel.")
         session.delete(member)
         session.flush()
 

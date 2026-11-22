@@ -20,6 +20,7 @@ vi.mock('@/lib/realtime', () => ({
     }
     start() {}
     setChannel() {}
+    setTyping() {}
     stop() {
       sockets.stop()
     }
@@ -59,6 +60,137 @@ function mount(path = '/app/workspaces/team/channels/general') {
     </MemoryRouter>,
   )
 }
+
+it('clears a denied suggestion and lets the user reload canonical conversation access', async () => {
+  const user = userEvent.setup()
+  const message = {
+    id: 'source',
+    channel_id: 'general',
+    author_id: 'ada',
+    author_name: 'Ada',
+    content: 'Protected source',
+    created_at: '2026-11-12T00:00:00Z',
+  }
+  api((path) => {
+    if (path === `${base}/general/ai-capabilities`)
+      return reply({ enabled: true })
+    if (path.includes('/messages/reactions?'))
+      return reply({ items: [{ message_id: 'source', reactions: [] }] })
+    if (path === `${base}/general/tasks`) return reply([])
+    if (path === `${base}/general/messages`)
+      return reply({ items: [message], next_before: null })
+    if (path.endsWith('/suggest-task')) return reply({}, 404)
+  })
+  mount()
+  await user.click(await screen.findByRole('button', { name: 'Suggest task' }))
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('dialog', { name: 'Suggest task' }),
+    ).not.toBeInTheDocument(),
+  )
+  expect(screen.queryByText('Protected source')).not.toBeInTheDocument()
+  await user.click(screen.getByRole('button', { name: 'Refresh messages' }))
+  expect(await screen.findByText('Protected source')).toBeVisible()
+})
+
+it.each(['root', 'reply', 'search'])(
+  'creates a reviewed task from a %s and refreshes the board',
+  async (kind) => {
+    const user = userEvent.setup()
+    const root = {
+      id: 'm-root',
+      channel_id: 'general',
+      author_id: 'ada',
+      author_name: 'Ada',
+      content: 'Prepare a report',
+      created_at: '2026-11-12T00:00:00Z',
+      parent_message_id: null,
+      reply_count: 1,
+    }
+    const child = {
+      ...root,
+      id: 'm-reply',
+      parent_message_id: root.id,
+      content: 'Write the draft',
+      reply_count: 0,
+    }
+    const tasks: unknown[] = []
+    const fetch = api((path, init) => {
+      if (path === `${base}/general/tasks`) {
+        if (init?.method === 'POST') {
+          const task = {
+            ...JSON.parse(init.body as string),
+            id: 'task-created',
+            workspace_id: 'team',
+            channel_id: 'general',
+          }
+          tasks.push(task)
+          return reply(task, 201)
+        }
+        return reply(tasks)
+      }
+      if (path === `${base}/general/ai-capabilities`)
+        return reply({ enabled: true })
+      if (path.endsWith('/suggest-task'))
+        return reply({
+          suggestion: {
+            title: 'Draft task',
+            description: 'Review this description',
+          },
+        })
+      if (path === `${base}/general/messages`)
+        return reply({ items: [root], next_before: null })
+      if (path.includes('/messages/search?'))
+        return reply({ items: [child], next_before: null })
+      if (path.endsWith('/m-root/replies'))
+        return reply({ items: [child], next_before: null, parent: root })
+      if (path.includes('/messages/reactions?'))
+        return reply({
+          items: new URL(path, 'http://test').searchParams
+            .getAll('message_ids')
+            .map((message_id) => ({ message_id, reactions: [] })),
+        })
+    })
+    mount()
+    await screen.findByText(root.content)
+    if (kind === 'reply') {
+      await user.click(screen.getByRole('button', { name: '1 reply' }))
+      await screen.findByText(child.content)
+    } else if (kind === 'search') {
+      await user.type(screen.getByRole('searchbox'), 'draft')
+      await user.click(screen.getByRole('button', { name: 'Search messages' }))
+      await screen.findByText(child.content)
+    }
+    const article = screen
+      .getByText(kind === 'root' ? root.content : child.content)
+      .closest('article') as HTMLElement
+    await user.click(
+      within(article).getByRole('button', { name: 'Suggest task' }),
+    )
+    const dialog = await screen.findByRole('dialog', { name: 'Suggest task' })
+    const title = within(dialog).getByRole('textbox', { name: 'Task title' })
+    await waitFor(() => expect(title).toHaveValue('Draft task'))
+    expect(tasks).toHaveLength(0)
+    await user.clear(title)
+    await user.type(title, 'Reviewed task')
+    await user.click(
+      within(dialog).getByRole('button', { name: 'Create task' }),
+    )
+    expect(
+      await screen.findByRole('heading', { name: 'Reviewed task' }),
+    ).toBeVisible()
+    expect(
+      screen.queryByRole('dialog', { name: 'Suggest task' }),
+    ).not.toBeInTheDocument()
+    expect(tasks).toHaveLength(1)
+    const request = fetch.mock.calls.find(([path]) =>
+      String(path).endsWith('/suggest-task'),
+    )
+    expect(request?.[0]).toContain(
+      kind === 'root' ? 'm-root/suggest-task' : 'm-reply/suggest-task',
+    )
+  },
+)
 beforeEach(() => {
   sockets.options = []
   sockets.stop.mockClear()
@@ -90,6 +222,121 @@ function api(
   vi.stubGlobal('fetch', fetch)
   return fetch
 }
+
+it('refreshes notification counts through the existing channel socket', async () => {
+  let unread = 1
+  const fetch = api((path) =>
+    path === '/workspaces/team/notifications'
+      ? reply({ items: [], next_before: null, unread_count: unread })
+      : undefined,
+  )
+  mount()
+  expect(
+    await screen.findByRole(
+      'button',
+      { name: 'Notifications (1 unread)' },
+      { timeout: 3000 },
+    ),
+  ).toBeVisible()
+  unread = 2
+  const channelSocket = sockets.options.find((options) => options.onReady)!
+  act(() =>
+    channelSocket.onEvent?.({
+      type: 'notification.changed',
+      payload: { workspace_id: 'other' },
+    }),
+  )
+  expect(
+    screen.queryByRole('button', { name: 'Notifications (2 unread)' }),
+  ).not.toBeInTheDocument()
+  act(() =>
+    channelSocket.onEvent?.({
+      type: 'notification.changed',
+      payload: { workspace_id: 'team' },
+    }),
+  )
+  expect(
+    await screen.findByRole('button', { name: 'Notifications (2 unread)' }),
+  ).toBeVisible()
+  const calls = fetch.mock.calls.filter(
+    ([path]) => path === '/workspaces/team/notifications',
+  ).length
+  act(() => channelSocket.onReady?.())
+  await waitFor(() =>
+    expect(
+      fetch.mock.calls.filter(
+        ([path]) => path === '/workspaces/team/notifications',
+      ).length,
+    ).toBeGreaterThan(calls),
+  )
+})
+
+it('opens a mentioned message again after returning to latest history', async () => {
+  const user = userEvent.setup()
+  const message = {
+    id: 'old-message',
+    channel_id: 'general',
+    author_id: 'ada',
+    author_name: 'Ada',
+    content: 'Please review this mention',
+    created_at: '2026-11-05T00:00:00Z',
+  }
+  api((path) => {
+    if (path === '/workspaces/team/notifications')
+      return reply({
+        items: [
+          {
+            id: 'n1',
+            message_id: message.id,
+            channel_id: 'general',
+            channel_name: 'General',
+            parent_message_id: null,
+            author_name: 'Ada',
+            content: message.content,
+            created_at: message.created_at,
+            read_at: null,
+          },
+        ],
+        next_before: null,
+        unread_count: 1,
+      })
+    if (path.endsWith('/context'))
+      return reply({ items: [message], next_before: null })
+    if (path.includes('/messages/reactions?'))
+      return reply({ items: [{ message_id: message.id, reactions: [] }] })
+  })
+  mount()
+  const composer = await screen.findByRole('textbox', { name: 'Message' })
+  await user.type(composer, 'Keep this draft')
+  await user.click(
+    await screen.findByRole('button', { name: 'Notifications (1 unread)' }),
+  )
+  await user.click(screen.getByRole('link', { name: 'Open message' }))
+  expect(
+    await screen.findByRole('article', { name: 'Selected message' }),
+  ).toHaveTextContent(message.content)
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
+    'Keep this draft',
+  )
+  await user.click(
+    screen.getByRole('button', { name: 'Back to latest messages' }),
+  )
+  await waitFor(() =>
+    expect(
+      screen.queryByRole('article', { name: 'Selected message' }),
+    ).not.toBeInTheDocument(),
+  )
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
+    'Keep this draft',
+  )
+  await user.click(
+    screen.getByRole('button', { name: 'Notifications (1 unread)' }),
+  )
+  await user.click(screen.getByRole('link', { name: 'Open message' }))
+  expect(
+    await screen.findByRole('article', { name: 'Selected message' }),
+  ).toHaveTextContent(message.content)
+})
 
 it('uses current announcement capabilities and ignores a stale permissive refresh', async () => {
   let canPost = true

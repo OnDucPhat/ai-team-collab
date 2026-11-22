@@ -293,6 +293,7 @@ async def join_channel(
     "/{channel_id}/members/me",
     status_code=204,
     response_class=Response,
+    responses={409: {"description": "The last member cannot leave a private channel"}},
     dependencies=[Depends(require_same_origin)],
 )
 async def leave_channel(

@@ -70,6 +70,14 @@ Read [AGENTS.md](AGENTS.md) before you change the frontend. It lists the fronten
 rules for structure, styling, tests, and Git workflow, for people and for AI coding
 agents.
 
+## AI task suggestions (SCRUM-85)
+
+Channel members can choose **Suggest task** on a message or reply, edit the AI
+draft, and explicitly create a task on the channel board. AI failures leave manual
+entry available. Only the selected message is sent to the backend-configured
+DeepSeek provider. AI is disabled by default; this change adds no migration.
+See [the contract and configuration guide](docs/guides/ai-task-suggestions.md).
+
 ## Emoji reactions (SCRUM-79)
 
 Root messages, replies and search results share live emoji counts and the viewer's
@@ -80,6 +88,14 @@ idempotent desired states and safe retry after an uncertain response. Migration
 `a79e0044c001` adds the backend-only reactions table; application rollback retains
 it. The production smoke now checks reactions through Caddy as well as WebSocket
 reconnect and revocation. See [the API, recovery and rollback guide](docs/guides/emoji-reactions.md).
+
+## Member mentions and notifications
+
+Type `@` in a channel message or reply and select a member to notify them.
+Workspace **Notifications** shows unread mentions, explicit mark-as-read controls,
+and links to the exact message or reply. Migration `b80e0045c001` adds optional
+message annotations and the backend-only inbox; rollback retains both. See the
+[API, live-delivery and migration guide](docs/guides/member-mentions.md).
 
 ## Direct messages (SCRUM-87)
 

@@ -52,7 +52,11 @@ export function ChannelMemberConfirmation({
         id={`${id}-title`}
         className="font-display text-2xl font-bold wrap-anywhere"
       >
-        {name ? `Remove ${name}?` : 'Leave channel?'}
+        {name
+          ? `Remove ${name}?`
+          : lastPrivateMember
+            ? 'You cannot leave'
+            : 'Leave channel?'}
       </h2>
       <p
         id={`${id}-description`}
@@ -61,7 +65,7 @@ export function ChannelMemberConfirmation({
         {name
           ? 'This member will lose access to the conversation. A manager can add them again.'
           : lastPrivateMember
-            ? 'You are the last member of this private channel. After you leave, no one will be able to access it or add members. Are you sure you want to leave?'
+            ? 'You are the last member of this private channel, so you cannot leave it — that would leave it with no members and no way to rejoin. A manager can archive it instead.'
             : 'You will leave this conversation. You can rejoin a public channel; a private channel requires a manager to add you again.'}
       </p>
       <div className="mt-6 flex flex-wrap gap-3">
@@ -72,16 +76,18 @@ export function ChannelMemberConfirmation({
           onClick={onCancel}
           className="min-h-11 rounded-full border border-muted px-5 font-semibold disabled:opacity-60"
         >
-          Cancel
+          {!name && lastPrivateMember ? 'Close' : 'Cancel'}
         </button>
-        <button
-          type="button"
-          disabled={pending}
-          onClick={onConfirm}
-          className="min-h-11 rounded-full border border-danger px-5 font-semibold text-danger disabled:opacity-60"
-        >
-          {pending ? 'Saving…' : name ? 'Remove member' : 'Leave channel'}
-        </button>
+        {!(!name && lastPrivateMember) && (
+          <button
+            type="button"
+            disabled={pending}
+            onClick={onConfirm}
+            className="min-h-11 rounded-full border border-danger px-5 font-semibold text-danger disabled:opacity-60"
+          >
+            {pending ? 'Saving…' : name ? 'Remove member' : 'Leave channel'}
+          </button>
+        )}
       </div>
     </dialog>
   )

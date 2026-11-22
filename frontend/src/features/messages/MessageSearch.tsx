@@ -1,6 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { MessageItem } from './MessageItem'
 import { findMessages, MessageRequestError, type Message } from './messagesApi'
+import {
+  applyVersion,
+  noVersions,
+  type MessageVersions,
+} from './messageVersions'
 
 export type MessageSearchProps = {
   workspaceId: string
@@ -8,6 +13,8 @@ export type MessageSearchProps = {
   onOpen: (message: Message) => void | Promise<void>
   onRevoke: () => void
   members?: { user_id: string; display_name: string }[]
+  onSuggestTask?: (messageId: string, trigger: HTMLButtonElement) => void
+  versions?: MessageVersions
 }
 
 export function MessageSearch({
@@ -16,6 +23,8 @@ export function MessageSearch({
   onOpen,
   onRevoke,
   members,
+  onSuggestTask,
+  versions = noVersions,
 }: MessageSearchProps) {
   const [draft, setDraft] = useState('')
   const [query, setQuery] = useState('')
@@ -95,6 +104,14 @@ export function MessageSearch({
     } catch (reason) {
       if (current.signal.aborted) return
       if (
+        older &&
+        reason instanceof MessageRequestError &&
+        reason.status === 404
+      ) {
+        void search(q)
+        return
+      }
+      if (
         reason instanceof MessageRequestError &&
         [401, 403, 404].includes(reason.status)
       ) {
@@ -106,6 +123,9 @@ export function MessageSearch({
       if (!current.signal.aborted) setLoading(false)
     }
   }
+  const visible = items
+    .map((item) => applyVersion(item, versions.get(item.id)))
+    .filter((item) => !item.deleted_at)
   return (
     <section
       aria-label="Search this conversation"
@@ -202,17 +222,17 @@ export function MessageSearch({
           </button>
         </div>
       )}
-      {searched && !loading && items.length === 0 && (
+      {searched && !loading && visible.length === 0 && (
         <p className="py-3 text-sm text-muted">No matching messages.</p>
       )}
-      {items.length > 0 && (
+      {visible.length > 0 && (
         <div
           aria-label="Search results"
           className="mt-4 max-h-80 space-y-3 overflow-y-auto"
         >
-          {items.map((item) => (
+          {visible.map((item) => (
             <div key={item.id}>
-              <MessageItem message={item} />
+              <MessageItem message={item} onSuggestTask={onSuggestTask} />
               <button
                 type="button"
                 disabled={opening}

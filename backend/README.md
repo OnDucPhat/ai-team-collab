@@ -1,5 +1,19 @@
 # Backend
 
+Member mention request metadata and workspace notification endpoints are documented
+in [the mentions guide](../docs/guides/member-mentions.md). Apply migration
+`b80e0045c001` before starting the updated API.
+
+## AI task suggestions (SCRUM-85)
+
+The authenticated, same-origin suggestion route reads one authorized ordinary
+channel message and returns a title/description draft without persistence.
+It rechecks current session/membership before every provider attempt and before
+returning a result. Creation remains an explicit call to the task CRUD API.
+See [the HTTP/error/configuration guide](../docs/guides/ai-task-suggestions.md)
+and [ADR-0008](../docs/adr/0008-ai-feature-operations.md) for bounded retry,
+single-worker admission and sanitized usage logs. No migration is added.
+
 ## Emoji reactions (SCRUM-79)
 
 Run `alembic upgrade head` to add revision `a79e0044c001` after `4b5e89fafe4a`.
@@ -581,7 +595,7 @@ current channel membership, including for admins and owners.
 | `GET /{channel_id}/members` | Any member who can see the channel reads `{channel, current_user_id, members:[{user_id, display_name, joined_at, role, avatar_url}]}`. Private channels stay hidden from non-members. |
 | `POST /{channel_id}/members` | Body `{"user_id": "<workspace-member-uuid>"}`. Requires management permission on a visible, non-archived channel; returns 201 `{user_id, display_name, joined_at, role, avatar_url}`. A non-workspace user returns 404, a duplicate 409, an archived channel 409. |
 | `POST /{channel_id}/join` | The caller self-joins a visible `public` channel and receives `{user_id, display_name, joined_at, role, avatar_url}`. A private or archived channel returns 404; an existing membership returns 409. |
-| `DELETE /{channel_id}/members/me` | The caller leaves a visible channel (204). Any member may leave, including the last private-channel member; the UI warns that the channel becomes inaccessible. |
+| `DELETE /{channel_id}/members/me` | The caller leaves a visible channel (204). The last member of a private channel cannot leave and receives 409, because the channel would become inaccessible with no way to rejoin; a manager can archive it instead. |
 | `DELETE /{channel_id}/members/{user_id}` | Requires management permission on a visible, non-archived channel; removes a member (204). A non-member target returns 404, an archived channel 409. |
 
 Responses for channel metadata preserve `id`, `workspace_id`, `name`,
@@ -654,7 +668,8 @@ The header displays topic and groups topic editing, rename, archive and Members
 in one keyboard-accessible menu. The Members dialog consumes
 `GET /{channel_id}/members` (channel summary, `current_user_id`, and members with
 `user_id`, `display_name`, `joined_at`, `role`, `avatar_url`). Owners/admins can add
-and remove; any current member can leave after confirmation.
+and remove; a current member can leave after confirmation, except the last member
+of a private channel, who is refused (409) so the channel cannot be orphaned.
 Membership changes notify the affected authenticated sessions after commit,
 including a removed private member who no longer passes visibility checks. Removal
 and leave immediately revoke every affected session’s channel room. Other current
@@ -786,3 +801,12 @@ The directory and members navigation expose a switcher with live membership-filt
 results, current/default indicators and name search. Choosing a workspace changes
 the current context; it does not change the account default. Escape closes it and
 returns focus. No workspace list is kept in persistent client storage.
+
+## Private file attachments (SCRUM-86)
+
+Messages and replies accept optional attachment_ids; a file-only message is valid.
+Uploads and delivery use authenticated Cloudinary storage through the backend,
+using existing server credentials. Files inherit current channel access, not a
+public URL. Apply c86e0066c001 (after b80e0045c001) and schedule expired-file cleanup before rollout.
+See [the contract, limits, cleanup and rollback guide](../docs/guides/file-attachments.md)
+and [ADR 0007](../docs/adr/0007-private-attachments.md).

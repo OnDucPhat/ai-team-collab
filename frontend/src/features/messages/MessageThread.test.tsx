@@ -32,6 +32,107 @@ const message = {
 }
 const page = (items = [message]) => Response.json({ items, next_before: null })
 const fetchMock = vi.fn()
+
+it('keeps the draft and asks to reselect a mention rejected by the server', async () => {
+  const user = userEvent.setup()
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url.includes('/mention-members'))
+      return Response.json([{ id: 'carol', display_name: 'Carol' }])
+    if (init?.method === 'POST') return new Response(null, { status: 422 })
+    return page()
+  })
+  render(<MessageThread workspaceId="w1" channelId="c1" canPost />)
+  await screen.findByText('Hello team')
+  const input = screen.getByRole('textbox', { name: 'Message' })
+  await user.type(input, '@Car')
+  await user.click(await screen.findByRole('option', { name: '@Carol' }))
+  await user.click(screen.getByRole('button', { name: 'Send message' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'select mentions again with @',
+  )
+  expect(input).toHaveValue('@Carol ')
+})
+
+it('retries a selected mention with the same identity, ranges and request ID', async () => {
+  const user = userEvent.setup()
+  const bodies: Record<string, unknown>[] = []
+  fetchMock.mockImplementation(async (url: string, init?: RequestInit) => {
+    if (url.includes('/mention-members'))
+      return Response.json([{ id: 'carol', display_name: 'Carol' }])
+    if (init?.method === 'POST') {
+      const body = JSON.parse(String(init.body))
+      bodies.push(body)
+      if (bodies.length === 1) throw new TypeError('offline')
+      return Response.json({
+        ...message,
+        id: 'sent',
+        content: body.content,
+        mentions: body.mentions,
+      })
+    }
+    return page()
+  })
+  render(<MessageThread workspaceId="w1" channelId="c1" canPost />)
+  await screen.findByText('Hello team')
+  const input = screen.getByRole('textbox', { name: 'Message' })
+  await user.type(input, '@Car')
+  await user.click(await screen.findByRole('option', { name: '@Carol' }))
+  await user.click(screen.getByRole('button', { name: 'Send message' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent(
+    'could not confirm delivery',
+  )
+  expect(input).toHaveValue('@Carol ')
+  await user.click(screen.getByRole('button', { name: 'Send message' }))
+  await waitFor(() => expect(input).toHaveValue(''))
+  expect(bodies).toHaveLength(2)
+  expect(bodies[0]).toEqual(bodies[1])
+  expect(bodies[0].mentions).toEqual([{ user_id: 'carol', start: 0, end: 6 }])
+})
+
+it.each([false, true])(
+  'opens a notification target in history (reply=%s)',
+  async (reply) => {
+    const root = { ...message, id: 'old-root', content: 'An older root' }
+    const child = {
+      ...message,
+      id: 'old-reply',
+      parent_message_id: root.id,
+      content: 'An older mention',
+    }
+    fetchMock.mockImplementation(async (url: string) => {
+      if (url.includes('/replies/context'))
+        return Response.json({
+          items: [child],
+          parent: root,
+          next_before: null,
+        })
+      if (url.endsWith('/context')) return page([root])
+      return page([])
+    })
+    render(
+      <MessageThread
+        workspaceId="w1"
+        channelId="c1"
+        canPost
+        targetId={reply ? child.id : root.id}
+        targetParentId={reply ? root.id : undefined}
+      />,
+    )
+    expect(
+      await screen.findByRole('article', { name: 'Selected message' }),
+    ).toHaveTextContent(reply ? child.content : root.content)
+    const context = fetchMock.mock.calls
+      .map(([url]) => String(url))
+      .find((url) => url.includes('/context'))
+    if (reply) {
+      expect(context).toContain(`/messages/${root.id}/replies/context`)
+      expect(context).toContain(`target=${child.id}`)
+      expect(
+        screen.getByRole('dialog', { name: 'Thread replies' }),
+      ).toBeVisible()
+    } else expect(context).toContain(`/messages/${root.id}/context`)
+  },
+)
 beforeEach(() => {
   vi.stubGlobal('fetch', fetchMock)
   fetchMock.mockResolvedValue(page())
@@ -40,6 +141,26 @@ afterEach(() => {
   vi.restoreAllMocks()
   vi.unstubAllGlobals()
   fetchMock.mockReset()
+})
+
+it('keeps the reply panel open when Escape belongs to a modal task dialog', async () => {
+  const user = userEvent.setup()
+  render(<MessageThread workspaceId="w1" channelId="c1" canPost />)
+  await screen.findByText('Hello team')
+  fetchMock.mockResolvedValueOnce(page([]))
+  await user.click(screen.getByRole('button', { name: 'Reply' }))
+  await screen.findByRole('textbox', { name: 'Reply' })
+  const modal = document.createElement('dialog')
+  modal.setAttribute('open', '')
+  const input = document.createElement('input')
+  modal.append(input)
+  document.body.append(modal)
+  try {
+    fireEvent.keyDown(input, { key: 'Escape' })
+    expect(screen.getByRole('dialog', { name: 'Thread replies' })).toBeVisible()
+  } finally {
+    modal.remove()
+  }
 })
 
 it('keeps announcement history and both composers read-only for a member', async () => {
@@ -689,7 +810,8 @@ it.each([false, true])(
     fireEvent(window, new Event('focus'))
     await waitFor(() =>
       expect(
-        fetchMock.mock.calls.filter(([url]) => url.endsWith('/context')).length,
+        fetchMock.mock.calls.filter(([url]) => String(url).includes('/context'))
+          .length,
       ).toBeGreaterThan(1),
     )
     expect(log).toHaveTextContent(result.content)
@@ -730,4 +852,166 @@ it('retries an unavailable conversation from the refresh button', async () => {
   expect(fetchMock.mock.calls.length).toBeGreaterThan(calls)
   expect(screen.getByRole('textbox', { name: 'Message' })).toBeEnabled()
   expect(screen.queryByRole('alert')).toBeNull()
+})
+
+it('sends a file-only message and reuses its request ID after a lost acknowledgement', async () => {
+  const file = {
+    id: 'file1',
+    filename: 'report.pdf',
+    size: 100,
+    content_type: 'application/pdf',
+    has_preview: false,
+  }
+  let loseAcknowledgement = true
+  const sends: Record<string, unknown>[] = []
+  fetchMock.mockImplementation(async (url: string, init: RequestInit = {}) => {
+    if (url.endsWith('/attachments'))
+      return Response.json(file, { status: 201 })
+    if (init.method === 'POST') {
+      const body = JSON.parse(String(init.body))
+      sends.push(body)
+      if (loseAcknowledgement) throw new Error('lost acknowledgement')
+      return Response.json(
+        { ...message, id: 'm2', content: '', attachments: [file] },
+        { status: 201 },
+      )
+    }
+    return page()
+  })
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  fireEvent.change(screen.getByLabelText('Message files'), {
+    target: { files: [new File(['test'], 'report.pdf')] },
+  })
+  const button = screen.getByRole('button', { name: 'Send message' })
+  await waitFor(() => expect(button).toBeEnabled())
+  fireEvent.click(button)
+  await screen.findByText(/could not confirm delivery/)
+  expect(screen.getByText('report.pdf')).toBeVisible()
+  loseAcknowledgement = false
+  fireEvent.click(button)
+  expect(
+    await screen.findByRole('link', { name: 'Download report.pdf' }),
+  ).toHaveAttribute(
+    'href',
+    '/workspaces/w1/channels/c1/messages/attachments/file1/download',
+  )
+  expect(sends).toHaveLength(2)
+  expect(sends[0]).toEqual(sends[1])
+  expect(sends[0].attachment_ids).toEqual(['file1'])
+  expect(
+    screen.queryByRole('button', { name: 'Remove report.pdf' }),
+  ).not.toBeInTheDocument()
+})
+
+it('discards an upload result when switching channels', async () => {
+  let finish: (value: Response) => void = () => {}
+  fetchMock.mockImplementation((url: string) =>
+    url.endsWith('/attachments')
+      ? new Promise<Response>((resolve) => {
+          finish = resolve
+        })
+      : Promise.resolve(page()),
+  )
+  const view = render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  fireEvent.change(screen.getByLabelText('Message files'), {
+    target: { files: [new File(['test'], 'stale.pdf')] },
+  })
+  await screen.findByText('stale.pdf')
+  view.rerender(<MessageThread canPost workspaceId="w1" channelId="c2" />)
+  await act(async () =>
+    finish(
+      Response.json({
+        id: 'stale',
+        filename: 'stale.pdf',
+        size: 4,
+        content_type: 'application/pdf',
+        has_preview: false,
+      }),
+    ),
+  )
+  expect(screen.queryByText('stale.pdf')).not.toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Send message' })).toBeDisabled()
+})
+
+const draftFile = {
+  id: 'file1',
+  filename: 'report.pdf',
+  size: 100,
+  content_type: 'application/pdf',
+  has_preview: false,
+}
+
+it('keeps the draft and history when a draft file is no longer available', async () => {
+  const user = userEvent.setup()
+  fetchMock.mockImplementation(async (url: string, init: RequestInit = {}) => {
+    if (url.endsWith('/attachments'))
+      return Response.json(draftFile, { status: 201 })
+    if (init.method === 'POST') return Response.json({}, { status: 409 })
+    return page()
+  })
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  await user.type(screen.getByRole('textbox', { name: 'Message' }), 'See file')
+  fireEvent.change(screen.getByLabelText('Message files'), {
+    target: { files: [new File(['test'], 'report.pdf')] },
+  })
+  const button = screen.getByRole('button', { name: 'Send message' })
+  await waitFor(() => expect(button).toBeEnabled())
+  await user.click(button)
+  expect(
+    await screen.findByText(
+      'A file in this draft is no longer available. Remove it and attach it again.',
+    ),
+  ).toBeVisible()
+  expect(screen.getByRole('textbox', { name: 'Message' })).toHaveValue(
+    'See file',
+  )
+  expect(screen.getByText('Hello team')).toBeVisible()
+  expect(
+    screen.getByRole('button', { name: 'Remove report.pdf' }),
+  ).toBeVisible()
+})
+
+it('sends reply files with the reply and keeps the main composer empty', async () => {
+  const user = userEvent.setup()
+  const posts: { url: string; body: Record<string, unknown> }[] = []
+  fetchMock.mockImplementation(async (url: string, init: RequestInit = {}) => {
+    if (url.endsWith('/attachments'))
+      return Response.json(draftFile, { status: 201 })
+    if (init.method === 'POST') {
+      const body = JSON.parse(String(init.body))
+      posts.push({ url, body })
+      return Response.json(
+        {
+          ...message,
+          id: 'r1',
+          content: '',
+          parent_message_id: 'm1',
+          attachments: [draftFile],
+        },
+        { status: 201 },
+      )
+    }
+    return page(url.includes('/replies') ? [] : [message])
+  })
+  render(<MessageThread canPost workspaceId="w1" channelId="c1" />)
+  await screen.findByText('Hello team')
+  await user.click(screen.getByRole('button', { name: 'Reply' }))
+  fireEvent.change(await screen.findByLabelText('Reply files'), {
+    target: { files: [new File(['test'], 'report.pdf')] },
+  })
+  const send = screen.getByRole('button', { name: 'Send reply' })
+  await waitFor(() => expect(send).toBeEnabled())
+  expect(
+    screen.getByRole('list', { name: 'Reply files selected' }),
+  ).toBeVisible()
+  expect(
+    screen.queryByRole('list', { name: 'Message files selected' }),
+  ).not.toBeInTheDocument()
+  await user.click(send)
+  await waitFor(() => expect(posts).toHaveLength(1))
+  expect(posts[0].url).toContain('/messages/m1/replies')
+  expect(posts[0].body.attachment_ids).toEqual(['file1'])
 })

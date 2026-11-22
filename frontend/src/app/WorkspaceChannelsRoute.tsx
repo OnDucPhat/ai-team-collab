@@ -1,9 +1,11 @@
-import { useCallback } from 'react'
-import { useParams } from 'react-router'
-import { MessageThread } from '@/features/messages/MessageThread'
+import { useCallback, useMemo, useState, type ComponentProps } from 'react'
+import { useParams, useSearchParams } from 'react-router'
+import { NotificationsButton } from '@/features/notifications/NotificationsButton'
 import { ChannelsPage } from '@/features/channels/ChannelsPage'
 import { ChannelRequestError } from '@/features/channels/channelsApi'
-import { TaskBoard } from '@/features/tasks/TaskBoard'
+import { ChannelTaskBoard } from './ChannelTaskBoard'
+import { ChannelConversation } from './ChannelConversation'
+import { ChannelTasksContext } from './channelTasksContext'
 import { WorkspaceSwitcher } from '@/features/workspaces/WorkspaceSwitcher'
 import {
   listMembers,
@@ -39,6 +41,32 @@ function ChannelWorkspaceSwitcher({
   )
 }
 
+function MentionConversation(
+  props: ComponentProps<typeof ChannelConversation>,
+) {
+  const [params, setParams] = useSearchParams()
+  const targetId = params.get('message') ?? undefined
+  const targetParentId = params.get('thread') ?? undefined
+  return (
+    <ChannelConversation
+      {...props}
+      targetId={targetId}
+      targetParentId={targetParentId}
+      onClearTarget={() => {
+        setParams(
+          (current) => {
+            const next = new URLSearchParams(current)
+            next.delete('message')
+            next.delete('thread')
+            return next
+          },
+          { replace: true },
+        )
+      }}
+    />
+  )
+}
+
 type WorkspaceChannelsRouteProps = {
   collapsedByWorkspace: ReadonlyMap<string, ReadonlySet<string | null>>
   onToggleCategory: (workspaceId: string, category: string | null) => void
@@ -49,6 +77,11 @@ export function WorkspaceChannelsRoute({
   onToggleCategory,
 }: WorkspaceChannelsRouteProps) {
   const { workspaceId = '', channelId } = useParams()
+  const [revision, setRevision] = useState(0)
+  const tasks = useMemo(
+    () => ({ revision, created: () => setRevision((value) => value + 1) }),
+    [revision],
+  )
   const loadWorkspace = useCallback(
     async (signal: AbortSignal) => {
       try {
@@ -60,6 +93,8 @@ export function WorkspaceChannelsRoute({
           name: workspace.name,
           canCreatePrivate:
             workspace.role === 'admin' || workspace.role === 'owner',
+          canCreateAnnouncement:
+            workspace.role === 'admin' || workspace.role === 'owner',
         }
       } catch (error) {
         if (error instanceof WorkspaceRequestError)
@@ -70,17 +105,20 @@ export function WorkspaceChannelsRoute({
     [workspaceId],
   )
   return (
-    <ChannelsPage
-      key={workspaceId}
-      workspaceId={workspaceId}
-      channelId={channelId}
-      collapsed={collapsedByWorkspace.get(workspaceId) ?? new Set()}
-      onToggleCategory={(category) => onToggleCategory(workspaceId, category)}
-      loadWorkspace={loadWorkspace}
-      loadMemberCandidates={loadMemberCandidates}
-      Switcher={ChannelWorkspaceSwitcher}
-      Conversation={MessageThread}
-      Tasks={TaskBoard}
-    />
+    <ChannelTasksContext.Provider value={tasks}>
+      <ChannelsPage
+        key={workspaceId}
+        workspaceId={workspaceId}
+        channelId={channelId}
+        collapsed={collapsedByWorkspace.get(workspaceId) ?? new Set()}
+        onToggleCategory={(category) => onToggleCategory(workspaceId, category)}
+        loadWorkspace={loadWorkspace}
+        loadMemberCandidates={loadMemberCandidates}
+        Switcher={ChannelWorkspaceSwitcher}
+        Conversation={MentionConversation}
+        Notifications={NotificationsButton}
+        Tasks={ChannelTaskBoard}
+      />
+    </ChannelTasksContext.Provider>
   )
 }

@@ -10,8 +10,9 @@ already in the channel. Arrow Up/Down and Home/End choose an option; Enter adds 
 Escape closes suggestions, and Tab moves to the next control. Native modal dialogs
 contain focus and restore it on cancel/close. Remove controls exclude the viewer;
 self-removal uses **Leave channel**. Both removal and leave require confirmation.
-The last private member is warned that leaving makes the channel inaccessible to
-everyone; confirming is permitted. The channel/history is retained, and private
+The last member of a private channel cannot leave: doing so would leave it with no
+members and no way back in, so the request is refused (409) and the UI explains a
+manager can archive it instead. The channel/history is retained, and private
 self-join stays forbidden.
 
 The joined-channel sidebar omits non-memberships. **Browse public channels** keeps
@@ -34,7 +35,8 @@ All requests use the existing session cookie and backend HTTP API:
   owner/admin can add a current workspace member. Cross-workspace targets return
   404, duplicate adds return 409, and regular members receive 403 without writes.
 - `DELETE .../channels/{channel_id}/members/{user_id}` removes another member;
-  `DELETE .../channels/{channel_id}/members/me` leaves. Both return 204.
+  `DELETE .../channels/{channel_id}/members/me` leaves (204), except the last member
+  of a private channel, which is refused with 409.
 
 Committed membership writes invalidate the affected user’s sidebars on every
 valid session, including when removed from a private channel. Other authorized

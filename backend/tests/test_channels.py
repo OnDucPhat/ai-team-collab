@@ -1529,14 +1529,13 @@ def test_leave_when_not_a_member_returns_404(channel_client):
 
 
 @requires_database
-def test_last_member_can_leave_private_channel(channel_client):
+def test_last_member_cannot_leave_private_channel(channel_client):
     client, _, _, workspace_id = channel_client
     channel = make_channel(client, workspace_id, "secret", "private")
     response = client.delete(
         f"{members_url(workspace_id, channel['id'])}/me", headers=ORIGIN
     )
-    assert response.status_code == 204
-    assert client.get(members_url(workspace_id, channel["id"])).status_code == 404
+    assert response.status_code == 409
 
 
 @requires_database

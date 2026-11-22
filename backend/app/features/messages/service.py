@@ -1,14 +1,23 @@
-from datetime import datetime
+from datetime import UTC, datetime
 from uuid import UUID
 
 from fastapi import HTTPException
-from sqlalchemy import func, select, tuple_
-from sqlalchemy.orm import Session
+from sqlalchemy import delete, exists, func, select, tuple_
+from sqlalchemy.orm import Session, aliased
 
 from app.features.auth.models import User
 from app.features.channels.service import can_manage, require_channel, transaction
+from app.features.messages.attachment_service import (
+    attached_ids,
+    claim,
+    retire,
+    with_files,
+)
+from app.features.messages.mentions_service import surviving_mentions, validate_mentions
 from app.features.messages.models import Message
+from app.features.messages.reactions_models import MessageReaction
 from app.features.messages.schemas import (
+    EditMessageRequest,
     MessageMatch,
     MessagePage,
     MessageResponse,
@@ -16,7 +25,31 @@ from app.features.messages.schemas import (
     ReplyPage,
     SendMessageRequest,
 )
+from app.features.notifications.models import MentionNotification
 from app.features.workspaces.models import WorkspaceMember
+
+LIVE = Message.deleted_at.is_(None)
+_Reply = aliased(Message)
+# A deleted thread parent stays as a placeholder only while a live reply needs it.
+VISIBLE = LIVE | exists().where(
+    _Reply.parent_message_id == Message.id, _Reply.deleted_at.is_(None)
+)
+
+
+def reply_count(parent_id):
+    return select(func.count()).where(Message.parent_message_id == parent_id, LIVE)
+
+
+def reply_counts(session: Session, parent_ids: list[UUID]) -> dict[UUID, int]:
+    if not parent_ids:
+        return {}
+    return dict(
+        session.execute(
+            select(Message.parent_message_id, func.count())
+            .where(Message.parent_message_id.in_(parent_ids), LIVE)
+            .group_by(Message.parent_message_id)
+        ).all()
+    )
 
 
 def response(
@@ -32,12 +65,16 @@ def response(
         author_name=author_name,
         author_role=author_role,
         content=message.content,
+        mentions=message.mentions,
         created_at=message.created_at,
+        edited_at=message.edited_at,
+        deleted_at=message.deleted_at,
         parent_message_id=message.parent_message_id,
         reply_count=reply_count,
     )
 
 
+@with_files
 def send_message(
     session: Session,
     workspace_id: UUID,
@@ -58,7 +95,7 @@ def send_message(
                 "Only workspace admins and owners can post in announcement channels.",
             )
         if parent_message_id is not None:
-            require_parent(session, channel_id, parent_message_id)
+            require_parent(session, channel_id, parent_message_id, live=True)
         message = session.scalar(
             select(Message).where(
                 Message.channel_id == channel_id,
@@ -70,27 +107,37 @@ def send_message(
         if message is not None and (
             message.content != body.content
             or message.parent_message_id != parent_message_id
+            or attached_ids(session, message.id) != body.attachment_ids
+            or message.mentions != [m.model_dump(mode="json") for m in body.mentions]
         ):
             raise HTTPException(409, "This request already sent different text.")
         if message is None:
+            validate_mentions(session, channel_id, body)
             message = Message(
                 channel_id=channel_id,
                 author_id=user_id,
                 client_request_id=body.client_request_id,
                 content=body.content,
+                mentions=[m.model_dump(mode="json") for m in body.mentions],
                 parent_message_id=parent_message_id,
             )
             session.add(message)
             session.flush()
+            claim(session, channel_id, user_id, message.id, body.attachment_ids)
+            session.add_all(
+                [
+                    MentionNotification(message_id=message.id, recipient_id=recipient)
+                    for recipient in {m.user_id for m in body.mentions} - {user_id}
+                ]
+            )
         name = session.scalar(select(User.display_name).where(User.id == user_id))
-        count = session.scalar(
-            select(func.count()).where(Message.parent_message_id == message.id)
-        )
+        count = session.scalar(reply_count(message.id))
         return response(
             message, name, count, author_role(session, workspace_id, user_id)
         ), created
 
 
+@with_files
 def list_messages(
     session: Session,
     workspace_id: UUID,
@@ -117,6 +164,7 @@ def list_messages(
             .where(
                 Message.channel_id == channel_id,
                 Message.parent_message_id == parent_message_id,
+                VISIBLE,
             )
         )
         if before is not None:
@@ -139,18 +187,8 @@ def list_messages(
         ).all()
         page_rows = rows[:limit]
         counts = (
-            dict(
-                session.execute(
-                    select(Message.parent_message_id, func.count())
-                    .where(
-                        Message.parent_message_id.in_(
-                            [message.id for message, _, _ in page_rows]
-                        )
-                    )
-                    .group_by(Message.parent_message_id)
-                ).all()
-            )
-            if page_rows and parent_message_id is None
+            reply_counts(session, [message.id for message, _, _ in page_rows])
+            if parent_message_id is None
             else {}
         )
         items = [
@@ -163,11 +201,7 @@ def list_messages(
             name = session.scalar(
                 select(User.display_name).where(User.id == parent.author_id)
             )
-            count = session.scalar(
-                select(func.count()).where(
-                    Message.parent_message_id == parent_message_id
-                )
-            )
+            count = session.scalar(reply_count(parent_message_id))
             return ReplyPage(
                 items=items,
                 next_before=next_before,
@@ -181,19 +215,22 @@ def list_messages(
         return MessagePage(items=items, next_before=next_before)
 
 
-def require_parent(session: Session, channel_id: UUID, parent_id: UUID) -> Message:
-    parent = session.scalar(
-        select(Message).where(
-            Message.id == parent_id,
-            Message.channel_id == channel_id,
-            Message.parent_message_id.is_(None),
-        )
+def require_parent(
+    session: Session, channel_id: UUID, parent_id: UUID, live: bool = False
+) -> Message:
+    query = select(Message).where(
+        Message.id == parent_id,
+        Message.channel_id == channel_id,
+        Message.parent_message_id.is_(None),
     )
+    # Readers may still open a deleted parent's thread; nobody may add to it.
+    parent = session.scalar(query.where(LIVE) if live else query)
     if parent is None:
         raise HTTPException(404, "Thread not found.")
     return parent
 
 
+@with_files
 def parent_snapshot(
     session: Session,
     workspace_id: UUID,
@@ -209,9 +246,7 @@ def parent_snapshot(
         name = session.scalar(
             select(User.display_name).where(User.id == parent.author_id)
         )
-        count = session.scalar(
-            select(func.count()).where(Message.parent_message_id == parent_id)
-        )
+        count = session.scalar(reply_count(parent_id))
         return response(
             parent, name, count, author_role(session, workspace_id, parent.author_id)
         )
@@ -243,13 +278,7 @@ def serialize_messages(
             .where(User.id.in_({message.author_id for message in messages}))
         )
     }
-    counts = dict(
-        session.execute(
-            select(Message.parent_message_id, func.count())
-            .where(Message.parent_message_id.in_([m.id for m in messages]))
-            .group_by(Message.parent_message_id)
-        ).all()
-    )
+    counts = reply_counts(session, [m.id for m in messages])
     return [
         response(
             m, authors[m.author_id][0], counts.get(m.id, 0), authors[m.author_id][1]
@@ -268,6 +297,7 @@ def find_highlights(content: str, q: str) -> list[tuple[int, int]]:
     return spans
 
 
+@with_files
 def search_messages(
     session: Session,
     workspace_id: UUID,
@@ -291,6 +321,7 @@ def search_messages(
         )
         query = select(Message).where(
             Message.channel_id == channel_id,
+            LIVE,
             Message.content.icontains(q, autoescape=True),
         )
         if author_id is not None:
@@ -326,6 +357,7 @@ def search_messages(
         )
 
 
+@with_files
 def message_context(
     session: Session,
     workspace_id: UUID,
@@ -340,7 +372,7 @@ def message_context(
         )
         target = session.scalar(
             select(Message).where(
-                Message.channel_id == channel_id, Message.id == target_id
+                Message.channel_id == channel_id, Message.id == target_id, VISIBLE
             )
         )
         if target is None:
@@ -354,6 +386,7 @@ def message_context(
         query = select(Message).where(
             Message.channel_id == channel_id,
             Message.parent_message_id == parent_id,
+            VISIBLE,
         )
         key = (target.created_at, target.id)
         older = list(
@@ -379,3 +412,80 @@ def message_context(
                 **result, parent=serialize_messages(session, workspace_id, [parent])[0]
             )
         return MessagePage(**result)
+
+
+def require_own_message(
+    session: Session, channel_id: UUID, user_id: UUID, message_id: UUID
+) -> Message:
+    message = session.scalar(
+        select(Message)
+        .where(Message.id == message_id, Message.channel_id == channel_id, LIVE)
+        .with_for_update()
+    )
+    if message is None:
+        raise HTTPException(404, "Message not found.")
+    if message.author_id != user_id:
+        raise HTTPException(403, "You can only change your own messages.")
+    return message
+
+
+@with_files
+def edit_message(
+    session: Session,
+    workspace_id: UUID,
+    channel_id: UUID,
+    user_id: UUID,
+    message_id: UUID,
+    body: EditMessageRequest,
+) -> tuple[MessageResponse, bool]:
+    with transaction(session):
+        channel, role = require_channel(
+            session, workspace_id, channel_id, user_id, require_membership=True
+        )
+        message = require_own_message(session, channel_id, user_id, message_id)
+        # Editing publishes new text, so it follows the current posting rule.
+        if channel.type == "announcement" and not can_manage(role):
+            raise HTTPException(
+                403,
+                "Only workspace admins and owners can post in announcement channels.",
+            )
+        if not body.content.strip() and not attached_ids(session, message.id):
+            raise HTTPException(422, "Use nonblank text without control characters.")
+        changed = message.content != body.content
+        if changed:
+            message.content = body.content
+            message.edited_at = datetime.now(UTC)
+            message.mentions = surviving_mentions(
+                session, channel_id, body.content, message.mentions or []
+            )
+            session.flush()
+        return serialize_messages(session, workspace_id, [message])[0], changed
+
+
+def delete_message(
+    session: Session,
+    workspace_id: UUID,
+    channel_id: UUID,
+    user_id: UUID,
+    message_id: UUID,
+) -> UUID | None:
+    """Erase the author's text and return the thread parent it belonged to."""
+    with transaction(session):
+        require_channel(
+            session, workspace_id, channel_id, user_id, require_membership=True
+        )
+        message = require_own_message(session, channel_id, user_id, message_id)
+        message.content = ""
+        message.deleted_at = datetime.now(UTC)
+        message.mentions = []
+        session.execute(
+            delete(MessageReaction).where(MessageReaction.message_id == message_id)
+        )
+        session.execute(
+            delete(MentionNotification).where(
+                MentionNotification.message_id == message_id
+            )
+        )
+        retire(session, message_id)
+        session.flush()
+        return message.parent_message_id

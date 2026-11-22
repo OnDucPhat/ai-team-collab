@@ -177,6 +177,16 @@ export function ChannelMembersDialog({
         onAccessError(reason)
         return
       }
+      if (
+        reason instanceof ChannelRequestError &&
+        reason.status === 409 &&
+        action === 'leave'
+      ) {
+        setError(
+          'You are the last member of this private channel, so you cannot leave it. A manager can archive it instead.',
+        )
+        return
+      }
       setError(
         'We could not confirm the change. Review the refreshed member list before trying again.',
       )

@@ -166,14 +166,19 @@ it('hides manager controls from members but allows leaving', async () => {
   await waitFor(() => expect(left).toHaveBeenCalledOnce())
 })
 
-it('warns the last private member before leaving and supports Escape cancellation', async () => {
+it('tells the last private member they cannot leave and supports Escape cancellation', async () => {
   const user = userEvent.setup()
   members = [ada]
   mount(true, 'private')
   await user.click(await screen.findByRole('button', { name: 'Leave channel' }))
-  expect(screen.getByRole('alertdialog')).toHaveTextContent(
-    /last member.*private channel.*no one.*access/i,
+  const dialog = screen.getByRole('alertdialog')
+  expect(dialog).toHaveTextContent(
+    /last member.*private channel.*cannot leave/i,
   )
+  expect(
+    within(dialog).queryByRole('button', { name: 'Leave channel' }),
+  ).toBeNull()
+  expect(within(dialog).getByRole('button', { name: 'Close' })).toBeVisible()
   await user.keyboard('{Escape}')
   expect(screen.queryByRole('alertdialog')).toBeNull()
   expect(screen.getByRole('button', { name: 'Leave channel' })).toHaveFocus()
