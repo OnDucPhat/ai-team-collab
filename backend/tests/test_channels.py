@@ -1857,9 +1857,7 @@ def test_membership_notifications_follow_commit_and_failures_do_not_undo_writes(
     assert added.json()["role"] == "member"
     assert added.json()["avatar_url"] is None
     assert (
-        client.post(
-            url, json={"user_id": str(ids["bob"])}, headers=ORIGIN
-        ).status_code
+        client.post(url, json={"user_id": str(ids["bob"])}, headers=ORIGIN).status_code
         == 201
     )
     assert (
