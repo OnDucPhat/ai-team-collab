@@ -2,6 +2,7 @@ import { useEffect, useId, useRef } from 'react'
 
 export type ChannelMemberConfirmationProps = {
   name?: string
+  isChannelCreator: boolean
   lastPrivateMember: boolean
   pending: boolean
   onCancel: () => void
@@ -10,6 +11,7 @@ export type ChannelMemberConfirmationProps = {
 
 export function ChannelMemberConfirmation({
   name,
+  isChannelCreator,
   lastPrivateMember,
   pending,
   onCancel,
@@ -54,9 +56,11 @@ export function ChannelMemberConfirmation({
       >
         {name
           ? `Remove ${name}?`
-          : lastPrivateMember
-            ? 'You cannot leave'
-            : 'Leave channel?'}
+          : isChannelCreator
+            ? 'Delete this channel?'
+            : lastPrivateMember
+              ? 'You cannot leave'
+              : 'Leave channel?'}
       </h2>
       <p
         id={`${id}-description`}
@@ -64,9 +68,11 @@ export function ChannelMemberConfirmation({
       >
         {name
           ? 'This member will lose access to the conversation. A manager can add them again.'
-          : lastPrivateMember
-            ? 'You are the last member of this private channel, so you cannot leave it — that would leave it with no members and no way to rejoin. A manager can archive it instead.'
-            : 'You will leave this conversation. You can rejoin a public channel; a private channel requires a manager to add you again.'}
+          : isChannelCreator
+            ? 'You created this private channel. Leaving will delete it for everyone — all messages and members will be removed. This cannot be undone.'
+            : lastPrivateMember
+              ? 'You are the last member of this private channel, so you cannot leave it — that would leave it with no members and no way to rejoin. A manager can archive it instead.'
+              : 'You will leave this conversation. You can rejoin a public channel; a private channel requires a manager to add you again.'}
       </p>
       <div className="mt-6 flex flex-wrap gap-3">
         <button
@@ -85,7 +91,13 @@ export function ChannelMemberConfirmation({
             onClick={onConfirm}
             className="min-h-11 rounded-full border border-danger px-5 font-semibold text-danger disabled:opacity-60"
           >
-            {pending ? 'Saving…' : name ? 'Remove member' : 'Leave channel'}
+            {pending
+              ? 'Saving…'
+              : name
+                ? 'Remove member'
+                : isChannelCreator
+                  ? 'Delete channel'
+                  : 'Leave channel'}
           </button>
         )}
       </div>

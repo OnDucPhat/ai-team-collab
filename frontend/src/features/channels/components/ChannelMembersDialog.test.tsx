@@ -166,10 +166,65 @@ it('hides manager controls from members but allows leaving', async () => {
   await waitFor(() => expect(left).toHaveBeenCalledOnce())
 })
 
-it('tells the last private member they cannot leave and supports Escape cancellation', async () => {
+it('warns the channel creator that leaving will delete the private channel', async () => {
   const user = userEvent.setup()
   members = [ada]
+  handler = (path, init) =>
+    path === `${endpoint}/me` && init?.method === 'DELETE'
+      ? new Response(null, { status: 204 })
+      : undefined
   mount(true, 'private')
+  await user.click(await screen.findByRole('button', { name: 'Leave channel' }))
+  const dialog = screen.getByRole('alertdialog')
+  expect(dialog).toHaveTextContent(/delete this channel/i)
+  expect(
+    within(dialog).getByRole('button', { name: 'Delete channel' }),
+  ).toBeVisible()
+  expect(
+    within(dialog).queryByRole('button', { name: 'Leave channel' }),
+  ).toBeNull()
+  await user.keyboard('{Escape}')
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Leave channel' })).toHaveFocus()
+})
+
+it('deletes the private channel when the creator confirms leaving', async () => {
+  const user = userEvent.setup()
+  members = [ada]
+  handler = (path, init) =>
+    path === `${endpoint}/me` && init?.method === 'DELETE'
+      ? new Response(null, { status: 204 })
+      : undefined
+  mount(true, 'private')
+  await user.click(await screen.findByRole('button', { name: 'Leave channel' }))
+  await user.click(
+    within(screen.getByRole('alertdialog')).getByRole('button', {
+      name: 'Delete channel',
+    }),
+  )
+  await waitFor(() => expect(left).toHaveBeenCalledOnce())
+})
+
+it('tells the last non-creator private member they cannot leave', async () => {
+  const user = userEvent.setup()
+  members = [ada]
+  // Render with a channel whose creator is someone other than the current user.
+  render(
+    <ChannelMembersDialog
+      workspaceId="team"
+      channel={{
+        ...channelFixtures[0],
+        visibility: 'private',
+        created_by: 'other',
+      }}
+      returnFocus={document.createElement('button')}
+      onClose={closed}
+      onAccessError={accessError}
+      loadCandidates={candidates}
+      onChanged={changed}
+      onLeft={left}
+    />,
+  )
   await user.click(await screen.findByRole('button', { name: 'Leave channel' }))
   const dialog = screen.getByRole('alertdialog')
   expect(dialog).toHaveTextContent(
@@ -179,9 +234,6 @@ it('tells the last private member they cannot leave and supports Escape cancella
     within(dialog).queryByRole('button', { name: 'Leave channel' }),
   ).toBeNull()
   expect(within(dialog).getByRole('button', { name: 'Close' })).toBeVisible()
-  await user.keyboard('{Escape}')
-  expect(screen.queryByRole('alertdialog')).toBeNull()
-  expect(screen.getByRole('button', { name: 'Leave channel' })).toHaveFocus()
 })
 
 it('refreshes permissions on a rejected write without reporting success', async () => {

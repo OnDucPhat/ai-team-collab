@@ -229,6 +229,10 @@ export function ChannelMembersDialog({
   const isMember = members?.some(
     (member) => member.user_id === data?.current_user_id,
   )
+  const isChannelCreator =
+    data !== null &&
+    data.current_user_id === channel.created_by &&
+    channel.visibility === 'private'
   return (
     <dialog
       ref={dialog}
@@ -394,8 +398,11 @@ export function ChannelMembersDialog({
       {confirmation && (
         <ChannelMemberConfirmation
           name={confirmation === 'leave' ? undefined : confirmation.name}
+          isChannelCreator={confirmation === 'leave' && isChannelCreator}
           lastPrivateMember={
-            channel.visibility === 'private' && members?.length === 1
+            !isChannelCreator &&
+            channel.visibility === 'private' &&
+            members?.length === 1
           }
           pending={pending}
           onCancel={() => setConfirmation(null)}

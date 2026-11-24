@@ -12,8 +12,10 @@ contain focus and restore it on cancel/close. Remove controls exclude the viewer
 self-removal uses **Leave channel**. Both removal and leave require confirmation.
 The last member of a private channel cannot leave: doing so would leave it with no
 members and no way back in, so the request is refused (409) and the UI explains a
-manager can archive it instead. The channel/history is retained, and private
-self-join stays forbidden.
+manager can archive it instead. Exception: the Admin or Owner who created the
+channel is its owner — leaving deletes the channel for everyone (all messages and
+members are removed) after a deletion confirmation. The channel/history is retained
+for normal leaves, and private self-join stays forbidden.
 
 The joined-channel sidebar omits non-memberships. **Browse public channels** keeps
 public discovery/join available separately. A removed user’s open conversation
@@ -35,8 +37,10 @@ All requests use the existing session cookie and backend HTTP API:
   owner/admin can add a current workspace member. Cross-workspace targets return
   404, duplicate adds return 409, and regular members receive 403 without writes.
 - `DELETE .../channels/{channel_id}/members/{user_id}` removes another member;
-  `DELETE .../channels/{channel_id}/members/me` leaves (204), except the last member
-  of a private channel, which is refused with 409.
+  `DELETE .../channels/{channel_id}/members/me` leaves (204), except the last
+  non-creator member of a private channel, which is refused with 409. The
+  Admin/Owner who created the channel can always leave: doing so deletes the channel
+  and all its members (204).
 
 Committed membership writes invalidate the affected user’s sidebars on every
 valid session, including when removed from a private channel. Other authorized

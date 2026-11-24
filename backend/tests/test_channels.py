@@ -1530,12 +1530,66 @@ def test_leave_when_not_a_member_returns_404(channel_client):
 
 @requires_database
 def test_last_member_cannot_leave_private_channel(channel_client):
-    client, _, _, workspace_id = channel_client
+    # Non-creator last member of a private channel cannot leave (409).
+    # Setup: Alice (creator/owner) creates channel, adds Bob (admin).
+    # Bob removes Alice, then Bob tries to leave as the sole remaining member.
+    client, app, ids, workspace_id = channel_client
     channel = make_channel(client, workspace_id, "secret", "private")
+    client.post(
+        members_url(workspace_id, channel["id"]),
+        json={"user_id": str(ids["bob"])},
+        headers=ORIGIN,
+    )
+    act_as(app, ids["bob"])
+    client.delete(
+        f"{members_url(workspace_id, channel['id'])}/{ids['alice']}", headers=ORIGIN
+    )
     response = client.delete(
         f"{members_url(workspace_id, channel['id'])}/me", headers=ORIGIN
     )
     assert response.status_code == 409
+    with Session(get_engine()) as session:
+        assert session.get(Channel, uuid.UUID(channel["id"])) is not None
+
+
+@requires_database
+def test_creator_leaving_private_channel_deletes_it(channel_client):
+    client, _, ids, workspace_id = channel_client
+    channel = make_channel(client, workspace_id, "secret", "private")
+    channel_id = uuid.UUID(channel["id"])
+    client.post(
+        members_url(workspace_id, channel_id),
+        json={"user_id": str(ids["carol"])},
+        headers=ORIGIN,
+    )
+    response = client.delete(f"{members_url(workspace_id, channel_id)}/me", headers=ORIGIN)
+    assert response.status_code == 204
+    with Session(get_engine()) as session:
+        assert session.get(Channel, channel_id) is None
+        assert session.get(ChannelMember, (channel_id, workspace_id, ids["alice"])) is None
+        assert session.get(ChannelMember, (channel_id, workspace_id, ids["carol"])) is None
+
+
+@requires_database
+def test_creator_leaving_as_sole_member_deletes_private_channel(channel_client):
+    client, _, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id, "secret", "private")
+    channel_id = uuid.UUID(channel["id"])
+    response = client.delete(f"{members_url(workspace_id, channel_id)}/me", headers=ORIGIN)
+    assert response.status_code == 204
+    with Session(get_engine()) as session:
+        assert session.get(Channel, channel_id) is None
+
+
+@requires_database
+def test_creator_leaving_public_channel_does_not_delete_it(channel_client):
+    client, _, _, workspace_id = channel_client
+    channel = make_channel(client, workspace_id, "general", "public")
+    channel_id = uuid.UUID(channel["id"])
+    response = client.delete(f"{members_url(workspace_id, channel_id)}/me", headers=ORIGIN)
+    assert response.status_code == 204
+    with Session(get_engine()) as session:
+        assert session.get(Channel, channel_id) is not None
 
 
 @requires_database
@@ -1868,13 +1922,16 @@ def test_membership_notifications_follow_commit_and_failures_do_not_undo_writes(
     )
     assert len(events) == 2
     assert client.delete(f"{url}/{ids['carol']}", headers=ORIGIN).status_code == 204
-    # Alice can leave only because Bob keeps the private channel from emptying.
+    # Alice's leave as creator deletes the private channel and kicks Bob too.
     assert client.delete(f"{url}/me", headers=ORIGIN).status_code == 204
+    with Session(get_engine()) as session:
+        assert session.get(Channel, channel_id) is None
     assert events == [
         (workspace_id, channel_id, ids["carol"], False),
         (workspace_id, channel_id, ids["bob"], False),
         (workspace_id, channel_id, ids["carol"], True),
         (workspace_id, channel_id, ids["alice"], True),
+        (workspace_id, channel_id, ids["bob"], True),
     ]
 
 

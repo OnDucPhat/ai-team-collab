@@ -505,7 +505,7 @@ def leave_channel(
     workspace_id: uuid.UUID,
     channel_id: uuid.UUID,
     user_id: uuid.UUID,
-) -> None:
+) -> list[uuid.UUID]:
     with transaction(session):
         channel, _ = require_channel(
             session, workspace_id, channel_id, user_id, include_archived=True
@@ -513,10 +513,24 @@ def leave_channel(
         member = session.get(ChannelMember, (channel_id, workspace_id, user_id))
         if member is None:
             raise HTTPException(404, "Channel member not found.")
+        if channel.visibility == "private" and channel.created_by == user_id:
+            # Creator leaving deletes the private channel and removes all members.
+            # Collect member IDs before deletion so the router can notify each one.
+            member_ids = list(
+                session.scalars(
+                    select(ChannelMember.user_id)
+                    .where(ChannelMember.channel_id == channel_id)
+                    .order_by(ChannelMember.joined_at, ChannelMember.user_id)
+                )
+            )
+            session.delete(channel)
+            session.flush()
+            return member_ids
         if empties_private_channel(session, channel, channel_id):
             raise HTTPException(409, "The last member cannot leave a private channel.")
         session.delete(member)
         session.flush()
+        return []
 
 
 def discover_channels(

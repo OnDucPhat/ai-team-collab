@@ -293,7 +293,7 @@ async def join_channel(
     "/{channel_id}/members/me",
     status_code=204,
     response_class=Response,
-    responses={409: {"description": "The last member cannot leave a private channel"}},
+    responses={409: {"description": "The last non-creator member cannot leave a private channel"}},
     dependencies=[Depends(require_same_origin)],
 )
 async def leave_channel(
@@ -303,10 +303,15 @@ async def leave_channel(
     session: DatabaseSession,
     request: Request,
 ) -> Response:
-    await run_in_threadpool(
+    deleted_members = await run_in_threadpool(
         service.leave_channel, session, workspace_id, channel_id, user.id
     )
-    await notify_membership(request, workspace_id, channel_id, user.id, True)
+    if deleted_members:
+        # Channel was deleted by its creator; notify every former member.
+        for member_id in deleted_members:
+            await notify_membership(request, workspace_id, channel_id, member_id, True)
+    else:
+        await notify_membership(request, workspace_id, channel_id, user.id, True)
     return Response(status_code=204)
 
 
