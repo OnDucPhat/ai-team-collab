@@ -350,6 +350,17 @@ Future feature handlers must verify channel access before supplying real context
 and confirm suggestions with the user before creating a task. Summary/task quality
 needs a separate evaluation; connectivity alone is not that acceptance evidence.
 
+### AI quality evaluation (SCRUM-120)
+
+`python -m app.features.ai.evaluation` runs the 20 synthetic SCRUM-136 samples
+(T01–T12 task suggestions, S01–S08 summaries) through the production prompts and
+parsers and prints a Markdown table of outputs. The default run uses a mock
+provider. With the same environment as the live smoke check,
+`python -m app.features.ai.evaluation --live --out eval.md` makes 20 billable
+DeepSeek requests that contain only the samples. People score the table with the
+rubric in the SCRUM-136 document; SCRUM-120 passes at 80% or more. Keep the
+output file out of Git.
+
 ## Backend structure
 
 ```text
