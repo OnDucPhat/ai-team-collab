@@ -1,4 +1,3 @@
-import json
 import logging
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -20,6 +19,7 @@ from app.features.ai.suggestions import (
     SYSTEM_PROMPT,
     SuggestionResponse,
     parse_suggestion,
+    suggestion_prompt,
 )
 from app.features.ai.summaries import (
     AI_WHITESPACE,
@@ -146,8 +146,7 @@ async def suggest_task(
                 content = await check()
                 charge_attempt()
                 return await provider.generate_text(
-                    json.dumps({"message": content}, ensure_ascii=False),
-                    system_prompt=SYSTEM_PROMPT,
+                    suggestion_prompt(content), system_prompt=SYSTEM_PROMPT
                 )
 
             completion = await generate_with_retry(
