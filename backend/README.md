@@ -810,3 +810,11 @@ using existing server credentials. Files inherit current channel access, not a
 public URL. Apply c86e0066c001 (after b80e0045c001) and schedule expired-file cleanup before rollout.
 See [the contract, limits, cleanup and rollback guide](../docs/guides/file-attachments.md)
 and [ADR 0007](../docs/adr/0007-private-attachments.md).
+
+## Load testing (SCRUM-118)
+
+`scripts/load_test.py` measures REST latency and WebSocket fan-out against a
+disposable, production-like stack. It seeds memberships directly in the
+database and refuses a Supabase host. See
+[the load-testing guide](../docs/guides/load-testing.md) for the commands and the
+2026-11-25 results.
