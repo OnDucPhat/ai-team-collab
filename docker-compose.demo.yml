@@ -1,0 +1,12 @@
+# Demo stack: its own project name keeps the demo data apart from the dev database.
+# Optional AI settings go in .env.demo, which Git ignores.
+
+name: ai-team-collab-demo
+
+services:
+  backend:
+    env_file:
+      - path: .env.demo
+        required: false
+    volumes:
+      - ./backend/scripts:/scripts:ro
