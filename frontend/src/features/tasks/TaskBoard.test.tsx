@@ -46,7 +46,7 @@ beforeEach(() => {
 })
 
 function card(title: string) {
-  return screen.getByText(title).closest('article') as HTMLElement
+  return screen.getByRole('article', { name: title })
 }
 
 test('creates, edits, moves with the status control, and deletes channel tasks', async () => {

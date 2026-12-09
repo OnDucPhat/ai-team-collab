@@ -134,13 +134,13 @@ export function MessageSearch({
       <form
         role="search"
         aria-label="Channel messages"
-        className="flex flex-wrap items-end gap-3"
+        className="grid grid-cols-1 gap-3"
         onSubmit={(event) => {
           event.preventDefault()
           void search(draft)
         }}
       >
-        <label className="min-w-0 flex-1 text-sm font-semibold">
+        <label className="text-sm font-semibold">
           Search this channel
           <input
             type="search"
@@ -149,55 +149,60 @@ export function MessageSearch({
             className="mt-2 block min-h-11 w-full rounded-lg border border-line bg-paper px-3 font-normal"
           />
         </label>
-        {members && members.length > 0 && (
-          <label className="text-sm font-semibold">
-            From
-            <select
-              value={authorId}
-              onChange={(event) => setAuthorId(event.target.value)}
-              className="mt-2 block min-h-11 rounded-lg border border-line bg-paper px-3 font-normal"
-            >
-              <option value="">Anyone</option>
-              {members.map((member) => (
-                <option key={member.user_id} value={member.user_id}>
-                  {member.display_name}
-                </option>
-              ))}
-            </select>
+        <fieldset className="flex min-w-0 flex-wrap items-end gap-3">
+          <legend className="sr-only">Search filters</legend>
+          {members && members.length > 0 && (
+            <label className="min-w-0 flex-1 basis-48 text-sm font-semibold">
+              From
+              <select
+                value={authorId}
+                onChange={(event) => setAuthorId(event.target.value)}
+                className="mt-2 block min-h-11 w-full rounded-lg border border-line bg-paper px-3 font-normal"
+              >
+                <option value="">Anyone</option>
+                {members.map((member) => (
+                  <option key={member.user_id} value={member.user_id}>
+                    {member.display_name}
+                  </option>
+                ))}
+              </select>
+            </label>
+          )}
+          <label className="min-w-0 flex-1 basis-48 text-sm font-semibold">
+            After
+            <input
+              type="datetime-local"
+              value={since}
+              onChange={(event) => setSince(event.target.value)}
+              className="mt-2 block min-h-11 w-full rounded-lg border border-line bg-paper px-3 font-normal"
+            />
           </label>
-        )}
-        <label className="text-sm font-semibold">
-          After
-          <input
-            type="datetime-local"
-            value={since}
-            onChange={(event) => setSince(event.target.value)}
-            className="mt-2 block min-h-11 rounded-lg border border-line bg-paper px-3 font-normal"
-          />
-        </label>
-        <label className="text-sm font-semibold">
-          Before
-          <input
-            type="datetime-local"
-            value={until}
-            onChange={(event) => setUntil(event.target.value)}
-            className="mt-2 block min-h-11 rounded-lg border border-line bg-paper px-3 font-normal"
-          />
-        </label>
-        <button
-          type="submit"
-          disabled={loading}
-          className="min-h-11 font-semibold text-accent-text disabled:opacity-60"
-        >
-          Search messages
-        </button>
-        <button
-          type="button"
-          onClick={clear}
-          className="min-h-11 text-sm text-muted"
-        >
-          Clear search
-        </button>
+          <label className="min-w-0 flex-1 basis-48 text-sm font-semibold">
+            Before
+            <input
+              type="datetime-local"
+              value={until}
+              onChange={(event) => setUntil(event.target.value)}
+              className="mt-2 block min-h-11 w-full rounded-lg border border-line bg-paper px-3 font-normal"
+            />
+          </label>
+        </fieldset>
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
+          <button
+            type="submit"
+            disabled={loading}
+            className="min-h-11 font-semibold text-accent-text disabled:opacity-60"
+          >
+            Search messages
+          </button>
+          <button
+            type="button"
+            onClick={clear}
+            className="min-h-11 text-sm text-muted"
+          >
+            Clear search
+          </button>
+        </div>
       </form>
       {loading && (
         <p role="status" className="py-3 text-sm text-muted">

@@ -1,4 +1,11 @@
-import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import {
+  act,
+  fireEvent,
+  render,
+  screen,
+  waitFor,
+  within,
+} from '@testing-library/react'
 import { afterEach, expect, it, vi } from 'vitest'
 import { MessageSearch } from './MessageSearch'
 
@@ -173,11 +180,15 @@ it('includes author and date filters and renders highlight marks', async () => {
   fireEvent.change(screen.getByRole('searchbox'), {
     target: { value: 'Launch' },
   })
-  fireEvent.change(screen.getByRole('combobox', { name: 'From' }), {
+  const filters = within(screen.getByRole('group', { name: 'Search filters' }))
+  fireEvent.change(filters.getByRole('combobox', { name: 'From' }), {
     target: { value: 'a' },
   })
-  fireEvent.change(screen.getByLabelText('After'), {
+  fireEvent.change(filters.getByLabelText('After'), {
     target: { value: '2026-10-01T00:00' },
+  })
+  fireEvent.change(filters.getByLabelText('Before'), {
+    target: { value: '2026-10-31T00:00' },
   })
   fireEvent.click(screen.getByRole('button', { name: 'Search messages' }))
   const mark = await screen.findByText('Launch')
@@ -185,6 +196,7 @@ it('includes author and date filters and renders highlight marks', async () => {
   const url = String(fetcher.mock.calls[0][0])
   expect(url).toContain('author_id=a')
   expect(url).toContain('since=')
+  expect(url).toContain('until=')
 })
 
 it('rejects a start date after the end date before fetching', async () => {
