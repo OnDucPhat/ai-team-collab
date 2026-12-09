@@ -139,13 +139,13 @@ export function TaskBoard({
   return (
     <section
       aria-label="Channel tasks"
-      className="my-8 rounded-2xl border border-line p-4 sm:p-6"
+      className="@container my-8 rounded-2xl border border-line p-4 sm:p-6"
     >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2 className="font-display text-xl font-bold">Tasks</h2>
         <form
           onSubmit={(event) => void saveTask(event)}
-          className="flex flex-wrap gap-2"
+          className="flex min-w-0 flex-[1_1_30rem] flex-wrap gap-2"
         >
           <label className="sr-only" htmlFor="new-task-title">
             Task title
@@ -156,7 +156,7 @@ export function TaskBoard({
             onChange={(event) => setTitle(event.target.value)}
             placeholder="Add a task"
             maxLength={200}
-            className="min-h-11 rounded-lg border border-line bg-paper px-3"
+            className="min-h-11 min-w-0 flex-1 basis-44 rounded-lg border border-line bg-paper px-3"
           />
           <label className="sr-only" htmlFor="new-task-description">
             Task description
@@ -167,12 +167,13 @@ export function TaskBoard({
             onChange={(event) => setDescription(event.target.value)}
             placeholder="Description (optional)"
             maxLength={5000}
-            className="min-h-11 rounded-lg border border-line bg-paper px-3"
+            className="min-h-11 min-w-0 flex-1 basis-44 rounded-lg border border-line bg-paper px-3"
           />
           <Button
             type="submit"
             variant="primary"
             disabled={busy || !title.trim()}
+            className="min-h-11 min-w-0 px-5"
           >
             Add task
           </Button>
@@ -183,7 +184,7 @@ export function TaskBoard({
           {error}
         </p>
       )}
-      <div className="mt-5 grid gap-4 md:grid-cols-3">
+      <div className="mt-5 grid grid-cols-1 gap-4 @min-[34rem]:grid-cols-3">
         {columns.map((column) => (
           <div
             key={column.id}
@@ -195,11 +196,11 @@ export function TaskBoard({
               )
               if (task) void moveTask(task, column.id)
             }}
-            className="min-h-32 rounded-xl bg-nav/40 p-3"
+            className="min-h-32 rounded-xl bg-nav/10 p-3"
           >
             <h3 className="mb-3 font-semibold">
               {column.label}{' '}
-              <span className="text-muted">
+              <span className="font-normal">
                 {tasks.filter((task) => task.status === column.id).length}
               </span>
             </h3>
@@ -209,6 +210,7 @@ export function TaskBoard({
                 .map((task) => (
                   <article
                     key={task.id}
+                    aria-label={task.title}
                     draggable
                     onDragStart={(event) =>
                       event.dataTransfer.setData('text/plain', task.id)
@@ -275,7 +277,7 @@ export function TaskBoard({
                         )}
                       </>
                     )}
-                    <div className="mt-3 flex items-center justify-between gap-2">
+                    <div className="mt-3 flex flex-wrap items-center gap-2">
                       <label
                         className="sr-only"
                         htmlFor={`task-status-${task.id}`}
@@ -292,7 +294,7 @@ export function TaskBoard({
                             event.target.value as TaskItem['status'],
                           )
                         }
-                        className="min-h-10 rounded-md border border-line bg-paper px-2 text-sm"
+                        className="min-h-11 max-w-full rounded-md border border-line bg-paper px-2 text-sm"
                       >
                         {columns.map((option) => (
                           <option key={option.id} value={option.id}>
@@ -300,35 +302,37 @@ export function TaskBoard({
                           </option>
                         ))}
                       </select>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setEditingId(task.id)
-                          setEditingTitle(task.title)
-                          setEditingDescription(task.description ?? '')
-                        }}
-                        className="min-h-10 px-2 text-sm text-muted underline"
-                      >
-                        Edit
-                      </button>
-                      <button
-                        type="button"
-                        ref={
-                          confirmingDeleteId === task.id
-                            ? deleteTrigger
-                            : undefined
-                        }
-                        aria-expanded={confirmingDeleteId === task.id}
-                        aria-controls={`delete-task-${task.id}`}
-                        onClick={() =>
-                          setConfirmingDeleteId((current) =>
-                            current === task.id ? null : task.id,
-                          )
-                        }
-                        className="min-h-10 px-2 text-sm text-muted underline"
-                      >
-                        Delete
-                      </button>
+                      <div className="flex flex-wrap gap-1">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setEditingId(task.id)
+                            setEditingTitle(task.title)
+                            setEditingDescription(task.description ?? '')
+                          }}
+                          className="min-h-11 px-2 text-sm text-muted underline"
+                        >
+                          Edit
+                        </button>
+                        <button
+                          type="button"
+                          ref={
+                            confirmingDeleteId === task.id
+                              ? deleteTrigger
+                              : undefined
+                          }
+                          aria-expanded={confirmingDeleteId === task.id}
+                          aria-controls={`delete-task-${task.id}`}
+                          onClick={() =>
+                            setConfirmingDeleteId((current) =>
+                              current === task.id ? null : task.id,
+                            )
+                          }
+                          className="min-h-11 px-2 text-sm text-muted underline"
+                        >
+                          Delete
+                        </button>
+                      </div>
                     </div>
                     {confirmingDeleteId === task.id && (
                       <div
