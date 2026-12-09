@@ -1,18 +1,21 @@
 """Seed a local stack with a small Vietnamese team for a demo video.
 
-Run it again before every take: it deletes and rebuilds the demo workspace, so the
-message times stay recent. It refuses any database that is not local. Invitations
-need email, so memberships go straight into the database.
+Run it again before every take. It deletes every workspace the demo people own,
+restores their names, photos and passwords, empties Mailpit and rebuilds the
+demo workspace, so message times stay recent. It refuses any database that is
+not local. Invitations need email, so memberships go straight into the database.
 """
 
 import os
 import uuid
 from urllib.parse import urlsplit
 
+import bcrypt
 import httpx
 import psycopg
 
 BASE_URL = "http://127.0.0.1:8000"
+MAILPIT_URL = "http://mailpit:8025"
 LOCAL_DATABASE_HOSTS = {"db", "localhost", "127.0.0.1"}
 WORKSPACE = "Nova Team"
 
@@ -25,8 +28,10 @@ PEOPLE = {
     "long": ("long@nova.example.com", "Hoàng Long", "member"),
 }
 EVERYONE = tuple(PEOPLE)
+# The video registers this account and invites it, so every run deletes it.
+NEWCOMER = "linh@nova.example.com"
 
-# name, category, sort, visibility, type, topic, members
+# name, category, sort, visibility, type, topic, members, creator
 CHANNELS = (
     (
         "thông-báo",
@@ -36,8 +41,19 @@ CHANNELS = (
         "announcement",
         "Thông báo chính thức của team",
         EVERYONE,
+        "anh",
     ),
-    ("trò-chuyện", "Chung", 1, "public", "text", "Chuyện ngoài lề", EVERYONE),
+    ("trò-chuyện", "Chung", 1, "public", "text", "Chuyện ngoài lề", EVERYONE, "anh"),
+    (
+        "tuyển-dụng",
+        "Chung",
+        2,
+        "public",
+        "text",
+        "Tìm thêm thành viên cho team",
+        ("bao", "long"),
+        "bao",
+    ),
     (
         "ra-mắt-app",
         "Dự án Nova",
@@ -46,6 +62,7 @@ CHANNELS = (
         "text",
         "Chuẩn bị ra mắt Nova 1.0",
         EVERYONE,
+        "anh",
     ),
     (
         "thiết-kế",
@@ -55,6 +72,7 @@ CHANNELS = (
         "text",
         "Giao diện và hình ảnh",
         EVERYONE,
+        "anh",
     ),
     (
         "ban-quản-lý",
@@ -64,6 +82,7 @@ CHANNELS = (
         "text",
         "Ngân sách và nhân sự",
         ("anh", "bao"),
+        "anh",
     ),
 )
 
@@ -93,6 +112,15 @@ MESSAGES = {
             "ha",
             "Mình vừa cập nhật bộ icon mới cho màn hình chính.",
             {"😍": ("anh", "long")},
+            (),
+        ),
+    ),
+    "tuyển-dụng": (
+        (
+            DAY + 120,
+            "bao",
+            "Team đang cần thêm một bạn frontend. Ai có người quen giới thiệu nhé!",
+            {"🙌": ("long",)},
             (),
         ),
     ),
@@ -172,7 +200,7 @@ MESSAGES = {
         (
             DAY + 33,
             "bao",
-            "Server hiện chịu được khoảng 200 người cùng lúc. Bảo sẽ nâng cấp "
+            "Server hiện chịu được khoảng 150 người cùng lúc. Bảo sẽ nâng cấp "
             "server trước thứ Năm.",
             {"💪": ("anh", "long")},
             (),
@@ -216,6 +244,19 @@ TASKS = {
     )
 }
 
+# The seeded text is sent first, then edited to this, so it shows as edited.
+EDITS = {
+    "Server hiện chịu được khoảng 150 người cùng lúc. Bảo sẽ nâng cấp server "
+    "trước thứ Năm.": "Server hiện chịu được khoảng 200 người cùng lúc. Bảo sẽ "
+    "nâng cấp server trước thứ Năm."
+}
+
+GROUP = (
+    (55, "long", "Tối thứ Sáu team mình đi ăn mừng ra mắt nhé?"),
+    (53, "ha", "Ok luôn! Mình đặt bàn quán lẩu gần công ty nha"),
+    (50, "anh", "Tuyệt, Minh Anh mời 🎉"),
+)
+
 DIRECT = (
     (35, "ha", "Minh Anh ơi, tối nay mình gửi bản nháp slide ra mắt nhé?"),
     (33, "anh", "Ok Hà, gửi trước 8h giúp mình nha."),
@@ -231,8 +272,39 @@ def local_database_url() -> str:
     return url
 
 
+def restore_account(database_url: str, email: str, name: str) -> None:
+    """Undo what earlier takes changed: password reset, new name or photo."""
+    password_hash = bcrypt.hashpw(PASSWORD.encode(), bcrypt.gensalt()).decode()
+    with psycopg.connect(database_url) as connection:
+        connection.execute(
+            "UPDATE users SET password_hash = %s, display_name = %s, "
+            "avatar_url = NULL WHERE email = %s",
+            (password_hash, name, email),
+        )
+
+
+def delete_newcomer(database_url: str) -> None:
+    with psycopg.connect(database_url) as connection:
+        user = connection.execute(
+            "SELECT id FROM users WHERE email = %s", (NEWCOMER,)
+        ).fetchone()
+        if user is None:
+            return
+        connection.execute("DELETE FROM messages WHERE author_id = %s", user)
+        connection.execute("DELETE FROM workspaces WHERE created_by = %s", user)
+        connection.execute("DELETE FROM workspace_members WHERE user_id = %s", user)
+        connection.execute("DELETE FROM users WHERE id = %s", user)
+
+
+def empty_mailpit() -> None:
+    try:
+        httpx.delete(f"{MAILPIT_URL}/api/v1/messages", timeout=5)
+    except httpx.HTTPError:
+        print("Mailpit could not be emptied; old emails stay in the inbox.")
+
+
 class Person:
-    def __init__(self, key: str) -> None:
+    def __init__(self, key: str, database_url: str) -> None:
         email, name, self.role = PEOPLE[key]
         self.client = httpx.Client(
             base_url=BASE_URL, headers={"Origin": BASE_URL}, timeout=30
@@ -244,6 +316,7 @@ class Person:
         # 409: the account is left from an earlier run.
         if registered.status_code != 409:
             registered.raise_for_status()
+        restore_account(database_url, email, name)
         self.call("POST", "/auth/login", account)
         self.id = self.call("GET", "/users/me")["id"]
 
@@ -260,36 +333,40 @@ class Person:
 
 def main() -> None:
     database_url = local_database_url()
-    people = {key: Person(key) for key in PEOPLE}
+    empty_mailpit()
+    people = {key: Person(key, database_url) for key in PEOPLE}
     owner = people["anh"]
 
-    for workspace in owner.call("GET", "/workspaces"):
-        if workspace["name"] == WORKSPACE and workspace["role"] == "owner":
-            owner.call("DELETE", f"/workspaces/{workspace['id']}")
+    for person in people.values():
+        for workspace in person.call("GET", "/workspaces"):
+            if workspace["role"] == "owner":
+                person.call("DELETE", f"/workspaces/{workspace['id']}")
+    delete_newcomer(database_url)
 
     workspace_id = owner.call("POST", "/workspaces", {"name": WORKSPACE})["id"]
     root = f"/workspaces/{workspace_id}"
+    members = list(people.values())
     with psycopg.connect(database_url) as connection:
-        for person in people.values():
+        for person in members:
             connection.execute(
                 "INSERT INTO workspace_members (workspace_id, user_id, role) "
                 "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
                 (workspace_id, person.id, person.role),
             )
-    for person in people.values():
+    for person in members:
         person.call("PUT", "/workspaces/default", {"workspace_id": workspace_id})
 
     channels = {}
-    for name, category, sort, visibility, kind, topic, members in CHANNELS:
+    for name, category, sort, visibility, kind, topic, joined, creator in CHANNELS:
         body = {"name": name, "visibility": visibility, "type": kind}
-        channel_id = owner.call("POST", f"{root}/channels", body)["id"]
+        channel_id = people[creator].call("POST", f"{root}/channels", body)["id"]
         path = f"{root}/channels/{channel_id}"
         owner.call(
             "PATCH", f"{path}/organization", {"category": category, "sort": sort}
         )
         owner.call("PATCH", f"{path}/topic", {"topic": topic})
         with psycopg.connect(database_url) as connection:
-            for key in members:
+            for key in joined:
                 connection.execute(
                     "INSERT INTO channel_members (channel_id, workspace_id, user_id) "
                     "VALUES (%s, %s, %s) ON CONFLICT DO NOTHING",
@@ -302,6 +379,10 @@ def main() -> None:
         path = f"{channels[name]}/messages"
         for age, author, text, reactions, replies in messages:
             message_id = people[author].send(path, text)
+            if text in EDITS:
+                people[author].call(
+                    "PATCH", f"{path}/{message_id}", {"content": EDITS[text]}
+                )
             ages.append((age, message_id))
             for emoji, keys in reactions.items():
                 for key in keys:
@@ -321,6 +402,15 @@ def main() -> None:
             body = {"title": title, "description": description, "status": status}
             owner.call("POST", f"{channels[name]}/tasks", body)
 
+    group_id = owner.call(
+        "POST",
+        f"{root}/conversations",
+        {"user_ids": [people["ha"].id, people["long"].id]},
+    )["id"]
+    for age, author, text in GROUP:
+        message_id = people[author].send(f"{root}/channels/{group_id}/messages", text)
+        ages.append((age, message_id))
+
     conversation_id = owner.call(
         "POST", f"{root}/conversations", {"user_ids": [people["ha"].id]}
     )["id"]
@@ -339,7 +429,7 @@ def main() -> None:
             )
 
     print(
-        f"Seeded {WORKSPACE}: {len(people)} people, {len(channels)} channels, "
+        f"Seeded {WORKSPACE}: {len(members)} members, {len(channels)} channels, "
         f"{len(ages)} messages. Sign in at http://localhost:5173/login; the "
         "accounts are at the top of backend/scripts/seed_demo.py."
     )
