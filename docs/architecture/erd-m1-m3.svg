@@ -1,0 +1,155 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1260" height="760" viewBox="0 0 1260 760" role="img" aria-labelledby="title desc">
+  <title id="title">ERD for M1 to M3</title>
+  <desc id="desc">Users, workspaces, invitations, channels, and membership, with foreign keys the database can enforce.</desc>
+  <rect width="1260" height="760" fill="#ffffff"/>
+  <style>
+    .title { font: 600 20px "Segoe UI", sans-serif; fill: #0f172a; }
+    .sub { font: 12px "Segoe UI", sans-serif; fill: #475569; }
+    .h { font: 600 14px "Segoe UI", sans-serif; fill: #ffffff; }
+    .mod { font: 11px "Segoe UI", sans-serif; fill: #e2e8f0; }
+    .f { font: 13px "Segoe UI", sans-serif; fill: #0f172a; }
+    .tag { font: 600 11px "Segoe UI", sans-serif; fill: #64748b; }
+    .rel { font: 12px "Segoe UI", sans-serif; fill: #334155; }
+    .line { fill: none; stroke: #334155; stroke-width: 1.6; }
+    .note { font: 12px "Segoe UI", sans-serif; fill: #475569; }
+  </style>
+
+  <text class="title" x="28" y="34">ERD - M1 to M3</text>
+  <text class="sub" x="28" y="56">A channel member must already be a member of that workspace. The database enforces it.</text>
+  <text class="sub" x="980" y="34">PK primary key</text>
+  <text class="sub" x="980" y="52">FK foreign key, UK unique</text>
+
+  <rect x="24" y="80" width="220" height="248" rx="12" fill="#f8fafc" stroke="#1d4ed8"/>
+  <rect x="24" y="80" width="220" height="36" rx="12" fill="#1d4ed8"/>
+  <rect x="24" y="104" width="220" height="12" fill="#1d4ed8"/>
+  <text class="h" x="40" y="104">users</text>
+  <text class="mod" x="228" y="104" text-anchor="end">M1</text>
+  <text class="f" x="40" y="144">id</text><text class="tag" x="228" y="144" text-anchor="end">PK uuid</text>
+  <text class="f" x="40" y="168">email</text><text class="tag" x="228" y="168" text-anchor="end">UK</text>
+  <text class="f" x="40" y="192">password_hash</text>
+  <text class="f" x="40" y="216">display_name</text>
+  <text class="f" x="40" y="240">avatar_url</text>
+  <text class="f" x="40" y="264">created_at</text>
+  <text class="f" x="40" y="288">updated_at</text>
+
+  <rect x="344" y="80" width="270" height="248" rx="12" fill="#f8fafc" stroke="#4338ca"/>
+  <rect x="344" y="80" width="270" height="36" rx="12" fill="#4338ca"/>
+  <rect x="344" y="104" width="270" height="12" fill="#4338ca"/>
+  <text class="h" x="360" y="104">workspace_members</text>
+  <text class="mod" x="598" y="104" text-anchor="end">M2</text>
+  <text class="f" x="360" y="144">workspace_id</text><text class="tag" x="598" y="144" text-anchor="end">PK FK</text>
+  <text class="f" x="360" y="168">user_id</text><text class="tag" x="598" y="168" text-anchor="end">PK FK</text>
+  <text class="f" x="360" y="192">role</text><text class="tag" x="598" y="192" text-anchor="end">check</text>
+  <text class="f" x="360" y="216">joined_at</text>
+  <text class="note" x="360" y="260">role is owner, admin, or member</text>
+  <text class="note" x="360" y="280">A workspace keeps at least one owner</text>
+
+  <rect x="714" y="80" width="230" height="248" rx="12" fill="#f8fafc" stroke="#4338ca"/>
+  <rect x="714" y="80" width="230" height="36" rx="12" fill="#4338ca"/>
+  <rect x="714" y="104" width="230" height="12" fill="#4338ca"/>
+  <text class="h" x="730" y="104">workspaces</text>
+  <text class="mod" x="928" y="104" text-anchor="end">M2</text>
+  <text class="f" x="730" y="144">id</text><text class="tag" x="928" y="144" text-anchor="end">PK uuid</text>
+  <text class="f" x="730" y="168">name</text><text class="tag" x="928" y="168" text-anchor="end">varchar(100)</text>
+  <text class="f" x="730" y="192">created_by</text><text class="tag" x="928" y="192" text-anchor="end">FK</text>
+  <text class="f" x="730" y="216">created_at</text>
+  <text class="f" x="730" y="240">updated_at</text>
+  <text class="note" x="730" y="276">No owner_id. Owner is a role.</text>
+  <text class="note" x="730" y="296">Name is not blank or spaces.</text>
+
+  <rect x="1034" y="80" width="200" height="248" rx="12" fill="#f8fafc" stroke="#4338ca"/>
+  <rect x="1034" y="80" width="200" height="36" rx="12" fill="#4338ca"/>
+  <rect x="1034" y="104" width="200" height="12" fill="#4338ca"/>
+  <text class="h" x="1050" y="104">invitations</text>
+  <text class="mod" x="1218" y="104" text-anchor="end">M2</text>
+  <text class="f" x="1050" y="144">id</text><text class="tag" x="1218" y="144" text-anchor="end">PK uuid</text>
+  <text class="f" x="1050" y="168">workspace_id</text><text class="tag" x="1218" y="168" text-anchor="end">FK</text>
+  <text class="f" x="1050" y="192">invited_by</text><text class="tag" x="1218" y="192" text-anchor="end">FK</text>
+  <text class="f" x="1050" y="216">email</text>
+  <text class="f" x="1050" y="240">token</text><text class="tag" x="1218" y="240" text-anchor="end">UK</text>
+  <text class="f" x="1050" y="264">status</text><text class="tag" x="1218" y="264" text-anchor="end">check</text>
+  <text class="f" x="1050" y="288">expires_at</text>
+
+  <rect x="344" y="430" width="270" height="220" rx="12" fill="#f8fafc" stroke="#0f766e"/>
+  <rect x="344" y="430" width="270" height="36" rx="12" fill="#0f766e"/>
+  <rect x="344" y="454" width="270" height="12" fill="#0f766e"/>
+  <text class="h" x="360" y="454">channel_members</text>
+  <text class="mod" x="598" y="454" text-anchor="end">M3</text>
+  <text class="f" x="360" y="494">channel_id</text><text class="tag" x="598" y="494" text-anchor="end">PK FK</text>
+  <text class="f" x="360" y="518">workspace_id</text><text class="tag" x="598" y="518" text-anchor="end">PK FK</text>
+  <text class="f" x="360" y="542">user_id</text><text class="tag" x="598" y="542" text-anchor="end">PK FK</text>
+  <text class="f" x="360" y="566">joined_at</text>
+  <text class="note" x="360" y="606">(workspace_id, user_id) matches</text>
+  <text class="note" x="360" y="626">a workspace member</text>
+
+  <rect x="714" y="430" width="250" height="220" rx="12" fill="#f8fafc" stroke="#0f766e"/>
+  <rect x="714" y="430" width="250" height="36" rx="12" fill="#0f766e"/>
+  <rect x="714" y="454" width="250" height="12" fill="#0f766e"/>
+  <text class="h" x="730" y="454">channels</text>
+  <text class="mod" x="948" y="454" text-anchor="end">M3</text>
+  <text class="f" x="730" y="494">id</text><text class="tag" x="948" y="494" text-anchor="end">PK uuid</text>
+  <text class="f" x="730" y="516">workspace_id</text><text class="tag" x="948" y="516" text-anchor="end">FK</text>
+  <text class="f" x="730" y="538">name</text>
+  <text class="f" x="730" y="560">visibility</text><text class="tag" x="948" y="560" text-anchor="end">check</text>
+  <text class="f" x="730" y="582">created_by</text><text class="tag" x="948" y="582" text-anchor="end">FK</text>
+  <text class="f" x="730" y="604">created_at</text>
+  <text class="f" x="730" y="626">archived_at</text>
+
+  <line class="line" x1="244" y1="168" x2="254" y2="168"/>
+  <line class="line" x1="244" y1="162" x2="244" y2="174"/>
+  <line class="line" x1="254" y1="168" x2="330" y2="168"/>
+  <line class="line" x1="330" y1="168" x2="344" y2="160"/>
+  <line class="line" x1="330" y1="168" x2="344" y2="168"/>
+  <line class="line" x1="330" y1="168" x2="344" y2="176"/>
+  <rect x="262" y="132" width="52" height="16" fill="#ffffff"/>
+  <text class="rel" x="288" y="144" text-anchor="middle">joins</text>
+
+  <line class="line" x1="614" y1="168" x2="628" y2="160"/>
+  <line class="line" x1="614" y1="168" x2="628" y2="168"/>
+  <line class="line" x1="614" y1="168" x2="628" y2="176"/>
+  <line class="line" x1="628" y1="168" x2="704" y2="168"/>
+  <line class="line" x1="714" y1="162" x2="714" y2="174"/>
+  <line class="line" x1="704" y1="168" x2="714" y2="168"/>
+  <rect x="628" y="148" width="76" height="16" fill="#ffffff"/>
+  <text class="rel" x="666" y="160" text-anchor="middle">cascades</text>
+
+  <line class="line" x1="944" y1="168" x2="954" y2="168"/>
+  <line class="line" x1="944" y1="162" x2="944" y2="174"/>
+  <line class="line" x1="954" y1="168" x2="1020" y2="168"/>
+  <line class="line" x1="1020" y1="168" x2="1034" y2="160"/>
+  <line class="line" x1="1020" y1="168" x2="1034" y2="168"/>
+  <line class="line" x1="1020" y1="168" x2="1034" y2="176"/>
+  <rect x="952" y="132" width="58" height="16" fill="#ffffff"/>
+  <text class="rel" x="981" y="144" text-anchor="middle">invites</text>
+
+  <line class="line" x1="479" y1="328" x2="479" y2="338"/>
+  <line class="line" x1="473" y1="328" x2="485" y2="328"/>
+  <line class="line" x1="479" y1="338" x2="479" y2="416"/>
+  <line class="line" x1="471" y1="416" x2="479" y2="430"/>
+  <line class="line" x1="479" y1="416" x2="479" y2="430"/>
+  <line class="line" x1="487" y1="416" x2="479" y2="430"/>
+  <rect x="488" y="360" width="92" height="16" fill="#ffffff"/>
+  <text class="rel" x="534" y="372">same member</text>
+
+  <line class="line" x1="829" y1="328" x2="829" y2="338"/>
+  <line class="line" x1="823" y1="328" x2="835" y2="328"/>
+  <line class="line" x1="829" y1="338" x2="829" y2="416"/>
+  <line class="line" x1="821" y1="416" x2="829" y2="430"/>
+  <line class="line" x1="829" y1="416" x2="829" y2="430"/>
+  <line class="line" x1="837" y1="416" x2="829" y2="430"/>
+  <rect x="838" y="360" width="70" height="16" fill="#ffffff"/>
+  <text class="rel" x="873" y="372">contains</text>
+
+  <line class="line" x1="614" y1="540" x2="628" y2="532"/>
+  <line class="line" x1="614" y1="540" x2="628" y2="540"/>
+  <line class="line" x1="614" y1="540" x2="628" y2="548"/>
+  <line class="line" x1="628" y1="540" x2="704" y2="540"/>
+  <line class="line" x1="714" y1="534" x2="714" y2="546"/>
+  <line class="line" x1="704" y1="540" x2="714" y2="540"/>
+  <rect x="632" y="518" width="64" height="16" fill="#ffffff"/>
+  <text class="rel" x="664" y="530" text-anchor="middle">in</text>
+
+  <text class="note" x="28" y="694">created_by and invited_by reference users.id. Invitation email is not a user foreign key.</text>
+  <text class="note" x="28" y="714">One pending invite per workspace and email. Visibility is public or private. archived_at null means the channel is active.</text>
+  <text class="note" x="28" y="734">ids are uuid. channels is unique on (id, workspace_id). role, visibility, and invitation status are check constraints.</text>
+</svg>

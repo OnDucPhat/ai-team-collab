@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1240" height="720" viewBox="0 0 1240 720" role="img" aria-labelledby="title desc">
+  <title id="title">Component diagram for the AI-Powered Team Collaboration Platform</title>
+  <desc id="desc">React web app, one FastAPI process, Supabase PostgreSQL, and two external systems that are not chosen yet.</desc>
+  <rect width="1240" height="720" fill="#ffffff"/>
+  <style>
+    .title { font: 600 20px "Segoe UI", sans-serif; fill: #0f172a; }
+    .box { font: 600 14px "Segoe UI", sans-serif; fill: #0f172a; }
+    .sub { font: 12px "Segoe UI", sans-serif; fill: #475569; }
+    .group { font: 600 13px "Segoe UI", sans-serif; }
+    .label { font: 12px "Segoe UI", sans-serif; fill: #334155; }
+    .arrow { fill: none; stroke: #334155; stroke-width: 1.6; }
+  </style>
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="8" markerHeight="8" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#334155"/>
+    </marker>
+  </defs>
+
+  <text class="title" x="24" y="36">Component diagram</text>
+  <text class="sub" x="24" y="58">AI-Powered Team Collaboration Platform</text>
+
+  <rect x="16" y="196" width="156" height="48" rx="10" fill="#e8eef5" stroke="#1e3a5f"/>
+  <text class="box" x="94" y="226" text-anchor="middle">Team member</text>
+  <line class="arrow" x1="172" y1="220" x2="298" y2="220" marker-end="url(#arrow)"/>
+
+  <rect x="250" y="120" width="740" height="200" rx="14" fill="#f8fafc" stroke="#2563eb" stroke-width="1.5"/>
+  <text class="group" x="270" y="148" fill="#1d4ed8">Web application</text>
+  <text class="sub" x="410" y="148">React, TypeScript, Vite</text>
+
+  <rect x="300" y="176" width="250" height="100" rx="10" fill="#eff6ff" stroke="#2563eb"/>
+  <text class="box" x="425" y="214" text-anchor="middle">Application UI</text>
+  <text class="sub" x="425" y="236" text-anchor="middle">landing, auth, workspace</text>
+  <text class="sub" x="425" y="254" text-anchor="middle">channel, chat</text>
+
+  <rect x="678" y="176" width="280" height="100" rx="10" fill="#eff6ff" stroke="#2563eb"/>
+  <text class="box" x="818" y="214" text-anchor="middle">Connection manager</text>
+  <text class="sub" x="818" y="236" text-anchor="middle">browser WebSocket</text>
+  <text class="sub" x="818" y="254" text-anchor="middle">reconnect and resubscribe</text>
+
+  <line class="arrow" x1="425" y1="276" x2="425" y2="358" marker-end="url(#arrow)"/>
+  <rect x="434" y="282" width="84" height="20" rx="4" fill="#f8fafc"/>
+  <text class="label" x="476" y="296" text-anchor="middle">REST HTTPS</text>
+
+  <line class="arrow" x1="818" y1="276" x2="818" y2="410" marker-end="url(#arrow)"/>
+  <rect x="826" y="328" width="100" height="20" rx="4" fill="#ffffff"/>
+  <text class="label" x="876" y="342" text-anchor="middle">WebSocket /ws</text>
+
+  <rect x="24" y="360" width="1192" height="200" rx="14" fill="#fafafa" stroke="#4338ca" stroke-width="1.5"/>
+  <text class="group" x="44" y="388" fill="#4338ca">API process</text>
+  <text class="sub" x="140" y="388">FastAPI, one process. Modules, not separate services.</text>
+
+  <rect x="44" y="412" width="148" height="112" rx="10" fill="#eef2ff" stroke="#4338ca"/>
+  <text class="box" x="118" y="452" text-anchor="middle">M1 Auth</text>
+  <text class="sub" x="118" y="474" text-anchor="middle">bcrypt</text>
+  <text class="sub" x="118" y="492" text-anchor="middle">JWT cookie</text>
+
+  <rect x="204" y="412" width="148" height="112" rx="10" fill="#eef2ff" stroke="#4338ca"/>
+  <text class="box" x="278" y="452" text-anchor="middle">M2 Workspaces</text>
+  <text class="sub" x="278" y="474" text-anchor="middle">invitations</text>
+  <text class="sub" x="278" y="492" text-anchor="middle">roles</text>
+
+  <rect x="364" y="412" width="148" height="112" rx="10" fill="#eef2ff" stroke="#4338ca"/>
+  <text class="box" x="438" y="452" text-anchor="middle">M3 Channels</text>
+  <text class="sub" x="438" y="474" text-anchor="middle">public / private</text>
+  <text class="sub" x="438" y="492" text-anchor="middle">membership</text>
+
+  <rect x="524" y="412" width="148" height="112" rx="10" fill="#eef2ff" stroke="#4338ca"/>
+  <text class="box" x="598" y="452" text-anchor="middle">M4 Messages</text>
+  <text class="sub" x="598" y="474" text-anchor="middle">send, history</text>
+  <text class="sub" x="598" y="492" text-anchor="middle">edit, delete</text>
+
+  <line class="arrow" x1="672" y1="468" x2="742" y2="468" marker-end="url(#arrow)"/>
+  <text class="label" x="707" y="458" text-anchor="middle">broadcast</text>
+
+  <rect x="744" y="412" width="148" height="112" rx="10" fill="#eef2ff" stroke="#4338ca"/>
+  <text class="box" x="818" y="452" text-anchor="middle">M4 Realtime</text>
+  <text class="sub" x="818" y="474" text-anchor="middle">room per channel</text>
+  <text class="sub" x="818" y="492" text-anchor="middle">in this process</text>
+
+  <rect x="904" y="412" width="148" height="112" rx="10" fill="#f4f4f5" stroke="#71717a"/>
+  <text class="box" x="978" y="452" text-anchor="middle">M5 Tasks</text>
+  <text class="sub" x="978" y="474" text-anchor="middle">Kanban</text>
+  <text class="sub" x="978" y="492" text-anchor="middle">later sprint</text>
+
+  <rect x="1064" y="412" width="132" height="112" rx="10" fill="#f4f4f5" stroke="#71717a"/>
+  <text class="box" x="1130" y="452" text-anchor="middle">M6 AI</text>
+  <text class="sub" x="1130" y="474" text-anchor="middle">summary</text>
+  <text class="sub" x="1130" y="492" text-anchor="middle">later sprint</text>
+
+  <line class="arrow" x1="118" y1="560" x2="118" y2="618" marker-end="url(#arrow)"/>
+  <rect x="126" y="576" width="40" height="18" rx="4" fill="#ffffff"/>
+  <text class="label" x="146" y="589" text-anchor="middle">SQL</text>
+
+  <line class="arrow" x1="598" y1="524" x2="598" y2="618" marker-end="url(#arrow)"/>
+  <rect x="606" y="568" width="78" height="18" rx="4" fill="#ffffff"/>
+  <text class="label" x="645" y="581" text-anchor="middle">signed URL</text>
+
+  <line class="arrow" x1="1130" y1="524" x2="1130" y2="618" marker-end="url(#arrow)"/>
+  <rect x="1064" y="568" width="52" height="18" rx="4" fill="#ffffff"/>
+  <text class="label" x="1090" y="581" text-anchor="middle">HTTPS</text>
+
+  <rect x="40" y="620" width="156" height="64" rx="10" fill="#ecfdf5" stroke="#047857"/>
+  <text class="box" x="118" y="646" text-anchor="middle">Supabase</text>
+  <text class="sub" x="118" y="666" text-anchor="middle">PostgreSQL</text>
+
+  <rect x="500" y="620" width="196" height="64" rx="10" fill="#fff7ed" stroke="#c2410c"/>
+  <text class="box" x="598" y="646" text-anchor="middle">File storage</text>
+  <text class="sub" x="598" y="666" text-anchor="middle">not chosen, SCRUM-26</text>
+
+  <rect x="1042" y="620" width="176" height="64" rx="10" fill="#fff7ed" stroke="#c2410c"/>
+  <text class="box" x="1130" y="646" text-anchor="middle">LLM provider</text>
+  <text class="sub" x="1130" y="666" text-anchor="middle">chosen with M6</text>
+</svg>

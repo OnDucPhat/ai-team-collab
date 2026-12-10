@@ -1,0 +1,134 @@
+@import 'tailwindcss';
+
+@theme {
+  --color-profile-surface: #ffffff;
+  --color-profile-subtle: #f0f1ed;
+  --color-profile-danger: #b42318;
+  --color-profile-border: #8992a3;
+  --color-profile-muted: #596579;
+  --breakpoint-*: initial;
+  --breakpoint-xs: 361px;
+  --breakpoint-sm: 561px;
+  --breakpoint-md: 901px;
+  --spacing-channel-dialog-width: min(32rem, calc(100% - 3rem));
+  --spacing-channel-dialog-height: 90dvh;
+
+  --font-sans:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', Arial,
+    sans-serif;
+  --font-display:
+    -apple-system, BlinkMacSystemFont, 'SF Pro Display', sans-serif;
+
+  --color-message-highlight: #f3f5ff;
+  --color-role-owner: #854d0e;
+  --color-ink: #15171c;
+  --color-muted: #657085;
+  --color-nav: #31394c;
+  --color-paper: #fafaf7;
+  --color-cobalt: #3157d5;
+  --color-cobalt-deep: #2349bd;
+  --color-accent-text: #3157d5;
+  --color-periwinkle: #dce5fa;
+  --color-line: rgb(21 23 28 / 12%);
+  --color-danger: #b42318;
+
+  --animate-auth-page-in: auth-page-in 480ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  --animate-auth-card-in: auth-card-in 560ms cubic-bezier(0.22, 1, 0.36, 1) 80ms
+    both;
+  --animate-auth-panel-in: auth-panel-in 280ms cubic-bezier(0.22, 1, 0.36, 1)
+    both;
+
+  @keyframes auth-page-in {
+    from {
+      opacity: 0;
+    }
+    to {
+      opacity: 1;
+    }
+  }
+
+  @keyframes auth-card-in {
+    from {
+      opacity: 0;
+      transform: translateX(24px) scale(0.985);
+    }
+    to {
+      opacity: 1;
+      transform: translateX(0) scale(1);
+    }
+  }
+
+  @keyframes auth-panel-in {
+    from {
+      opacity: 0;
+      transform: translateY(10px);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+}
+
+@layer base {
+  :root {
+    --header-height: 64px;
+    color: var(--color-ink);
+    background: var(--color-paper);
+    color-scheme: light dark;
+    font-synthesis: none;
+    text-rendering: optimizeLegibility;
+
+    @variant sm {
+      --header-height: 72px;
+    }
+    @variant dark {
+      --color-profile-surface: #191c23;
+      --color-profile-subtle: #20242d;
+      --color-profile-danger: #ffa8a0;
+      --color-profile-border: #717c90;
+      --color-profile-muted: #aeb7c9;
+      --color-message-highlight: #283452;
+      --color-role-owner: #facc15;
+      --color-ink: #f4f4ef;
+      --color-muted: #aeb7c9;
+      --color-nav: #c8cedb;
+      --color-paper: #111318;
+      --color-accent-text: #7b9cff;
+      --color-periwinkle: #283452;
+      --color-line: rgb(255 255 255 / 13%);
+      --color-danger: #ffaaa3;
+    }
+  }
+
+  /* The design uses the font's normal line height, not the 1.5 that Preflight sets. */
+  html {
+    line-height: normal;
+    scroll-behavior: smooth;
+  }
+  body {
+    min-width: 320px;
+    min-height: 100vh;
+    background: var(--color-paper);
+  }
+  button:focus-visible,
+  a:focus-visible,
+  input:focus-visible,
+  h1:focus-visible,
+  [role='alert']:focus-visible {
+    outline: 3px solid var(--color-accent-text);
+    outline-offset: 4px;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+    *,
+    *::before,
+    *::after {
+      scroll-behavior: auto !important;
+      transition-duration: 0.01ms !important;
+    }
+  }
+}
